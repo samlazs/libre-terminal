@@ -35,6 +35,7 @@ test_cboe_fallback 102 102 102
 test_cds 49 49 49
 test_changed_lines 31 31 31
 test_chart_drawings 59 59 59 browser browser
+test_chat_backup 256 256 256
 test_chat_blocklist 194 194 194
 test_chat_cards 73 73 73
 test_chat_contacts 200 200 200
@@ -44,8 +45,9 @@ test_chat_guards 56 54 54
 test_chat_http 241 241 241
 test_chat_ib 145 145 145
 test_chat_identity_faults 55 55 55
+test_chat_join 87 87 87
 test_chat_keys 102 102 102
-test_chat_missed 98
+test_chat_missed 98 98 98
 test_chat_moderation 99 99 99
 test_chat_outbox 67 67 67
 test_chat_outbox_kill 127 127 127

@@ -65,7 +65,9 @@ from websockets.sync.client import connect
 
 from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room, sync
 from .backfill import BackfillMixin
+from .backup import BackupMixin
 from .events import is_hex64
+from .join import JoinMixin
 from .outbox import NotTakenBack, SendMixin, digest, fresh
 from .relay import RelayPool, is_auth_required
 from .store import PRIVATE_ROOM_DEFAULT_NAME, ChatStore
@@ -160,7 +162,7 @@ class RoomFileBusy(ValueError):
                          "moment.")
 
 
-class ChatService(UnreadMixin, SendMixin, BackfillMixin):
+class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin):
     def __init__(self, chat_dir: Path | None = None, *, backoff_base: float = 2.0, backoff_max: float = 60.0,
                  on_secret=None):
         self.store = ChatStore(chat_dir)
@@ -191,6 +193,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
         self._dedupe_lock = threading.Lock()
         self._init_backfill()
         self._init_unread()
+        self._init_join()
         self._discovery: dict = {}           # ad hoc kind-10050 lookups: sub_id -> relay urls still answering
         self._discovery_authors: dict = {}   # ad hoc kind-10050 lookups: sub_id -> the author looked up
         self._dm_relay_misses: dict = {}     # pubkey -> monotonic time of the last lookup that found nothing
@@ -439,7 +442,9 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
     def list_rooms(self) -> list[dict]:
         """[{id, kind, name, open, notify_closed, removable, locked, unread, mentions, owner, is_owner, read_only,
         moved_to}] in list order; never a room secret. Unread counts follow _room_counts. owner: the private room's
-        owner key ("" when unknown); read_only / moved_to: the owner moved the members to that room."""
+        owner key ("" when unknown); read_only / moved_to: the owner moved the members to that room. joined_by only
+        on a room that came without a click here: "moved" (its owner moved an earlier room to it) or "synced" (joined on
+        another device of this identity)."""
         with self._state_lock:
             rows = [dict(r) for r in self._settings["rooms"]]
             keys = set(self._room_keys)
@@ -452,7 +457,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
                         "notify_closed": r["notify_closed"], "removable": r["kind"] != "global",
                         "locked": r["id"] not in keys, "unread": unread, "mentions": mentions, "owner": owner,
                         "is_owner": bool(owner) and owner == me, "read_only": bool(r.get("moved_to")),
-                        "moved_to": r.get("moved_to") or ""})
+                        "moved_to": r.get("moved_to") or "", **({"joined_by": r["joined_by"]} if r.get("joined_by") else {})})
         return out
 
     def relay_health(self) -> list[dict]:
@@ -483,12 +488,14 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
             if sk is not None:
                 self._emit_secret(sk)
                 self._set_identity(sk)
+        self._join_ended(False)
         with self._state_lock:
             self._start_pool()
         return self.status()
 
     def disable(self) -> dict:
         self._check_open()
+        self._join_ended(True)
         self._stop_pool()
         return self.status()
 
@@ -1144,10 +1151,11 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
             raise ValueError("invalid secret key or passphrase") from None
         return sk, sec
 
-    def _store_new_identity(self, sk: bytes, passphrase, replace: bool, *, key_security: int = 1) -> dict:
+    def _store_new_identity(self, sk: bytes, passphrase, replace: bool, *, key_security: int = 1,
+                            expect: str | None = None) -> dict:
         """Save a new or imported identity. The order keeps one rule: until the new identity is saved, everything of the
         present one stays; the file of its rooms goes only once the new identity and its own room file were read back
-        from disk. A refusal (ValueError, OSError) means nothing was changed."""
+        from disk. A refusal (ValueError, OSError) means nothing was changed. expect: the public key being replaced."""
         self._check_open()
         store = self.store
         crypto.get_public_key(sk)               # validates the key
@@ -1161,9 +1169,9 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
             store.check_passphrase(passphrase)
             with self._state_lock:
                 old, before = self._sk, self._pubkey
-            if store.identity_changed() or (old is None and store.identity_mark() != seen):
+            if store.identity_changed() or (old is None and store.identity_mark() != seen) or expect not in (None, before):
                 raise IdentityChanged()
-            kept = self._rooms_to_carry(old)
+            kept = self._rooms_to_carry(old, sk)
             self._emit_secret(sk)
             present = store.identity_mark()
             try:
@@ -1194,7 +1202,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
                 self.errors += 1                # the identity is saved and in use: no longer a failed change
         return self._identity_info()
 
-    def _rooms_to_carry(self, old: bytes | None) -> dict | None:
+    def _rooms_to_carry(self, old: bytes | None, new: bytes) -> dict | None:
         """The private room secrets that must follow the identity, as they are on disk (another window may have added
         some); None when none depend on it, or when they open with neither key and stay as they are. The present
         identity's own file is in place afterwards, so that a new staged one never takes its place."""
@@ -1202,6 +1210,8 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
         if not store.room_secrets_sealed_by_identity():
             return None
         if old is None:
+            if self._rooms_open_with(new):      # the same key comes back: its rooms are readable as they are
+                return None
             raise ValueError("unlock the identity first: private room secrets are sealed under it")
         try:
             kept = store.read_room_secrets(old)
@@ -1258,14 +1268,19 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
                     pass
         return res
 
-    def update_profile(self, name: str) -> dict:
-        """Set the owner's display name. Local: nothing is published; the name rides inside each message sent."""
-        self._check_open()
+    @staticmethod
+    def check_name(name) -> str:
+        """A display name as it is saved; ValueError when it cannot be one."""
         if not isinstance(name, str):
             raise ValueError("name must be text")
         if len(name.strip()) > MAX_NAME_CHARS:
             raise ValueError(f"name up to {MAX_NAME_CHARS} characters")
-        clean = clean_profile_name(name)
+        return clean_profile_name(name)
+
+    def update_profile(self, name: str) -> dict:
+        """Set the owner's display name. Local: nothing is published; the name rides inside each message sent."""
+        self._check_open()
+        clean = self.check_name(name)
         self._require_sk()
         with self._state_lock:
             me = self._pubkey
@@ -1978,6 +1993,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
             have = next((r for r in rooms if r["id"] == entry["id"]), None)
             if have is not None:
                 have["open"] = True
+                have.pop("joined_by", None)     # the user joins it here
             else:
                 if len(rooms) >= constants.MAX_ROOMS:
                     raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
@@ -2407,7 +2423,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
                     return False
                 self._keep_secret(rk, info["secret"], owner)
                 self._add_room({"id": rk.room_id, "kind": "private", "name": name, "open": bool(entry["open"]),
-                                "notify_closed": entry["notify_closed"], "owner": owner, "owner_at": 0})
+                                "notify_closed": entry["notify_closed"], "owner": owner, "owner_at": 0, "joined_by": "moved"})
             self._update_room(old_id, moved_to=rk.room_id)
         except (ValueError, RuntimeError):
             return False
@@ -2680,7 +2696,8 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
             return True
         if v["kind"] == "named":
             if entry is None:
-                self._add_room({"id": rest, "kind": "named", "name": v["name"], "open": True, "notify_closed": "none"})
+                self._add_room({"id": rest, "kind": "named", "name": v["name"], "open": True, "notify_closed": "none",
+                                "joined_by": "synced"})
             return True
         owner = (entry or {}).get("owner") or v["owner"]
         moved_to = (entry or {}).get("moved_to") or v["moved_to"]
@@ -2690,7 +2707,8 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin):
                     return False
             secret = bytes.fromhex(v["secret"])
             self._keep_secret(room.derive_private_room(secret, v["name"]), secret, owner)
-            new = {"id": rest, "kind": "private", "name": v["name"], "open": True, "notify_closed": "none"}
+            new = {"id": rest, "kind": "private", "name": v["name"], "open": True, "notify_closed": "none",
+                   "joined_by": "synced"}
             if owner:
                 new.update(owner=owner, owner_at=0)
             if moved_to:

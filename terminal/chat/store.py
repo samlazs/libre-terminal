@@ -49,6 +49,7 @@ ROOMS_NEXT = "rooms.sealed.next"
 ROOMS_STAGED = "rooms.sealed*.next"
 STALE_TMP_SEC = 3600                  # a temporary file a stopped program left behind is removed after this long
 PRIVATE_ROOM_DEFAULT_NAME = "Private room"
+JOINED_BY = ("moved", "synced")         # why a room is in the list without a click of the user
 CONTACT_ORIGINS = ("", "card", "hello", "accepted")
 NOTIFY_CLOSED = ("none", "mentions", "all")   # what a closed chat still receives: nothing, or kept subscribed
 
@@ -190,6 +191,28 @@ def _dpapi(data: bytes, protect: bool, entropy: bytes = _DPAPI_ENTROPY) -> bytes
 # ---------------------------------------------------------------------------------------------------------------
 # settings sanitizing
 # ---------------------------------------------------------------------------------------------------------------
+class IdentityDamaged(ValueError):
+    """The saved identity cannot be opened, whatever the passphrase; the file is kept as it is."""
+
+    code = "identity_damaged"
+
+    def __init__(self):
+        super().__init__("The saved chat identity does not open: its file is damaged, or it was made under another Windows "
+                         "account or on another computer. The file is kept unchanged. Restore the identity from its backup.")
+
+
+def key_text_state(text) -> str:
+    """Of an ncryptsec text, without its password: "ok", "damaged" (the checksum or a field is wrong) or "not_a_key"."""
+    if not isinstance(text, str) or not text.lower().startswith("ncryptsec1"):
+        return "not_a_key"
+    try:
+        hrp, data = crypto._bech32_decode_bytes(text)
+    except ValueError:
+        return "damaged"
+    fields = hrp == "ncryptsec" and len(data) == 91 and data[0] == 2 and 1 <= data[1] <= 20 and data[42] <= 2
+    return "ok" if fields else "damaged"
+
+
 def _clean_relays(value, cap: int) -> list[str]:
     out: list[str] = []
     for r in value if isinstance(value, list) else []:
@@ -206,8 +229,8 @@ def _clean_rooms(value) -> list[dict]:
     """The chat list: the global room first (always there, open or closed), then named and private rooms (at most
     MAX_ROOMS in all), each {id, kind, name, open, notify_closed}; a private room may also carry its owner's key
     (`owner`; `owner_at` 0 when it came from the creator or an invite code, else the created_at of the signed
-    lt-room-meta it was learned from) and `moved_to` (the owner moved its members to that room: read-only). A named
-    room's id is recomputed from its slug; a private room keeps its id (its secret is sealed apart, in rooms.dpapi /
+    lt-room-meta it was learned from) and `moved_to` (the owner moved its members to that room: read-only). `joined_by`:
+    see JOINED_BY. A named room's id is recomputed from its slug; a private room keeps its id (its secret is sealed apart, in rooms.dpapi /
     rooms.sealed)."""
     glob, out, seen = None, [], {constants.GLOBAL_CHANNEL_ID}
     for r in value if isinstance(value, list) else []:
@@ -246,6 +269,8 @@ def _clean_rooms(value) -> list[dict]:
             continue
         if entry["id"] in seen:
             continue
+        if r.get("joined_by") in JOINED_BY:
+            entry["joined_by"] = r["joined_by"]
         seen.add(entry["id"])
         out.append(entry)
     return [glob or global_room_entry()] + out[:constants.MAX_ROOMS - 1]
@@ -446,6 +471,59 @@ class ChatStore:
         except FileNotFoundError:
             return None  # lt-allow: no file means no identity, a documented answer
 
+    def identity_state(self) -> str:
+        """Read only: "none" | "ready" (opens without a passphrase) | "passphrase" | "damaged" | "foreign" (only a
+        Windows account opens it) | "busy" (in use now)."""
+        try:
+            fmt = self.identity_format()
+            if fmt == "dpapi":
+                self._dpapi_key(self._read(IDENTITY_DPAPI))
+                return "ready"
+            if fmt == "ncryptsec":
+                text = self._read(IDENTITY_NIP49).decode("ascii", "replace").strip()
+                return "passphrase" if key_text_state(text) == "ok" else "damaged"
+        except FileNotFoundError:
+            return "none"  # lt-allow: removed this moment: no file means no identity
+        except IdentityDamaged:
+            return "damaged"  # lt-allow: a documented answer
+        except OSError:
+            return "busy"  # lt-allow: a documented answer
+        return "foreign" if self.foreign_identity() else "none"
+
+    @staticmethod
+    def needs_passphrase() -> bool:
+        """A new identity is saved under a passphrase (everywhere but on Windows)."""
+        return sys.platform != "win32"
+
+    @staticmethod
+    def _dpapi_key(data: bytes) -> bytes:
+        try:
+            sk = _dpapi(data, False)
+            crypto.get_public_key(sk)
+        except ValueError:
+            raise IdentityDamaged() from None
+        return sk
+
+    def set_identity_aside(self) -> None:
+        """A damaged identity file becomes *.kept. Nothing happens to one that may still open; OSError when in use."""
+        with self.lock():
+            if self.identity_state() != "damaged":
+                raise OSError("the identity changed meanwhile")
+            name = IDENTITY_DPAPI if self.identity_format() == "dpapi" else IDENTITY_NIP49
+            self._set_aside(name)
+            if (self.dir / name).exists():
+                raise OSError(f"{name} is in use")
+            self._identity_mark = None
+
+    def set_rooms_aside(self) -> None:
+        """The private room file (with every copy waiting beside it) becomes *.kept; OSError when in use."""
+        with self.lock():
+            dpapi = (self.dir / ROOMS_DPAPI).exists()
+            for name in [ROOMS_DPAPI] if dpapi else [ROOMS_SEALED, *self._staged()]:
+                self._set_aside(name)
+                if (self.dir / name).exists():
+                    raise OSError(f"{name} is in use")
+
     def identity_changed(self) -> bool:
         """True when another program saved an identity here since this one last opened or saved it."""
         now = self.identity_mark()
@@ -469,9 +547,7 @@ class ChatStore:
         if not (self.dir / IDENTITY_DPAPI).exists():
             return None
         data = self._read(IDENTITY_DPAPI)
-        sk = _dpapi(data, False)
-        if len(sk) != 32:
-            raise ValueError("stored identity is corrupted")
+        sk = self._dpapi_key(data)
         self._identity_mark = self._mark("dpapi", data)
         return sk
 
@@ -493,10 +569,13 @@ class ChatStore:
             return None
         self.check_passphrase(passphrase, always=True)
         data = self._read(IDENTITY_NIP49)
+        text = data.decode("ascii", "replace").strip()
+        if key_text_state(text) != "ok":
+            raise IdentityDamaged()
         try:
-            sk, _ = crypto.nip49_decrypt(data.decode("ascii").strip(), passphrase)
-        except (ValueError, UnicodeDecodeError):
-            raise ValueError("wrong passphrase or corrupted identity") from None
+            sk, _ = crypto.nip49_decrypt(text, passphrase)
+        except ValueError:
+            raise ValueError("wrong passphrase") from None
         self._identity_mark = self._mark("ncryptsec", data)
         return sk
 

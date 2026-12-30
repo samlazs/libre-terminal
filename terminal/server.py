@@ -851,8 +851,12 @@ class Handler(BaseHTTPRequestHandler):
         if _chat_api is None:
             if (self.command, path) == ("GET", "/api/chat/status"):
                 return self._chat_reply(200, _chat_disabled_status())
-            if (self.command, path) != ("POST", "/api/chat/enable"):
+            if (self.command, path) == ("GET", "/api/chat/preflight"):      # reads the chat's files; the chat stays off
+                from chat.join import preflight  # noqa: PLC0415
+                return self._chat_reply(200, {"enabled": False, **preflight()})
+            if (self.command, path) not in (("POST", "/api/chat/enable"), ("POST", "/api/chat/join"), ("POST", "/api/chat/backup")):
                 return self._chat_reply(409, {"detail": "Chat is disabled.", "code": "disabled"})
+        if _chat_api is None and path == "/api/chat/enable":
             try:
                 wanted = json.loads(body.decode("utf-8")).get("enabled")
             except (ValueError, UnicodeDecodeError, AttributeError):

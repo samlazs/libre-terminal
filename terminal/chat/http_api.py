@@ -8,17 +8,22 @@ routes return the public key only, export returns the key encrypted (NIP-49) wit
 private room's invite code is only in the answer of POST /api/chat/rooms {"action": "invite_code"} (Cache-Control:
 no-store).
 
-Contract (every route but status and enable answers 409 {"code": "disabled"} while the chat is off):
+Contract (every route but status, preflight, enable, join and backup answers 409 {"code": "disabled"} while the chat is
+off):
 
   GET  /api/chat/status    {enabled, identity: null | {pubkey, npub, name, locked, exists, format},
                             foreign_identity: "" | "windows" (an identity only that Windows account opens is in the
                             folder) | "mac_linux" (made there; its passphrase opens it here),
                             rooms: [{id, kind: "global"|"named"|"private", name, open, notify_closed:
-                            "none"|"mentions"|"all", removable, locked, unread, mentions}], dms_open,
+                            "none"|"mentions"|"all", removable, locked, unread, mentions, joined_by?: "moved"|"synced"}], dms_open,
                             dms_notify_closed, relays: [{url, state, connected, last_error, last_notice, eose}],
                             relay_urls (the saved room relays, also while no chat is subscribed),
                             unread: {room, dm}, unread_mentions, cursor, pow_min, dm_relays, dm_decrypt_failed,
                             dm_strangers: "requests"|"drop"|"allow", requests (message requests waiting)}
+  GET  /api/chat/preflight {enabled, identity: {state: "none" (joining creates a key) | "ready" | "passphrase" | "damaged" |
+                            "foreign" | "busy", format}, room_relays, dm_relays (the servers a join would contact), rooms:
+                            [{id, kind, name, open, notify_closed}], dms_open, dms_notify_closed}. Only reads: no
+                            connection, no file, no folder. For the first step of joining.
   GET  /api/chat/feed      ?cursor&wait (<= 25 s)&limit (<= 200)&scope=all|room|dm|dmreq&room_id&peer
                             -> {cursor, events, profiles, relays, errors}; rows of scope "dmctl" are edits / unsends
                             of a DM (["lt-edit" | "lt-unsend", id]) already applied to the stored row
@@ -35,6 +40,27 @@ Contract (every route but status and enable answers 409 {"code": "disabled"} whi
   GET  /api/chat/search    ?q&scope&room_id&peer&limit -> {query, events, profiles, contacts}
   GET  /api/chat/export    ?format=csv|json&scope&room_id&peer -> a download
   POST /api/chat/enable    {enabled, passphrase?} -> status
+                            (409 identity_damaged when no passphrase would open the saved key)
+  POST /api/chat/join      {join_id, passphrase?, name?, create?: true to make a new key} -> status + {join: {join_id,
+                            created, turned_on}}; join_id: 8 to 64 of A-Z a-z 0-9 - _, new for every attempt. 401
+                            bad_passphrase; 409 no_identity | passphrase_needed | identity_damaged | identity_foreign |
+                            join_cancelled ({created: true} when its new key was saved already). After a refusal the chat is
+                            as before.
+                            {action: "cancel", join_id} -> {join_id, cancelled: true, turned_off, enabled}. A cancel wins
+                            before, during and after its join (after: the chat goes off again unless something else turned
+                            it on too).
+  POST /api/chat/backup    {action: check, text, password} -> {kind: "identity" | "rooms" | "", result: "match" |
+                            "different" | "new" (nothing here to compare with) | "wrong_password" | "damaged" |
+                            "not_a_backup", ...}; identity: backup {pubkey, npub}, current (the same or null), here: "open" |
+                            "none" | "damaged" | "foreign"; rooms: [{id, kind, name, here}].
+                            {action: restore, text, password, replace?, passphrase?, set_aside?} -> the same + restored
+                            (and skipped: names, when the list of rooms is full). An identity that differs is taken only
+                            with replace = current.pubkey ("damaged" or "foreign" when here says so): a second request.
+                            Restored rooms are closed. set_aside: true first renames a room file that does not open.
+                            {action: export_rooms, password} -> {filename, text, rooms, left_out}
+                            {action: set_aside_rooms} -> {ok, rooms}: that rename alone (*.kept, never deleted).
+                            409 identity_locked | no_rooms | room_secrets_unreadable. All of it works while the chat is off
+                            and connects to nothing.
   POST /api/chat/identity  {action: generate|import|unlock|export|profile, ...}; profile {name} -> {pubkey, npub, name}
                             (the name is local and rides inside each message; nothing is published). generate / import
                             {replace: true} replaces the saved identity. Refusals that change nothing: 409
@@ -101,11 +127,14 @@ import urllib.parse
 from redact import redact, register_secret
 
 from . import cards, constants, crypto
+from .backup import MAX_FILE_CHARS, MIN_PASSWORD, BackupRefused
 from .events import is_hex64
 from .folder_lock import FolderBusy
+from .join import JoinRefused, preflight
 from .outbox import SendRefused
-from .unread import OlderUnread
 from .service import ChatService, IdentityChanged, IdentityExists, RoomFileBusy, RoomSecretsUnreadable
+from .store import IdentityDamaged
+from .unread import OlderUnread
 
 MAX_POLLERS = 4
 MAX_WAIT_SEC = 25.0
@@ -456,6 +485,8 @@ def _enable(body: dict) -> tuple:
     if enabled:
         try:
             svc.enable(passphrase or None)
+        except IdentityDamaged as e:
+            _err(409, e.code, str(e))
         except ValueError:
             _err(401, "bad_passphrase", "Wrong passphrase.")
     else:
@@ -463,7 +494,79 @@ def _enable(body: dict) -> tuple:
     return 200, status(), {}
 
 
-_REFUSED = (IdentityExists, IdentityChanged, FolderBusy, RoomFileBusy)     # each carries its code and a full sentence
+_REFUSED = (IdentityExists, IdentityChanged, IdentityDamaged, FolderBusy, RoomFileBusy)     # each carries its code and a full sentence
+
+
+_JOIN_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
+def _join(body: dict) -> tuple:
+    join_id = body.get("join_id")
+    if not isinstance(join_id, str) or not _JOIN_ID.fullmatch(join_id):
+        _err(400, "bad_request", "join_id must be 8 to 64 letters, digits, - or _.")
+    if body.get("action", "join") not in ("join", "cancel"):
+        _err(400, "bad_request", "action must be join or cancel.")
+    svc = service()
+    if body.get("action") == "cancel":
+        res = svc.cancel_join(join_id)
+        return 200, {**res, "enabled": bool(svc.status()["enabled"])}, dict(NO_STORE)
+    create, passphrase, name = body.get("create", False), _str(body, "passphrase"), _str(body, "name", code="invalid_profile")
+    if not isinstance(create, bool):
+        _err(400, "bad_request", "create must be true or false.")
+    if name is not None:
+        try:
+            svc.check_name(name)
+        except ValueError as e:
+            _err(400, "invalid_profile", str(e))
+    try:
+        res = svc.join(join_id, passphrase or None, name=name, create=create)
+    except JoinRefused as e:
+        _err(409, e.code, str(e), extra={"created": bool(e.created)})
+    except _REFUSED as e:
+        _err(409, e.code, _exists_text(svc) if e.code == "identity_exists" else str(e))
+    except OSError:
+        _err(500, "save_failed", "The identity could not be read or saved (disk full, or the file is in use). The chat stays off.")
+    except ValueError as e:
+        if create and str(e).startswith("unlock the identity"):
+            _err(409, "room_secrets_unreadable", "Private rooms of an earlier identity are in the chat folder. Restore that identity from its backup.")
+        _err(401, "bad_passphrase", "Wrong passphrase.")
+    return 200, {**status(), "join": res}, dict(NO_STORE)
+
+
+def _backup(body: dict) -> tuple:
+    action, password = body.get("action"), body.get("password")
+    if action not in ("check", "restore", "export_rooms", "set_aside_rooms"):
+        _err(400, "bad_request", "action must be check, restore, export_rooms or set_aside_rooms.")
+    if action != "set_aside_rooms" and (not isinstance(password, str) or not password):
+        _err(400, "bad_request", "A password is required.")
+    svc = service()
+    try:
+        if action == "set_aside_rooms":
+            return 200, {**svc.set_rooms_aside(), "rooms": _rooms(svc)}, dict(NO_STORE)
+        _open_unasked(svc)
+        if action == "export_rooms":
+            if len(password) < MIN_PASSWORD:
+                _err(400, "weak_passphrase", f"Choose a password of at least {MIN_PASSWORD} characters to protect the file.")
+            return 200, svc.export_rooms(password), dict(NO_STORE)
+        text = _str(body, "text", required=True)
+        if len(text) > MAX_FILE_CHARS:
+            _err(400, "bad_request", "This file is too long for a backup.")
+        if action == "check":
+            return 200, svc.check_backup(text, password), dict(NO_STORE)
+        replace, aside = _str(body, "replace") or "", body.get("set_aside", False)
+        if not isinstance(aside, bool):
+            _err(400, "bad_request", "set_aside must be true or false.")
+        res = svc.restore_backup(text, password, replace=replace, passphrase=_str(body, "passphrase") or None, set_aside=aside)
+        return 200, res, dict(NO_STORE)
+    except (*_REFUSED, BackupRefused) as e:
+        _err(409, e.code, str(e))
+    except OSError:
+        _err(500, "save_failed", "The files could not be read or saved (disk full, or a file is in use). Try again.")
+    except ValueError as e:
+        _state_error(e, locked="")
+        if str(e).startswith("unlock the identity"):
+            _err(409, "identity_locked", "Unlock the current identity first: private room secrets are sealed under it.")
+        _err(400, "bad_request", str(e))
 
 
 def _open_unasked(svc: ChatService) -> None:
@@ -950,11 +1053,13 @@ def _settings(body: dict) -> tuple:
 
 _GET = {"/api/chat/status": None, "/api/chat/feed": None, "/api/chat/dms": None, "/api/chat/contacts": None,
         "/api/chat/mutes": None, "/api/chat/search": None, "/api/chat/export": None, "/api/chat/card": None,
-        "/api/chat/outbox": None, "/api/chat/unread": None}
+        "/api/chat/outbox": None, "/api/chat/unread": None, "/api/chat/preflight": None}
 _POST = {"/api/chat/enable": _enable, "/api/chat/identity": _identity_route, "/api/chat/send": _send,
          "/api/chat/delete": _delete, "/api/chat/mute": _mute, "/api/chat/settings": _settings, "/api/chat/read": _read,
          "/api/chat/contacts": _contacts_post, "/api/chat/rooms": _rooms_route, "/api/chat/requests": _requests_route,
-         "/api/chat/card": _card_post, "/api/chat/outbox": _outbox_post}
+         "/api/chat/card": _card_post, "/api/chat/outbox": _outbox_post, "/api/chat/join": _join,
+         "/api/chat/backup": _backup}
+_WHILE_OFF = ("/api/chat/enable", "/api/chat/join", "/api/chat/backup")
 
 
 def _route(method: str, path: str, query: str, body: bytes | None) -> tuple:
@@ -966,6 +1071,9 @@ def _route(method: str, path: str, query: str, body: bytes | None) -> tuple:
     if method == "GET":
         if path == "/api/chat/status":
             return 200, status(), {}
+        if path == "/api/chat/preflight":
+            svc = service()
+            return 200, {"enabled": bool(svc.status()["enabled"]), **preflight(svc.store.dir)}, dict(NO_STORE)
         if not service().status()["enabled"]:
             _err(409, "disabled", "Chat is disabled.")
         q = {k: v[-1] for k, v in urllib.parse.parse_qs(query or "", keep_blank_values=True).items()}
@@ -992,7 +1100,7 @@ def _route(method: str, path: str, query: str, body: bytes | None) -> tuple:
         _err(400, "bad_request", "Invalid JSON body.")
     if not isinstance(data, dict):
         _err(400, "bad_request", "Request body must be a JSON object.")
-    if path != "/api/chat/enable" and not service().status()["enabled"]:
+    if path not in _WHILE_OFF and not service().status()["enabled"]:
         _err(409, "disabled", "Chat is disabled.")
     return _POST[path](data)
 
