@@ -55,6 +55,7 @@ STATIC_FILES = (
     "dashboards.js",
     "restore.js",
     "state.js",
+    "goto.js",
     "app.js",
 )
 

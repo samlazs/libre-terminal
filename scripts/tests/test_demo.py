@@ -87,6 +87,8 @@ demo = re.findall(r'"\./demo/static/([\w.-]+\.(?:css|js))"', index_txt)
 live_only = {"glass.js", "glass.css", "search_words.js", "search.js", "chat.js"}
 check([n for n in assets if n not in live_only] == demo == list(bd.STATIC_FILES), "shared assets in the same load order")
 check(demo.index("widget_frame.js") + 1 == demo.index("widgets.js"), "frame loads before card content")
+check(demo[demo.index("merge.js"):] == ["merge.js", "workspace.js", "dashboards.js", "restore.js", "state.js", "goto.js", "app.js"],
+      "saved work and navigation are ready when the page boots")
 packed = set(pc.windows_release_files())
 check(all(Path("terminal/static") / n in packed for n in assets), "installer includes every page asset")
 
