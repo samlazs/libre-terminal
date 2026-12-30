@@ -4,11 +4,6 @@
       "type": "stdio",
       "command": "/ABSOLUTE/PATH/TO/THIS/FOLDER/.venv-v5/Scripts/python.exe",
       "args": ["/ABSOLUTE/PATH/TO/THIS/FOLDER/terminal/mcp_server.py"]
-    },
-    "openbb": {
-      "type": "stdio",
-      "command": "/ABSOLUTE/PATH/TO/THIS/FOLDER/.venv-v5/Scripts/openbb-mcp.exe",
-      "args": ["--transport", "stdio", "--tool-discovery"]
     }
   }
 }
