@@ -87,4 +87,18 @@ with patch.object(V, "_figures", return_value=(dict(sample, _currency="EUR"), "Y
     daily = V._by_lines("EU", {"currency": "USD"}, "pe", 3, day, day, [("2026-12-28", 10), ("2026-12-29", 10)])
     check(abs(daily["rows"][0][1] / daily["rows"][1][1] - .8) < 1e-8, "daily FX rather than today's rate")
 
+
+
+# ASML and AZN FY25 20-F + ECB. All statement inputs in reporting currency.
+for quote, rep, rq, rf, cap, ev, debt, cash, ebitda in [
+    ("USD", "EUR", 1, 1.0662, 238.710581, 215.364022, 4.3909, 12.916, 12.3273),
+    ("GBp", "USD", 1.27818738, 1, 210.199750, 292.585666, 29.622, 5.711, 19.233)]:
+    rates = {quote: rq * (.01 if quote == "GBp" else 1), rep: rf}
+    met = dict(currency=rep, market_cap=cap*1e9, enterprise_value=ev*1e9, enterprise_to_ebitda=ev/ebitda)
+    r = C._ev_parts(met, quote, rates)
+    check(r["ev_usd"] is None and r["nd_ebitda"] is None, "never guess enterprise currency")
+    r = C._ev_parts(dict(met, total_debt=debt*1e9, total_cash=cash*1e9, ebitda=ebitda*1e9), quote, rates)
+    check(abs(r["ev_usd"]-cap*rq-(debt-cash)*rf) < 1e-8 and
+          abs(r["nd_ebitda"]-(debt-cash)/ebitda) < 1e-8, "EV and leverage recomputed")
+
 done("number_rules")

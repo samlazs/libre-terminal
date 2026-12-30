@@ -468,9 +468,8 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
 def _ev_figures(m, ccy, fx):
     """Enterprise-value figures for one company, currency-consistent.
 
-    Yahoo adds the market cap (trading currency) to net debt (reporting currency, metrics["currency"]) without converting,
-    so for a company that reports in another currency (ADRs, London listings reporting in dollars) its enterprise value and
-    every EV multiple are wrong. Net debt, EBITDA and sales are recovered in the reporting currency and recombined.
+    Yahoo can supply a mixed or a reporting-currency EV. Both can look plausible.
+    Only combine a foreign balance sheet with a quote using independent debt and cash.
     fx: USD per unit, keyed by currency code as quoted (minor units such as GBp included). Amounts returned in USD billions.
     """
     def pos(v):
@@ -487,13 +486,12 @@ def _ev_figures(m, ccy, fx):
     eve, evs, pb = pos(m.get("enterprise_to_ebitda")), pos(m.get("enterprise_to_revenue")), pos(m.get("price_to_book"))
     out = {"mcap_usd": mc * rq / 1e9 if mc and rq else None, "ev_usd": None, "ev_ebitda": None, "ev_sales": None, "pb": None,
            "nd_ebitda": None, "note": None, "ev_q": None}
-    if mc and ev is not None and eve:                 # EBITDA = ev / eve, kept only when positive (the one multiple rule)
-        nd = (ev - mc) / (ev / eve) if ev and ev / eve > 0 else None   # both in the reporting currency: ratio right as is
-        out["nd_ebitda"] = nd
     if not f or not q:
         out.update(nd_ebitda=None, note="EV and P/B left out: missing trading or reporting currency")
         return out
-    if f == q:                              # one currency (or unknown): Yahoo's figures stand, with the old sanity guard
+    if f == q:
+        if mc and ev and ev > 0 and eve:
+            out["nd_ebitda"] = (ev - mc) / (ev / eve)
         if mc and ev and not 0.2 < ev / mc < 5:
             out["nd_ebitda"] = None
             out["note"] = "EV and P/B left out: Yahoo reports them in the home currency"
@@ -507,30 +505,23 @@ def _ev_figures(m, ccy, fx):
                 out["note"] = f"P/B left blank: minor-unit quote ({ccy}) could not be verified against major-unit book equity"
         out.update(ev_usd=ev * rq / 1e9 if ev and rq else None, ev_ebitda=eve, ev_sales=evs, pb=pb, ev_q=ev)
         return out
-    rf = fx.get(f)
-    if not (mc and ev is not None and rq and rf):
-        out["note"] = f"EV and P/B left out: reported in {f}, no exchange rate"
+    rf = pos(fx.get(f))
+    if not (mc and pos(rq) and rf):
+        out["note"] = f"EV and P/B left out: reported in {f}, missing market cap or exchange rate"
         return out
-    k = rq / rf                                      # reporting-currency units per trading-currency unit
-    whole = False                                    # Yahoo sometimes gives the whole EV in the reporting currency (TSM: TWD)
-    if ev > 0 and not 0.5 <= k <= 2:
-        whole = abs(math.log(ev / mc / k)) < abs(math.log(ev / mc))
-    blank = dict(nd_ebitda=None, note=f"EV and P/B left out: Yahoo's enterprise value for this listing is not usable (reported in {f})")
-    # Neither reading is believable (share-count mismatches on some ADRs, e.g. TSM, ASML): show nothing rather than a guess.
-    if (whole and not 0.5 <= ev / mc / k <= 3) or (not whole and not 0.2 < (mc * rq + (ev - mc) * rf) / (mc * rq) < 5):
-        out.update(blank)
+    debt, cash = C.num(m.get("total_debt")), C.num(m.get("total_cash"))
+    if debt is None or cash is None or min(debt, cash) < 0:
+        out["note"] = f"EV left out: cross-currency listing ({q}/{f}) without separate debt and cash. P/B left out: book value is reported in {f}"
         return out
-    if whole:
-        nd = (ev - mc * k) / (ev / eve) if eve else None
-        out.update(ev_usd=ev * rf / 1e9, ev_q=ev / k, ev_ebitda=eve, ev_sales=evs, nd_ebitda=nd,
-                   note=f"P/B left out: book value is reported in {f}")
-        return out
-    ev_usd = mc * rq + (ev - mc) * rf                # market cap in dollars + net debt converted from the reporting currency
-    ev_f = ev_usd / rf
-    out.update(ev_usd=ev_usd / 1e9, ev_q=ev_usd / rq,
-               ev_ebitda=pos(ev_f / (ev / eve)) if eve and ev else None,
-               ev_sales=pos(ev_f / (ev / evs)) if evs and ev else None,
+    nd = debt - cash
+    ev_usd = mc * rq + nd * rf
+    ebitda, revenue = pos(m.get("ebitda")), pos(m.get("total_revenue"))
+    out.update(ev_usd=ev_usd / 1e9, ev_q=ev_usd / rq, nd_ebitda=nd / ebitda if ebitda else None,
+               ev_ebitda=ev_usd / rf / ebitda if ev_usd > 0 and ebitda else None,
+               ev_sales=ev_usd / rf / revenue if ev_usd > 0 and revenue else None,
                note=f"P/B left out: book value is reported in {f}")
+    if not ebitda or not revenue:
+        out["note"] += ". Multiples require positive reported EBITDA or sales"
     return out
 
 
