@@ -18,7 +18,7 @@ NONE, READ = 0, 1
 if sys.platform != "win32":
     print("test_state_holds: file holds exist on Windows only")
     done("test_state_holds")
-    sys.exit(0)
+    sys.exit(0)     # lt-allow: Windows only, run_all requires the suite there and knows it is absent elsewhere
 
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel.CreateFileW.argtypes = [ctypes.c_wchar_p] + [ctypes.c_uint32] * 2 + [ctypes.c_void_p] + [ctypes.c_uint32] * 2 + [ctypes.c_void_p]
@@ -78,7 +78,7 @@ def service():
 
     def busy(answer, name, what):
         code, body, _ = answer
-        check(code == 503 and body.get("busy") and body["file"] == "local/" + name and "state_unreadable" not in body
+        check(code == 503 and body.get("busy") and body.get("file") == "local/" + name and "state_unreadable" not in body
               and body["detail"] == "Another program is using your saved work. Trying again.", f"{what}: busy ({code}, {body})")
 
     _windows.begin()
