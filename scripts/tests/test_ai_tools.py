@@ -21,7 +21,9 @@ import httpx
 from ai import acp_client, discover, http_api, http_client, model_lists, probe, providers, service
 
 WIN = sys.platform == "win32"
-BASE = Path(tempfile.mkdtemp(prefix="terminal-tools-"))    # not inside local/: a program there is refused as part of the project
+# not inside local/: a program there is refused as part of the project. The real path: the finder follows links, and the
+# temporary folder is one on macOS (/var) and a short name on some Windows accounts (RUNNER~1)
+BASE = Path(tempfile.mkdtemp(prefix="terminal-tools-")).resolve()
 atexit.register(shutil.rmtree, BASE, ignore_errors=True)
 
 
@@ -84,7 +86,7 @@ h = windows("registry", user_path=["tools"])
 exe = put(h.home / "tools/claude.exe")
 f = only("claude", h)
 check(f and Path(f.argv[0]) == exe and f.how == "new PATH", "a folder added to PATH after the server started is read from the registry")
-h = windows("expand", user_path=["%USERPROFILE%\\mine"])
+h = windows("expand", user_path=["%USERPROFILE%" + os.sep + "mine"])
 put(h.home / "mine/codex.exe")
 check(only("codex", h) is not None, "%VARIABLES% in the registry's PATH are expanded")
 h = windows("quoted", env=lambda home: {"Path": f'"{home / "quoted dir"}";;.;relative\\bin'})

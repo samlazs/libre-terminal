@@ -265,13 +265,15 @@ res = keys_api.set_ai_key("openrouter", OR_KEY, ai_dir)
 no_secret(res, "set_ai_key answer")
 check(res.get("provider") == "openrouter" and res.get("configured") and res.get("last4") == OR_KEY[-4:], "set_ai_key: masked")
 sealed = ai_dir / "keys.sealed"
-check(sealed.exists() and OR_KEY.encode() not in sealed.read_bytes(), "AI keys file exists and holds no plaintext")
 if sys.platform == "win32":
+    check(sealed.exists() and OR_KEY.encode() not in sealed.read_bytes(), "AI keys file exists and holds no plaintext")
     try:
         dpapi.unprotect(sealed.read_bytes(), b"another-entropy")
         check(False, "the AI vault needs its own entropy")
     except ValueError:
         check(True, "the AI vault needs its own entropy")
+else:                                                  # no DPAPI (terminal/dpapi.py): not encrypted, but nobody else may read it
+    check((sealed.stat().st_mode & 0o777) == 0o600, "AI keys file is readable by its owner only")
 redact._registered.discard(OR_KEY)
 redact._registered_snap[0] = tuple(v for v in redact._registered_snap[0] if v != OR_KEY)
 check(keys_api.load_ai_keys(ai_dir) == {"openrouter": OR_KEY}, "load_ai_keys round trip")

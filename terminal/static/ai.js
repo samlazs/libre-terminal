@@ -2131,8 +2131,8 @@
       }
       group("Free Data Keys", keys.filter(function (k) { return k && k.tier === "free"; }), dataRow);
       group("Paid / Other Data Keys", keys.filter(function (k) { return k && k.tier !== "free"; }), dataRow);
-      group("AI Provider Keys (sealed locally)", aik.filter(Boolean), function (k) {
-        return row(String(k.label || k.provider), "Sealed with Windows DPAPI under your user account; used only in Bring Your Own Key mode.", null, !!k.configured, k.last4,
+      group("AI Provider Keys (your account only)", aik.filter(Boolean), function (k) {
+        return row(String(k.label || k.provider), "Windows seals the saved key to your user account (DPAPI). macOS and Linux keep it unencrypted in a file only your account can read. Used only in Bring Your Own Key mode.", null, !!k.configured, k.last4,
           { name: String(k.provider), ai: true }, true, "text", null);
       });
       note.appendChild(document.createTextNode("Keys are stored on this computer only. Values are never shown again after saving; the badge shows the last four characters."));

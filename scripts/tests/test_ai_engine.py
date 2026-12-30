@@ -1060,7 +1060,8 @@ check([m.get("method") for m in wire[:5]] == ["initialize", "initialized", "conf
 thread_params, turn_params = wire[3]["params"], wire[4]["params"]
 check(env_info["valid_token"] and env_info["port"] == str(port) and env_info["files"] == []
       and not Path(env_info["cwd"]).exists() and TOKEN not in json.dumps([wire, env_info, codex_logs])
-      and wire[2]["params"] == {"cwd": env_info["cwd"]} and thread_params["cwd"] == env_info["cwd"],
+      and wire[2]["params"] == {"cwd": thread_params["cwd"]}
+      and Path(thread_params["cwd"]).resolve() == Path(env_info["cwd"]).resolve(),      # macOS: the temporary folder is a link
       "Codex runs in an empty disposable folder with the token only in its environment")
 check(thread_params["config"] == {"web_search": "disabled", "mcp_servers": {
     "foreign": {"enabled": False}, "other": {"enabled": False},
