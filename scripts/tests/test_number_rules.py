@@ -1,5 +1,6 @@
 
 """Recorded inputs for the financial calculation rules. No provider calls."""
+import json
 from datetime import date
 from unittest.mock import patch
 from _common import check, done
@@ -176,5 +177,26 @@ for ticker, exchange, ccy in [("SPY", "NYSE ARCA", "USD"), ("XIU.TO", "TOR", "CA
     with patch.object(C, "api", return_value=matches), patch.object(C, "_meta", return_value={ticker: {"currency": ccy}}):
         found = C.dispatch("etf_search", {"query": ticker.split(".")[0]})
         check([(r["symbol"], r["currency"]) for r in found["results"]] == [(ticker, ccy)], "world ETF listing with currency")
+
+
+
+old = [("2024-06-06", 1200), ("2024-06-07", 1208.88)]
+fresh = [("2024-06-07", 120.89), ("2024-06-10", 121.79)]
+C._sym_hist_save("NVDA", "1d", "2021-01-01", old, {"2024-06-06": 1})
+C._sym_hist_save("NVDA", "1d", "2024-06-07", fresh, {})
+saved = C._sym_hist_load("NVDA", "1d")
+check(len(saved["rows"]) == 2 and not saved["divs"] and round(100*C.day_return(saved["rows"]), 2) == .74, "NVDA split")
+file = C._sym_hist_path("NVDA")
+file.write_text(json.dumps(dict(saved, v=2)), encoding="utf8")
+C._cache.clear()
+check(C._sym_hist_load("NVDA", "1d") is None, "v2 cache invalidated")
+for pc in [(fresh[-1][0], 3.125), None]:
+    C._sym_hist_save("NG=F", "1d", "2024-06-07", fresh, {}, prev_close=pc)
+    check(C._sym_hist_pc("NG=F", "1d") == pc, "no sticky contract settlement")
+stamp = 1718020800
+payload = {"chart": {"result": [{"timestamp": [stamp], "meta": dict(regularMarketTime=stamp, regularMarketPrice=3.125, chartPreviousClose=3.125)}]}}
+check(C.futures_prev_from_chart(payload, 3.444, "2024-06-10") is None, "next contract rejected")
+for a, b, pct in [(2.99, 2.70, -9.70), (84.47, 86.64, 2.57)]:
+    check(round(C.day_return([("2026-12-21", a), ("2026-12-22", b)])*100, 2) == pct, "EIA Henry Hub / WTI")
 
 done("number_rules")

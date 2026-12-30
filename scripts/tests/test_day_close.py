@@ -293,7 +293,8 @@ C.reset_runtime_caches()
 file = C._sym_hist_path("DISKGAP")
 file.parent.mkdir(parents=True, exist_ok=True)
 file.write_text(json.dumps({"t": C.time.time() - 600, "start": "2026-12-01", "rows": [list(r) for r in gone], "divs": {}}), encoding="utf-8")
-with patch.object(C, "_bg_refresh_history"):
+check(C._sym_hist_load("DISKGAP", "1d") is None, "reject an unversioned series with an unconfirmed gap")
+with patch.object(C, "api", return_value=[dict(date=d, close=x) for d, x in gone]), patch.object(C, "fetch", return_value={}):
     h = C.history(["DISKGAP"], dt.date(2026, 12, 1))
     check(h.prev_close["DISKGAP"] == (LAST, None), "an old copy with a gap: no change over it")
 C._sym_hist_save("DISKGAP", "1d", "2026-12-01", [*gone[:2], (LOST, 134.93), gone[2]], {})

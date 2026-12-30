@@ -34,7 +34,7 @@ class PriceHistory(dict):
         self.prev_close.update(getattr(part, "prev_close", {}))
 
 
-def futures_prev_from_chart(payload):
+def futures_prev_from_chart(payload, last_close=None, last_date=None):
     """(bar_date_iso, prev_close) from Yahoo's single-day v8 chart payload when the live bar matches regularMarketTime.
 
     On a continuous =F contract roll day, daily history pairs today's rolled contract with yesterday's expiring one.
@@ -55,6 +55,12 @@ def futures_prev_from_chart(payload):
         return None
     tzoff = int(C.num(meta.get("gmtoffset")) or 0)
     bar_date = dt.datetime.fromtimestamp(int(bt) + tzoff, dt.timezone.utc).strftime("%Y-%m-%d")
+    if last_close is not None and not day_close.same(px, last_close):
+        return None
+    if last_date is not None and last_date != bar_date:
+        return None
+    if dt.datetime.fromtimestamp(int(mkt_t) + tzoff, dt.timezone.utc).date().isoformat() != bar_date:
+        return None
     return (bar_date, float(pc))
 
 
@@ -71,7 +77,8 @@ def _fetch_futures_prev(symbols):
         except C.CompositeError as e:
             C.partial_from(e, f"Yahoo Finance futures settlement ({sym})")
             return sym, None
-        return sym, C.futures_prev_from_chart(payload)
+        day, last = symbols[sym]
+        return sym, C.futures_prev_from_chart(payload, last, day)
 
     with C.cf.ThreadPoolExecutor(max_workers=min(6, len(futs))) as ex:
         return {sym: val for sym, val in ex.map(one, futs) if val is not None}
@@ -217,10 +224,11 @@ def _fetch_history(symbols, start, interval, _retry=True):
     if interval == "1d":
         need_pc = [s for s in out if out[s] and s.upper().endswith("=F") and s not in out.prev_close]
         if need_pc:
-            out.prev_close.update(C._fetch_futures_prev(need_pc))
+            out.prev_close.update(C._fetch_futures_prev({s: out[s][-1] for s in need_pc}))
     return _gaps_named(out, interval) if _retry else out
 
 
+HIST_CACHE_VERSION = 3
 HIST_TTL = 300
 
 HIST_STALE_TTL = 24 * 3600
@@ -239,14 +247,12 @@ def _sym_hist_load(sym, interval):
     with C._guard:
         hit = C._cache.get(("hsym", sym, interval))
     if hit is not None:
-        return hit[1]
+        return hit[1] if hit[1].get("v") == HIST_CACHE_VERSION else None
     if interval != "1d":
         return None
     try:
         saved = json.loads(C._sym_hist_path(sym).read_text(encoding="utf-8"))
-        if isinstance(saved, dict) and saved.get("rows") and saved.get("start") and saved.get("t"):
-            if not saved.get("v") and not saved.get("pc") and missing_before_last(sym, saved["rows"]):
-                saved["pc"] = [saved["rows"][-1][0], None]          # saved before gaps were checked
+        if isinstance(saved, dict) and saved.get("v") == HIST_CACHE_VERSION and saved.get("rows") and saved.get("start") and saved.get("t"):
             with C._guard:
                 C._cache[("hsym", sym, interval)] = (C._mono(saved["t"]), saved)
             return saved
@@ -275,13 +281,18 @@ def _hist_lock(sym):
 
 
 def _sym_hist_save(sym, interval, start_iso, rows, divs, now=None, prev_close=None):
-    """Persist one symbol's history only when non-empty (W4 complete-answer rule); never shrink an earlier start."""
+    """Only stitch a prefix when the overlap confirms the same split and price basis."""
     if not rows:
         return
     ts = time.time() if now is None else float(now)
     with C._hist_lock(sym):
         old = C._sym_hist_load(sym, interval)
         if old and old.get("rows") and old.get("start") and old["start"] < start_iso:
+            prior = dict(old["rows"])
+            overlap = [(v, prior[d]) for d, v in rows if d in prior][:5]
+            if not overlap or any(not prev or abs(v / prev - 1) > .0100000001 for v, prev in overlap):
+                old = None
+        if old and old["start"] < start_iso:
             merged_rows = [[p[0], float(p[1])] for p in old["rows"] if p[0] < start_iso] + [[d, float(v)] for d, v in rows]
             merged_divs = {d: float(v) for d, v in (old.get("divs") or {}).items() if d < start_iso}
             merged_divs.update({d: float(v) for d, v in (divs or {}).items()})
@@ -291,13 +302,9 @@ def _sym_hist_save(sym, interval, start_iso, rows, divs, now=None, prev_close=No
             merged_divs = {d: float(v) for d, v in (divs or {}).items()}
             merged_start = start_iso
         pc_entry = None
-        had = old.get("pc") if isinstance(old, dict) else None
-        had = had if isinstance(had, list) and len(had) == 2 and C.num(had[1]) is not None and merged_rows and had[0] == merged_rows[-1][0] else None
-        if had and not (isinstance(prev_close, (list, tuple)) and len(prev_close) == 2 and C.num(prev_close[1]) is not None):
-            pc_entry = had                      # a future's settlement read during the session outlives it
-        elif isinstance(prev_close, (list, tuple)) and len(prev_close) == 2:
+        if isinstance(prev_close, (list, tuple)) and len(prev_close) == 2 and prev_close[0] == merged_rows[-1][0]:
             pc_entry = [str(prev_close[0])[:10], C.num(prev_close[1])]
-        entry = {"v": 2, "units_checked": isinstance(rows, UnitCloses), "t": ts, "start": merged_start, "rows": merged_rows, "divs": merged_divs}
+        entry = {"v": HIST_CACHE_VERSION, "units_checked": isinstance(rows, UnitCloses), "t": ts, "start": merged_start, "rows": merged_rows, "divs": merged_divs}
         if pc_entry is not None:
             entry["pc"] = pc_entry
         with C._guard:
