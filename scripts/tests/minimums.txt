@@ -10,7 +10,7 @@ test_ai_datasets 173 173 173
 test_ai_engine 354 354 354
 test_ai_eval 171 171 171
 test_ai_security 248 248 248
-test_ai_tools 224 198 198
+test_ai_tools 225 199 199
 test_ai_workspaces_data 43 43 43
 test_asof 30 30 30
 test_asof_equity 57 57 57

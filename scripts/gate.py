@@ -336,16 +336,17 @@ def tree_rss_mb(rows, pid: int) -> float | None:
 def parse_ps_rows(text: str) -> list[tuple[int, int, int]]:
     """(pid, parent pid, resident bytes) from `ps -axo pid=,ppid=,rss=`, which reports kilobytes."""
     cells = (ln.split() for ln in text.splitlines())
-    return [(int(c[0]), int(c[1]), int(c[2]) * 1024) for c in cells if len(c) == 3 and all(x.isdigit() for x in c)]
+    return [(int(c[0]), int(c[1]), int(c[2]) * 1024) for c in cells if len(c) == 3 and all(x.isascii() and x.isdigit() for x in c)]
 
 
 def ps_rows() -> list[tuple[int, int, int]]:
     """process_rows() from ps: macOS has no /proc."""
     try:
-        r = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        r = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return []
-    return parse_ps_rows(r.stdout)
+    return parse_ps_rows(r.stdout) if r.returncode == 0 else []
 
 
 def process_rows() -> list[tuple[int, int, int]]:

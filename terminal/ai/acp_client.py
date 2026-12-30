@@ -80,12 +80,13 @@ def workdir() -> Path:
     """An empty folder under the system temp directory, outside the project and install tree.
 
     Keyed by the project and, when it is not the default, the local folder: an isolated test run or worktree
-    never shares (or wipes) the owner's active working folder."""
+    never shares (or wipes) the owner's active working folder. The real path, as the program started in it sees it: the
+    temporary folder is a link on macOS (/var) and a short name on some Windows accounts (RUNNER~1)."""
     key = str(local_paths.PROJECT)
     if local_paths.LOCAL != local_paths.DEFAULT_LOCAL:
         key = f"{local_paths.PROJECT}\0{local_paths.LOCAL}"
     h = hashlib.sha256(key.encode("utf-8")).hexdigest()[:10]
-    return Path(tempfile.gettempdir()) / f"libre-terminal-ai-workdir-{h}"
+    return Path(tempfile.gettempdir()).resolve() / f"libre-terminal-ai-workdir-{h}"
 
 
 def _inside(child: Path, parent: Path) -> bool:

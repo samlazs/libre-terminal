@@ -251,6 +251,19 @@ for d in ("code/site/node_modules/.bin", "repo/tools", "here"):
 (h.home / "repo/.git").mkdir()
 f = discover.find("claude", h)
 check([x.refused for x in f] == ["project"] * 3 and all(x.argv is None for x in f), f"PATH entries inside projects and the current folder are not used ({[x.refused for x in f]})")
+# a home folder that is kept in git and reached through a link (or a Windows short name) is still the home folder, not a project
+h = windows("linked", path=["tools"])
+put(h.home / "tools/claude.exe")
+(h.home / ".git").mkdir()
+link = h.home.with_name(h.home.name + "-link")
+if WIN:
+    import _winapi
+    _winapi.CreateJunction(str(h.home), str(link))
+else:
+    link.symlink_to(h.home, target_is_directory=True)
+h.home, h.env["Path"] = link, str(link / "tools")
+check(only("claude", h) is not None, f"a program in a linked home folder kept in git: used ({[x.refused for x in discover.find('claude', h)]})")
+(link.rmdir if WIN else link.unlink)()
 for name, rel in (("NPM_CONFIG_PREFIX", ""), ("PNPM_HOME", ""), ("PNPM_HOME", "bin"), ("NVM_SYMLINK", ""), ("BUN_INSTALL", "bin"), ("VOLTA_HOME", "bin")):
     h = windows("variable", env=lambda home: {name: str(home / "repo/tools")})
     exe = put(h.home / "repo/tools" / rel / "claude.exe")
