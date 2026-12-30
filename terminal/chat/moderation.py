@@ -146,10 +146,14 @@ def _matches(ev: dict, mutes: list[dict], types: tuple) -> bool:
 
 
 def is_event_muted(ev: dict, mutes: list[dict]) -> bool:
-    """The owner's mutes hide room rows (pubkey, event, word) and private rows of muted users (pubkey only)."""
+    """The owner's mutes hide room rows (pubkey, event, word) and private rows (pubkey, event). A word never hides a private
+    message. An edit or unsend goes with the message it names: its text would show what was hidden."""
     scope = ev.get("scope")
     if scope == "room":
         return _matches(ev, mutes, ("pubkey", "event", "word"))
     if scope in ("dm", "dmreq"):
-        return _matches(ev, mutes, ("pubkey",))
+        return _matches(ev, mutes, ("pubkey", "event"))
+    if scope == "dmctl":
+        named = {t[1] for t in ev.get("tags") or [] if isinstance(t, list) and len(t) >= 2 and t[0] in ("lt-edit", "lt-unsend")}
+        return any(m.get("target_type") == "event" and m.get("target") in named for m in mutes)
     return False

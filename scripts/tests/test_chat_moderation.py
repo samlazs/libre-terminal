@@ -194,7 +194,7 @@ def test_library():
     check(not moderation.is_event_muted(dm_row, pw), "personal words never hide private messages")
     check(moderation.is_event_muted(dm_row, pp) and moderation.is_event_muted(row, pp),
           "a personally muted user is hidden in the room and in private messages")
-    check(moderation.is_event_muted(row, pe) and not moderation.is_event_muted(dm_row, pe), "a hidden room message")
+    check(moderation.is_event_muted(row, pe) and moderation.is_event_muted(dm_row, pe), "a hidden message, in a room or a private thread")
     check(not moderation.is_event_muted(row, [{"source": "self", "target_type": "word", "target": ""}]),
           "an empty word never matches")
     check(not moderation.is_event_muted(dict(row, scope="deletion"), pp), "other scopes are never muted")

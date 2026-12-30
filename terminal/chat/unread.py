@@ -27,6 +27,7 @@ import time
 
 from . import constants, crypto
 from .events import is_hex64
+from .store import NOT_HIDDEN
 
 _OWN_AUTHORS = """
     SELECT DISTINCT pubkey FROM events WHERE scope='dm' AND peer != '' AND pubkey != peer
@@ -156,7 +157,7 @@ class UnreadMixin:
             peer = r["peer"]
             hush = peer in muted
             last = [] if hush else self._sql("SELECT pubkey, content FROM events WHERE scope='dm' AND peer=? AND "
-                                             "deleted=0 ORDER BY created_at DESC, seq DESC LIMIT 1", (peer,))
+                                             f"deleted=0 AND {NOT_HIDDEN} ORDER BY created_at DESC, seq DESC LIMIT 1", (peer,))
             c = contacts.get(peer) or {}
             out.append({"peer": peer, "npub": crypto.nip19_encode("npub", peer),
                         "name": (profiles.get(peer) or {}).get("name", ""), "last_ts": 0 if hush else int(r["last_ts"] or 0),

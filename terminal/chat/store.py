@@ -47,6 +47,7 @@ ROOMS_DPAPI = "rooms.dpapi"
 ROOMS_SEALED = "rooms.sealed"
 ROOMS_NEXT = "rooms.sealed.next"
 ROOMS_STAGED = "rooms.sealed*.next"
+NOT_HIDDEN = "id NOT IN (SELECT target FROM mutes WHERE source='self' AND target_type='event')"
 STALE_TMP_SEC = 3600                  # a temporary file a stopped program left behind is removed after this long
 PRIVATE_ROOM_DEFAULT_NAME = "Private room"
 JOINED_BY = ("moved", "synced")         # why a room is in the list without a click of the user
@@ -1092,7 +1093,7 @@ class ChatStore:
             out = []
             for r in rows:
                 last = db.execute("SELECT content FROM events WHERE scope='dmreq' AND peer=? AND deleted=0 "
-                                  "ORDER BY created_at DESC, seq DESC LIMIT 1", (r["peer"],)).fetchone()
+                                  f"AND {NOT_HIDDEN} ORDER BY created_at DESC, seq DESC LIMIT 1", (r["peer"],)).fetchone()
                 out.append({"peer": r["peer"], "count": int(r["n"]), "last_ts": int(r["last_ts"] or 0),
                             "last_content": last["content"] if last else ""})
             return out

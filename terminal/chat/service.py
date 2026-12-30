@@ -66,9 +66,11 @@ from websockets.sync.client import connect
 from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room, sync
 from .backfill import BackfillMixin
 from .backup import BackupMixin
+from .drafts import DraftMixin
 from .events import is_hex64
 from .join import JoinMixin
 from .outbox import NotTakenBack, SendMixin, digest, fresh
+from .people import PeopleMixin
 from .relay import RelayPool, is_auth_required
 from .store import PRIVATE_ROOM_DEFAULT_NAME, ChatStore
 from .unread import UnreadMixin, read_key
@@ -162,7 +164,7 @@ class RoomFileBusy(ValueError):
                          "moment.")
 
 
-class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin):
+class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin, PeopleMixin, DraftMixin):
     def __init__(self, chat_dir: Path | None = None, *, backoff_base: float = 2.0, backoff_max: float = 60.0,
                  on_secret=None):
         self.store = ChatStore(chat_dir)
@@ -194,6 +196,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin)
         self._init_backfill()
         self._init_unread()
         self._init_join()
+        self._init_drafts()
         self._discovery: dict = {}           # ad hoc kind-10050 lookups: sub_id -> relay urls still answering
         self._discovery_authors: dict = {}   # ad hoc kind-10050 lookups: sub_id -> the author looked up
         self._dm_relay_misses: dict = {}     # pubkey -> monotonic time of the last lookup that found nothing
@@ -957,9 +960,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin)
         """name, or name + " · " + 4 hex characters when it would read like a saved contact's or the owner's name (a
         self-chosen name never impersonates someone already in the contact list)."""
         name = clean_profile_name(name) or ("npub " + pubkey[:8])
-        taken = {c["nickname"].casefold() for k, c in self.store.get_contacts().items() if k != pubkey}
-        taken.add(self.my_name().casefold())
-        if name.casefold() in taken:
+        if self._reads_like_known(pubkey, name):
             name = f"{name[:MAX_NAME_CHARS - 7]} · {pubkey[:4]}"
         return name
 
@@ -1647,11 +1648,12 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin)
             results[orig_url] = {"status": "pending", "message": type(exc).__name__}
 
     def send_dm(self, peer_pubkey: str, content: str, *, reply_to: str | None = None, extra_tags=None,
-                mentions=None, client_id: str | None = None, identity: str | None = None) -> dict:
+                mentions=None, client_id: str | None = None, identity: str | None = None,
+                confirmed: bool = True) -> dict:
         """A private message (dm.py): the recipient's copy to their inbox relays, a self-copy to the owner's. The rumor
         carries the owner's name. Writing to someone moves their message request into the inbox. An edit or unsend
         (extra tag ["lt-edit" | "lt-unsend", id]) must name one of the owner's messages in this thread. client_id,
-        identity: see outbox.py."""
+        identity: see outbox.py. confirmed: False asks about a name that reads like another's (people.py)."""
         self._check_open()
         if not is_hex64(peer_pubkey):
             raise ValueError("invalid peer pubkey")
@@ -1670,6 +1672,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin)
             raise ValueError("invalid reply id")
         extra = [t for t in dm._clean_tags(extra_tags) if t[0] != "name"]
         content_digest = digest(content, reply_to, extra, mentions)
+        self.confirm_person(peer_pubkey, confirmed)
         if mentions is not None:
             tagged = [peer_pubkey] + [t[1] for t in extra if len(t) >= 2 and t[0] == "p"]
             extra = extra + self._mention_tags(mentions, tagged)

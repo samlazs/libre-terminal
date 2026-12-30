@@ -75,6 +75,9 @@ off):
                             -> 409 client_id_mismatch. While no relay is connected it is kept and answers state "waiting"
                             (without client_id: 503 all_relays_down, nothing kept). identity = the public key the message
                             was written under; another one now -> 409 other_identity. Also 409 too_old | message_gone.
+                            409 confirm_person {person, look_alikes: [{pubkey, npub, name, contact, me}]}: the name of the
+                            recipient reads like someone else's; nothing was sent. Again with confirm_person: true it goes,
+                            and this person is not asked about again under that name.
   GET  /api/chat/outbox    ?client_id | ?id -> {messages: [{client_id, id, seq, scope, peer (room id for a room),
                             created_at, control (an edit or unsend), state: "waiting" (no relay was asked) | "unknown"
                             (asked, no answer) | "refused" (all said no) | "accepted", can_retry, too_old,
@@ -92,7 +95,8 @@ off):
                             -> 409 older_unread with first_unread, nothing is marked. Without seq only what the feed has
                             given out without a gap since the last mark counts as read.
   POST /api/chat/delete    {id, reason?, room_id?} -> {id, deletion_id, relays} (one of the owner's DMs: an unsend)
-  POST /api/chat/mute      {action: mute|unmute|hide, pubkey | event_id | word, reason?} -> {ok, mutes} (local only)
+  POST /api/chat/mute      {action: mute|unmute|hide, pubkey | event_id | word, reason?} -> {ok, mutes} (local only; hide {event_id}:
+                            one message, in a room or a private thread)
   POST /api/chat/contacts  {action: set|delete, pubkey, nickname?, note?}
   POST /api/chat/settings  {relays?, dm_relays?, pow_min?, dms_open?, dms_notify_closed?, dm_strangers?,
                             sync_devices?} -> status
@@ -107,6 +111,10 @@ off):
                             read-only (sending there -> 400), and the answer never holds a secret or invite code.
                             create_private / join_invite while the sealed room secrets cannot be opened -> 409
                             {"code": "room_secrets_unreadable"} (the file is kept, never overwritten).
+  GET  /api/chat/draft     ?identity -> {drafts: [{scope, peer (room id for a room), text, reply_to, updated_at}]} of this
+                            identity, newest first
+  POST /api/chat/draft     {scope, room_id? | peer, text, reply_to?, identity?} -> {ok}; an empty text removes it, sending
+                            the same text too. Kept in memory only, gone when Libre Terminal ends.
 
 room_id: a listed room's id (64 hex). With scope "room" it may be left out only while the global room is the only
 room in the list; otherwise 400 {"code": "room_required"}. An unknown room -> 404 {"code": "unknown_room"}.
@@ -123,6 +131,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 
 from redact import redact, register_secret
 
@@ -132,6 +141,7 @@ from .events import is_hex64
 from .folder_lock import FolderBusy
 from .join import JoinRefused, preflight
 from .outbox import SendRefused
+from .people import ConfirmPerson
 from .service import ChatService, IdentityChanged, IdentityExists, RoomFileBusy, RoomSecretsUnreadable
 from .store import IdentityDamaged
 from .unread import OlderUnread
@@ -694,7 +704,9 @@ def _send(body: dict) -> tuple:
         _err(400, "invalid_message", "client_id goes with a new message, not with an edit.")
     if identity is not None and not is_hex64(identity):
         _err(400, "invalid_message", "identity must be 64 lowercase hex characters.")
-    names = {"client_id": client_id, "identity": identity}
+    names, sure = {"client_id": client_id, "identity": identity}, body.get("confirm_person", False)
+    if not isinstance(sure, bool):
+        _err(400, "invalid_message", "confirm_person must be true or false.")
     if not _unlocked(svc):
         _err(503, "no_identity", "Create or unlock an identity to send messages.")
     bucket = _dm_bucket if scope == "dm" else _room_bucket
@@ -713,7 +725,7 @@ def _send(body: dict) -> tuple:
                     _err(400, "invalid_message", "Only your own messages in this thread can be edited.")
                 res = svc.edit_dm(edit, content)
             else:
-                res = svc.send_dm(peer, content, reply_to=reply_to, extra_tags=tags or None, mentions=mentions, **names)
+                res = svc.send_dm(peer, content, reply_to=reply_to, extra_tags=tags or None, mentions=mentions, confirmed=sure, **names)
         else:
             res = svc.send_room_message(content, reply_to=reply_to, extra_tags=tags or None, mentions=mentions,
                                         room_id=room_id, **names)
@@ -723,6 +735,9 @@ def _send(body: dict) -> tuple:
     except ConnectionError:
         bucket.refund()
         _err(503, "all_relays_down", "Disconnected from all relays; retrying.")
+    except ConfirmPerson as e:
+        bucket.refund()
+        _err(409, e.code, str(e), extra={"person": e.person, "look_alikes": e.look_alikes})
     except ValueError as e:
         bucket.refund()
         if str(e) == "no unlocked identity":
@@ -736,6 +751,8 @@ def _send(body: dict) -> tuple:
         raise
     relays, details = _relay_statuses(res.get("relays"))
     ev = res.get("event") or {}
+    if edit is None:
+        svc._draft_sent(scope, room_id or constants.GLOBAL_CHANNEL_ID if scope == "room" else peer, content)
     send = {k: (res.get("send") or {}).get(k) for k in ("client_id", "state", "can_retry", "too_old")}
     return 200, {"id": ev.get("id", res.get("id", "")), "seq": res.get("seq"), "relays": relays, "relay_details": details,
                  **send}, {}
@@ -811,6 +828,28 @@ def _unread_get(query: dict) -> tuple:
     svc = service()
     scope, peer = _one_chat(svc, query)
     return 200, {"scope": scope, "peer": peer, **svc.unread_state(scope, peer)}, dict(NO_STORE)
+
+
+def _draft_get(query: dict) -> tuple:
+    try:
+        return 200, {"drafts": service().list_drafts(query.get("identity"))}, dict(NO_STORE)
+    except SendRefused as e:
+        _err(409, e.code, "These drafts were written under another identity.")
+
+
+def _draft_post(body: dict) -> tuple:
+    svc = service()
+    scope, peer = _one_chat(svc, body)
+    text, reply_to, identity = _str(body, "text"), _str(body, "reply_to") or "", _str(body, "identity")
+    if text is None or (reply_to and not is_hex64(reply_to)):
+        _err(400, "bad_request", "A draft needs a text; reply_to must be 64 lowercase hex characters.")
+    try:
+        svc.set_draft(scope, peer, text, reply_to=reply_to, identity=identity)
+    except SendRefused as e:
+        _err(409, e.code, "This draft was written under another identity; it is not kept.")
+    except ValueError as e:
+        _err(400, "bad_request", str(e))
+    return 200, {"ok": True}, dict(NO_STORE)
 
 
 def _read(body: dict) -> tuple:
@@ -1053,12 +1092,12 @@ def _settings(body: dict) -> tuple:
 
 _GET = {"/api/chat/status": None, "/api/chat/feed": None, "/api/chat/dms": None, "/api/chat/contacts": None,
         "/api/chat/mutes": None, "/api/chat/search": None, "/api/chat/export": None, "/api/chat/card": None,
-        "/api/chat/outbox": None, "/api/chat/unread": None, "/api/chat/preflight": None}
+        "/api/chat/outbox": None, "/api/chat/unread": None, "/api/chat/preflight": None, "/api/chat/draft": None}
 _POST = {"/api/chat/enable": _enable, "/api/chat/identity": _identity_route, "/api/chat/send": _send,
          "/api/chat/delete": _delete, "/api/chat/mute": _mute, "/api/chat/settings": _settings, "/api/chat/read": _read,
          "/api/chat/contacts": _contacts_post, "/api/chat/rooms": _rooms_route, "/api/chat/requests": _requests_route,
          "/api/chat/card": _card_post, "/api/chat/outbox": _outbox_post, "/api/chat/join": _join,
-         "/api/chat/backup": _backup}
+         "/api/chat/backup": _backup, "/api/chat/draft": _draft_post}
 _WHILE_OFF = ("/api/chat/enable", "/api/chat/join", "/api/chat/backup")
 
 
@@ -1093,6 +1132,8 @@ def _route(method: str, path: str, query: str, body: bytes | None) -> tuple:
             return _outbox_get(q)
         if path == "/api/chat/unread":
             return _unread_get(q)
+        if path == "/api/chat/draft":
+            return _draft_get(q)
         return _dms()
     try:
         data = json.loads((body or b"{}").decode("utf-8") or "{}")
@@ -1105,6 +1146,18 @@ def _route(method: str, path: str, query: str, body: bytes | None) -> tuple:
     return _POST[path](data)
 
 
+def _place(e: BaseException) -> str:
+    """Where in the chat an error happened (file:line of the innermost chat frame). Its text never goes into the log: it may
+    quote a message, a name or a key."""
+    at, tb = "?", e.__traceback__
+    while tb is not None:
+        file = Path(tb.tb_frame.f_code.co_filename)
+        if file.parent == Path(__file__).parent:
+            at = f"{file.name}:{tb.tb_lineno}"
+        tb = tb.tb_next
+    return at
+
+
 def handle(method: str, path: str, query: str = "", body: bytes | None = None, log=None) -> tuple[int, dict, dict]:
     """One /api/chat/* request (already checked by server.py) -> (status, JSON object, extra headers)."""
     try:
@@ -1115,5 +1168,5 @@ def handle(method: str, path: str, query: str = "", body: bytes | None = None, l
         return 503, {"detail": "Chat is restarting; try again.", "code": "unavailable"}, {"Retry-After": "1"}
     except Exception as e:  # noqa: BLE001
         if log is not None:
-            log(f"chat {method} {path} failed: {type(e).__name__}: {redact(e)}")
+            log(f"chat {method} {path} failed: {type(e).__name__} at {_place(e)}")
         return 500, {"detail": "The chat request failed.", "code": "internal"}, {}
