@@ -4,7 +4,7 @@
 :root[data-style] {
   /* chart colours, the same in both looks and in every PNG; glass.js reads them from here */
   --chart-1: #5aa2ff; --chart-2: #ddd82d; --chart-3: #ea6294; --chart-4: #56ebe6;
-  --chart-5: #8f78ba; --chart-6: #699541; --chart-7: #8ec2fd; --chart-8: #d1be71;
+  --chart-5: #576ae2; --chart-6: #827729; --chart-7: #c9faac; --chart-8: #d8a330;
   --chart-up: #3ecf8e; --chart-down: #ff6257; --chart-warn: #ffca76;
   --heat-up: #18774c; --heat-mid: #2a2a2a; --heat-down: #b5382f;
   /* type */
