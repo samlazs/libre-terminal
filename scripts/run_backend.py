@@ -535,6 +535,25 @@ def _short_oecd_answer(prov: str, params, value, saved=None) -> bool:
     return since is not None and (first - since).days > 366
 
 
+def cache_revisions():
+    """Version fetcher payloads by the code of their provider patches, including helper patches.
+    View-only installers cannot affect what the fetcher saves. Explicit class revisions still apply.
+    """
+    import hashlib
+    import inspect
+
+    views = {"imf_map_coordinates", "imf_table_scale_label", "usaspending_format", "oecd_dataflow_list"}
+    hashes = {}
+    for patch in PATCHES:
+        for dist in patch.targets:
+            package = dist.replace("-", "_")
+            if package not in CACHE_POLICY or patch.id in views:
+                continue
+            digest = hashes.setdefault(package, hashlib.sha256())
+            digest.update(inspect.getsource(patch.install).encode())
+    return {k: h.hexdigest()[:16] for k, h in hashes.items()}
+
+
 def install_fetch_cache(applied: list):
     import asyncio
     import gzip
@@ -546,6 +565,7 @@ def install_fetch_cache(applied: list):
     from openbb_core.provider.abstract.fetcher import Fetcher
 
     orig = Fetcher.fetch_data.__func__
+    revisions = cache_revisions()
     inflight: dict = {}
     retry_at: dict = {}         # OECD only (hourly quota): query -> when it may be asked again after a failed or partial answer
 
@@ -585,7 +605,8 @@ def install_fetch_cache(applied: list):
         except Exception:  # noqa: BLE001
             return await orig(cls, params, credentials, **kwargs)
         # a runtime patch that changes what a fetcher returns sets _terminal_cache_rev, so answers saved before it are not served
-        rev = getattr(cls, "_terminal_cache_rev", "")
+        revision = revisions.get(cls.__module__.split(".")[0])
+        rev = ":".join(filter(None, (revision, getattr(cls, "_terminal_cache_rev", ""))))
         key = hashlib.sha1(f"{cls.__module__}.{cls.__qualname__}{'@' + rev if rev else ''}|{ident}".encode()).hexdigest()[:24]
         p = path_for(key, prov)
         t, saved = await asyncio.to_thread(read, p)
@@ -866,6 +887,27 @@ def _richmond_sheet_alias(wanted: str, names: list) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+def ffiec_dollars(rows):
+    """Executive Summary monetary cells have already been multiplied by 1,000 by the provider."""
+    def clean(text):
+        text = re.sub(r"\$\s*\(000\)", "$", text, flags=re.I)
+        return re.sub(r"\bin thousands(?: of dollars)?\b", "in dollars", text, flags=re.I)
+
+    return [dict(row, **{k: clean(row[k]) for k in ("label", "narrative") if isinstance(row.get(k), str)}) for row in rows]
+
+
+def install_ffiec_dollars(applied):
+    from openbb_federal_reserve.models.executive_summary import FederalReserveExecutiveSummaryFetcher as F
+    orig = F.transform_data
+
+    def transform_data(query, data, **kwargs):
+        return orig(query, ffiec_dollars(data), **kwargs)
+
+    F.transform_data = staticmethod(transform_data)
+    F._terminal_cache_rev = "ffiec_whole_dollars_1"
+    applied.append("FFIEC Executive Summary monetary headings in whole dollars")
+
+
 def install_richmond_sheet_rename(applied: list):
     """Every Richmond Fed survey card reads its workbook sheet by exact name (richmond_surveys.parse_survey_records).
     The Richmond Fed renamed the service-sector sheet "Non-Mfg Historical Series" to "Non-Mfg Series" (seen 2026-12-10),
@@ -899,6 +941,10 @@ def install_richmond_sheet_rename(applied: list):
 
     parse_survey_records._lt_sheet_alias = True
     rs.parse_survey_records = parse_survey_records
+    provider = getattr(sys.modules["openbb_federal_reserve"], "federal_reserve_provider", None)
+    for f in provider.fetcher_dict.values() if provider else ():
+        if "Richmond" in f.__name__:
+            f._terminal_cache_rev = "richmond_sheet_1"
     applied.append("Richmond Fed surveys read a renamed workbook sheet")
 
 
@@ -5310,6 +5356,7 @@ def install_fred_keyless(applied: list):
 
     rl._fetch = _fetch
     for f in fred_provider.fetcher_dict.values():
+        f._terminal_cache_rev = "fred_public_1"
         f.require_credentials = False               # the key is checked per request above instead
     applied.append("FRED series without a key (public download)")
 
@@ -7325,6 +7372,11 @@ def install_imf_arcgis_fix(applied: list):
         except Exception as e:
             raise OpenBBError(f"Error fetching ports data: {e} -> {e.args}") from e
 
+    provider = getattr(sys.modules["openbb_imf"], "imf_provider", None)
+    for f in provider.fetcher_dict.values() if provider else ():
+        if f.__module__.rsplit(".", 1)[-1] in {"port_volume", "country_activity", "container_metrics", "monthly_trade",
+                                              "disruption_events", "disruption_sankey", "maritime_chokepoint_volume"}:
+            f._terminal_cache_rev = "portwatch_complete_1"
     pwh.get_daily_chokepoint_data = get_daily_chokepoint_data
     pwh.get_daily_port_activity_data = get_daily_port_activity_data
     pwh.list_ports = list_ports
@@ -7632,6 +7684,7 @@ PATCHES = [
     Patch("imf_map_coordinates", "IMF disruption map coordinates", install_imf_map_coordinates, targets=_targets("openbb-imf")),
     Patch("imf_arcgis_fix", "IMF PortWatch ArcGIS error checks", install_imf_arcgis_fix, targets=_targets("openbb-imf")),
     Patch("tmx_filings_fix", "TMX SEDAR+ filings missing description coercion", install_tmx_filings_fix, targets=_targets("openbb-tmx")),
+    Patch("ffiec_dollars", "FFIEC whole-dollar headings", install_ffiec_dollars, targets=_targets("openbb-federal-reserve")),
     Patch("richmond_sheet_rename", "Richmond Fed survey renamed workbook sheet", install_richmond_sheet_rename, targets=_targets("openbb-federal-reserve")),
     Patch("rss_feed_errors", "RSS news feed errors and working default feeds", install_rss_feed_errors, targets=_targets("openbb-news")),
     Patch("yfinance_losers_fix", "Yahoo Finance top losers filter", install_yfinance_losers_fix, targets=_targets("openbb-yfinance")),

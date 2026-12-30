@@ -223,4 +223,18 @@ with patch.object(C, "_est_raw", return_value=raw), patch.object(C, "_report_inf
     result = _earn_model("TSM", today=day, need_implied=False)["latest"]
     check(result["eps"]["surprise"] is None and result["rev"]["surprise"] is None, "no phantom 27.8% or 3161%")
 
+
+
+# FDIC BankFind / FFIEC JPM 2026Q3. Provider already expands $000.
+money = [4174631000, 44485000, 13150000, 331613000]
+sample_rows = [dict(label="Income Statement $ (000):", is_header=True)]
+sample_rows += [dict(label=k, value=v*1000, narrative="Amount in thousands of dollars")
+                for k, v in zip(("ASSET", "NETINC", "NETINCQ", "EQTOT"), money)]
+fixed = backend.ffiec_dollars(sample_rows)
+check("000" not in fixed[0]["label"] and "thousands" not in str(fixed), "whole-dollar headers and narrative")
+check([r["value"] for r in fixed[1:]] == [v*1000 for v in money], "no second scale")
+for package in ("openbb_imf", "openbb_fred", "openbb_federal_reserve"):
+    check(backend.cache_revisions()[package], "a new cache namespace for " + package)
+check(backend.cache_revisions() == backend.cache_revisions(), "stable fetch revisions")
+
 done("number_rules")
