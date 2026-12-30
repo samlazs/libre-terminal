@@ -116,7 +116,7 @@ class StateUnreadable(Exception):
 
 
 def _storage_error(exc):
-    if isinstance(exc, TimeoutError):
+    if isinstance(exc, TimeoutError) or getattr(exc, "winerror", None) in (32, 33):
         return {"detail": "Another window is saving. Wait a moment and try again.", "busy": True}
     if isinstance(exc, PermissionError) or exc.errno == errno.EROFS:
         return {"detail": "Saved work is read-only. Allow writing to the local folder and try again."}
@@ -161,6 +161,8 @@ def _parse_state(path: Path, raw=None):
     try:
         obj = _state_json(path.read_bytes() if raw is None else raw)
     except OSError as e:
+        if path == STATE_FILE and isinstance(e, PermissionError):
+            raise TimeoutError("the saved file is in use") from None  # never replace it with an older copy
         return None, f"cannot be read ({e.strerror or e})"
     except (ValueError, RecursionError):
         return None, "is not valid JSON"
@@ -438,6 +440,8 @@ def _best_copy(scope):
             obj = _open_copy(scope, doc["id"])
             if obj.get("_rev", 0) == doc["rev"]:
                 return obj
+        except PermissionError:
+            raise TimeoutError("a newer copy is in use") from None  # never settle for an older one
         except state_store.BAD_COPY:
             continue  # lt-allow: damaged copies remain listed, try the next candidate
     return best
@@ -472,10 +476,7 @@ def _open_copy(scope, key):
 
 def _snapshot_list(key):
     # Manifests are published last and immutable. Listing must also work on read-only media.
-    try:
-        identity = state_store.profile((STATE_DIR.parent / ".state-lock").read_bytes())
-    except FileNotFoundError:
-        identity = None
+    identity = state_store.identity(STATE_DIR)
     if not key:
         return [{k: doc[k] for k in ("id", "created", "rev", "kind", "earlier", "damaged") if k in doc}
                 for doc in state_store.snapshots(STATE_DIR, identity)]
@@ -594,13 +595,13 @@ def _save_state(obj, headers):
         old = {}
         if state_store.missing(STATE_FILE):
             raise StateUnreadable("Your saved file is missing. Choose a recovery option.")
-        base = scope + ".empty"
+        base = state_store.empty(scope, STATE_FILE)
         if STATE_FILE.exists():
             raw = STATE_FILE.read_bytes()
             old, problem = _parse_state(STATE_FILE, raw)
             if old is None:
                 raise StateUnreadable("The saved file is unreadable. Reload to recover it.")
-            base = state_store.revision(scope, raw, old)
+            base = state_store.revision(scope, STATE_FILE, raw, old)
         rev = old.get("_rev", 0)
         expected = headers.get("X-State-Base")
         op = headers.get("X-State-Op", "")
@@ -643,7 +644,7 @@ def _save_state(obj, headers):
             result.setdefault("ui", {})["addr"] = old["ui"]["addr"]
         if expected:
             result["_op"] = op
-            result["_savedRev"] = rev + 1
+            result["_savedRev"], result["_app"] = rev + 1, VERSION  # an older program keeps both and only moves _rev
             history = old.get("_ops")
             result["_ops"] = (history[-63:] if isinstance(history, list) else []) + [[op, rev + 1]]
         cleaned = bool(expected) and _drop_deleted_refs(result)
@@ -677,7 +678,7 @@ def _save_state(obj, headers):
         receipt = {"ok": True, "rev": rev + 1, "op": op}
         if cleaned:
             receipt["state"] = result
-        return 200, receipt, state_store.revision(scope, encoded, result)
+        return 200, receipt, state_store.revision(scope, STATE_FILE, encoded, result)
 
 
 # Layout versions describe dashboard edits only. Private data evolves independently.
@@ -1301,10 +1302,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state/snapshots" or path.startswith("/api/state/snapshots/"):
             if not self._same_origin():
                 return self._json(403, {"detail": "cross-origin request refused"})
+            key = path.partition("/snapshots/")[2]
             try:
-                return self._json(200, _snapshot_list(path.partition("/snapshots/")[2]))
+                return self._json(200, _snapshot_list(key))
+            except (PermissionError, TimeoutError):
+                return self._json(503, {"detail": "Saved copies are in use. Wait a moment and try again.", "busy": True})
             except state_store.BAD_COPY:
-                return self._json(404, {"detail": "Snapshot unavailable."})
+                gone = not state_store.present(STATE_DIR, key.removesuffix("/work"))
+                return self._json(404, {"detail": "This copy is no longer kept." if gone else "This copy is damaged.",
+                                        "gone": gone})
         if path == "/api/state":
             if not self._same_origin():
                 return self._json(403, {"detail": "cross-origin request refused"})
@@ -1317,21 +1323,22 @@ class Handler(BaseHTTPRequestHandler):
             except StateUnreadable as e:
                 return self._json(503, {"detail": str(e), "state_unreadable": True,
                                         "missing": state_store.missing(STATE_FILE)},
-                                  headers={"X-State-Base": scope + ".empty"})
+                                  headers={"X-State-Base": state_store.empty(scope, STATE_FILE)})
             except OSError as e:
                 problem = _storage_error(e)
-                # Read a single atomic image without attempting a repair when the lock is read-only.
-                if isinstance(e, PermissionError):
+                # Read a single atomic image without attempting a repair when the lock is held or read-only.
+                if isinstance(e, (PermissionError, TimeoutError)):
                     try:
-                        scope = state_store.profile((STATE_DIR.parent / ".state-lock").read_bytes())
+                        scope = state_store.identity(STATE_DIR)
                         data = STATE_FILE.read_bytes()
                         obj, _ = _parse_state(STATE_FILE, data)
-                        if obj is not None:
-                            return self._json(200, obj, headers={"X-State-Base": state_store.revision(scope, data, obj),
-                                                                 "X-State-Notice": urllib.parse.quote(problem["detail"])})
-                    except (OSError, StateUnreadable):
-                        problem["state_unreadable"] = True
-                return self._json(503, {**problem, "state_unreadable": True})
+                        if obj is not None and scope:
+                            told = {} if problem.get("busy") else {"X-State-Notice": urllib.parse.quote(problem["detail"])}
+                            return self._json(200, obj, headers={
+                                "X-State-Base": state_store.revision(scope, STATE_FILE, data, obj), **told})
+                    except (OSError, StateUnreadable) as unread:
+                        log(f"saved work not readable without the lock: {type(unread).__name__}")
+                return self._json(503, problem if problem.get("busy") else {**problem, "state_unreadable": True})
             raw = self._dumps_strict(obj)
             headers = {"X-State-Base": base}
             if notice:

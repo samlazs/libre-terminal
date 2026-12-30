@@ -163,7 +163,7 @@ test_snapshot 14 14 14
 test_sources 595 595 595
 test_spending_views 115 115 115
 test_state 45 45 45
-test_state_store 53 53 53
+test_state_store 71 71 71
 test_state_windows 2 2 2 browser windows
 test_statement_filings 26 26 26
 test_statement_fx 39 39 39

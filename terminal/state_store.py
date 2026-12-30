@@ -9,12 +9,26 @@ import time
 from contextlib import contextmanager, suppress
 
 WAIT = 1.5
+LOCK_AT = 1 << 20  # Windows locks are mandatory. Lock past the identity so that it always stays readable.
 
 
 def profile(identity):
+    """Owner of the recovery copies. It follows the secret, so copies survive a move."""
     if len(identity) != 16:
         raise OSError("invalid saved work identity")
     return hashlib.sha256(identity + b"/default").hexdigest()[:24]
+
+
+def identity(directory):
+    """The copies' owner, read without the lock. None on a fresh or not yet identified root."""
+    with suppress(FileNotFoundError):
+        return profile(raw) if (raw := (directory.parent / ".state-lock").read_bytes()) else None
+
+
+def live(scope, path):
+    """Link between an open page and its file. Also names the folder, so a copied install is another one."""
+    place = os.path.normcase(os.path.realpath(path.parent.parent))
+    return hashlib.sha256(f"{scope}/{place}".encode("utf-8", "surrogatepass")).hexdigest()[:24]
 
 
 @contextmanager
@@ -25,10 +39,10 @@ def locked(directory, mutex):
         raise TimeoutError("another window is saving")
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        with (directory.parent / ".state-lock").open("a+b") as handle:
+        with (directory.parent / ".state-lock").open("a+b", buffering=0) as handle:
             while True:
                 try:
-                    handle.seek(0)
+                    handle.seek(LOCK_AT)
                     if os.name == "nt":
                         import msvcrt
                         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
@@ -43,7 +57,6 @@ def locked(directory, mutex):
             handle.seek(0)
             if not handle.read(1):
                 handle.write(secrets.token_bytes(16))
-                handle.flush()
                 os.fsync(handle.fileno())
             handle.seek(0)
             yield profile(handle.read(16))
@@ -53,12 +66,17 @@ def locked(directory, mutex):
 
 def token(scope, path):
     if not path.exists():
-        return scope + ".empty"
+        return empty(scope, path)
     raw = path.read_bytes()
-    return revision(scope, raw, json.loads(raw))
+    return revision(scope, path, raw, json.loads(raw))
 
 
-def revision(scope, raw, obj):
+def empty(scope, path):
+    return live(scope, path) + ".empty"
+
+
+def revision(scope, path, raw, obj):
+    scope = live(scope, path)
     epoch = obj.get("_generation")
     if epoch:
         scope += "-" + hashlib.sha256(str(epoch).encode()).hexdigest()[:16]
@@ -141,6 +159,7 @@ KEY = re.compile(r"[0-9]+-[0-9a-f]{16}")
 FULL = {"update", "newer"}
 KINDS = FULL | {"layout", "import", "private", "delete", "undo", "restore"}
 COPY_BYTES = 100 * 1024 * 1024
+KEEP_FULL, KEEP_OTHER = 3, 25
 BAD_COPY = (OSError, KeyError, TypeError, ValueError, RecursionError)
 
 
@@ -151,6 +170,7 @@ def _manifest(folder):
     data = json.loads(_direct(_direct(folder) / "manifest.json").read_bytes())
     if (data["id"] != key or data["kind"] not in KINDS or type(data["rev"]) is not int
             or not re.fullmatch("[0-9a-f]{24}", data["scope"])
+            or type(data.get("seq", 0)) is not int
             or not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", data["created"])
             or not isinstance(data["files"], dict)
             or any(not _owned(k) or not re.fullmatch("[0-9a-f]{64}", v) for k, v in data["files"].items())):
@@ -168,20 +188,35 @@ def verified(directory, scope, key):
     return data
 
 
-def _folders(directory):
-    root = recovery(directory)
-    if root.exists():
-        yield from sorted((p for p in root.iterdir() if KEY.fullmatch(p.name)), reverse=True)
+def _manifests(directory, wait=False):
+    """(folder, manifest), newest first by running number. The manifest is None when it is damaged.
+
+    A manifest is published last and removed first, so a folder without one is no copy. Folder names and
+    clocks never decide the order. With `wait`, a file held by another program raises: that is no damage."""
+    root, rows = recovery(directory), []
+    for folder in root.iterdir() if root.exists() else ():
+        if KEY.fullmatch(folder.name):
+            try:
+                rows.append((folder, _manifest(folder)))
+            except FileNotFoundError:
+                continue  # lt-allow: being written or just removed, never a finished copy
+            except BAD_COPY as exc:
+                if wait and isinstance(exc, PermissionError):
+                    raise
+                rows.append((folder, None))
+    return sorted(rows, key=lambda row: ((row[1] or {}).get("seq", 0), row[0].name), reverse=True)
+
+
+def present(directory, key):
+    return bool(KEY.fullmatch(key)) and (recovery(directory) / key / "manifest.json").exists()
 
 
 def snapshots(directory, scope):
-    for folder in _folders(directory):
-        try:
-            data = _manifest(folder)
-            if "state.json" in data["files"]:
-                yield {**data, "earlier": data["scope"] != scope}
-        except BAD_COPY:
+    for folder, data in _manifests(directory, wait=True):
+        if data is None:
             yield {"id": folder.name, "damaged": True}
+        elif "state.json" in data["files"]:
+            yield {**data, "earlier": data["scope"] != scope}
 
 
 def _discard(folder, names=None):
@@ -195,45 +230,47 @@ def _discard(folder, names=None):
         return
     if names is not None and {p.name for p in files} != set(names):
         return
+    manifest.unlink(missing_ok=True)  # First, so that a reader never meets half a copy.
     for path in files:
         path.unlink()
     if state.exists():
         state.rmdir()
-    manifest.unlink(missing_ok=True)
     folder.rmdir()
 
 
 def prune(directory, protect):
+    """Keep the newest 3 `update`, the newest 3 `newer`, and 25 others within COPY_BYTES. The newest copy of every
+    kind and of every saved version always stays, and so does each copy whose place in the order is unclear."""
     with suppress(*BAD_COPY):
-        groups = {True: [], False: []}
-        for folder in _folders(directory):
+        root = recovery(directory)
+        for folder in root.iterdir():
             with suppress(*BAD_COPY):
-                if not _direct(folder).is_dir():
-                    continue
-                if not _direct(folder / "manifest.json").exists():
-                    if folder.name not in protect and time.time() - folder.stat().st_mtime > 3600:
-                        _discard(folder)
-                    continue
-                doc = _manifest(folder)
-                state = _direct(folder / "state")
-                size = sum(_direct(state / name).stat().st_size for name in doc["files"])
-                groups[doc["kind"] in FULL].append((folder, doc, size))
-        for full, rows in groups.items():
-            kinds, keep, total = set(), set(protect), 0
-            for folder, doc, size in rows:
-                if not full and doc["kind"] not in kinds:
-                    keep.add(folder.name)
-                    kinds.add(doc["kind"])
-                if folder.name in keep:
-                    total += size
-            count = sum(folder.name in keep for folder, _, _ in rows)
-            for folder, doc, size in rows:
-                if folder.name in keep:
-                    continue
-                if count < (3 if full else 25) and (full or total + size <= COPY_BYTES):
-                    total += size
+                if (KEY.fullmatch(folder.name) and folder.name not in protect and _direct(folder).is_dir()
+                        and not _direct(folder / "manifest.json").exists()
+                        and abs(time.time() - folder.stat().st_mtime) > 3600):
+                    _discard(folder)
+        rows = [(folder, doc) for folder, doc in _manifests(directory) if doc]
+        numbers = [doc.get("seq", 0) for _, doc in rows]
+        groups, reserved = {}, set()
+        for folder, doc in rows:
+            if doc.get("seq", 0) < 1 or numbers.count(doc["seq"]) > 1:
+                continue
+            group = doc["kind"] if doc["kind"] in FULL else ""
+            firsts = {(doc["kind"],), (group, str(doc.get("uidrev")), str(doc.get("app")))}
+            with suppress(*BAD_COPY):
+                size = sum(_direct(folder / "state" / name).stat().st_size for name in doc["files"])
+                groups.setdefault(group, []).append((folder, doc, size, folder.name in protect or not firsts <= reserved))
+                reserved |= firsts
+        for group, found in groups.items():
+            count = 0 if group else sum(keep for *_, keep in found)
+            total = sum(size for *_, size, keep in found if keep)
+            for folder, doc, size, keep in found:
+                if group:
                     count += 1
-                else:
+                    keep = keep or count <= KEEP_FULL
+                elif not keep and count < KEEP_OTHER and total + size <= COPY_BYTES:
+                    keep, count, total = True, count + 1, total + size
+                if not keep:
                     with suppress(*BAD_COPY):
                         _discard(folder, doc["files"])
 
@@ -253,6 +290,7 @@ def snapshot_before_update(directory, scope, old, write, *, kind="update"):
 
 def _copy(directory, scope, old, write, kind, folder):
     key, target = folder.name, folder / "state"
+    seq = 1 + max((doc.get("seq", 0) for _, doc in _manifests(directory) if doc), default=0)
     target.mkdir(mode=0o700)
     complete = kind in FULL
     files = _inventory(directory, complete)
@@ -261,7 +299,8 @@ def _copy(directory, scope, old, write, kind, folder):
     if files != _inventory(directory, complete) or files != _inventory(target, True):
         raise OSError("saved work changed during snapshot")
     data = {"id": key, "scope": scope, "kind": kind, "files": files, "rev": old.get("_rev", 0),
-            "uidrev": old.get("uidrev"), "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+            "uidrev": old.get("uidrev"), "app": old.get("_app") if old.get("_savedRev") == old.get("_rev", 0) else None,
+            "seq": seq, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     write(folder / "manifest.json", json.dumps(data), durable=True)
     if verified(directory, scope, key) != data:
         raise OSError("snapshot verification failed")

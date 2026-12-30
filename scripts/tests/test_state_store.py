@@ -216,7 +216,12 @@ for name in ("state", "recovery"):
 shutil.copyfile(root / ".state-lock", moved / ".state-lock")
 with patch.object(server, "STATE_DIR", moved / "state"), patch.object(server, "STATE_FILE", moved / "state/state.json"):
     update = next(row["id"] for row in server._snapshot_list("") if row["kind"] == "update" and row["id"] != key)
-    check(request()[2] == original_token, "copied root keeps identity")
+    copied = request()
+    before = server.STATE_FILE.read_bytes()
+    check(copied[2].split(".")[0] != original_token.split(".")[0]
+          and request({"v": 4, "_rev": copied[1]["_rev"]}, original_token, "cross")[0] == 409
+          and server.STATE_FILE.read_bytes() == before, "a page of the first folder cannot write into its copy")
+    check(not any(row.get("earlier") for row in server._snapshot_list("")), "copies belong to the moved folder too")
     prior_copy, later_copy = server.rollback_19(update, request()[2])
     check(prior_copy.exists() and later_copy.exists(), "rollback after moving local")
     (moved / ".state-lock").unlink()
@@ -242,7 +247,7 @@ for i in range(29):
 for i in range(4):
     server.snapshot_before_update()
 rows = server._snapshot_list("")
-check(sum(r.get("kind") in ("update", "newer") for r in rows) == 3 and
+check(sum(r.get("kind") == "update" for r in rows) == 3 + 1 and sum(r.get("kind") == "newer" for r in rows) == 1 and
       sum(r.get("kind") in ("delete", "layout") for r in rows) == 25 and
       any(r.get("kind") == "layout" for r in rows), "keep 3 updates and 25 operations including rare kinds")
 check(not orphan.exists() and fresh.exists() and foreign.exists() and
@@ -260,6 +265,122 @@ with patch.object(state_store.os, "fsync", side_effect=OSError(28, "no space")):
     else:
         failed = False
     check(failed and set(copies.iterdir()) == before, "failed snapshot leaves no partial files")
+
+
+
+# Clean-up never takes the only other version, whatever the clock said when a copy was made.
+def installed(name):
+    base = root / name / "state"
+    base.mkdir(parents=True)
+    return patch.multiple(server, STATE_DIR=base, STATE_FILE=base / "state.json")
+
+
+def kinds():
+    return {row["id"]: row["kind"] for row in server._snapshot_list("")}
+
+
+def bound(operation, action="save", **fields):
+    now = request()
+    doc = {k: v for k, v in now[1].items() if not k.startswith("_") or k == "_rev"}
+    return request({**doc, **fields}, now[2], operation, action)
+
+
+with installed("versions"):
+    server.STATE_FILE.write_text(json.dumps({**draft, "_rev": 3}), encoding="utf-8")
+    upd19 = server.snapshot_before_update()
+    check(bound("work", groups={"two": {"Symbol": "B"}})[0] == 200, "work in the new version")
+    newer20 = server.rollback_19(upd19, request()[2])[1].name
+    for i in range(5):
+        bound(f"more{i}", groups={"two": {"Symbol": f"N{i}"}})
+        last = server.snapshot_before_update()
+    left = kinds()
+    prior = [k for k in left if request(path="/api/state/snapshots/" + k)[1]["groups"] == draft["groups"]]
+    check({newer20, last} <= left.keys() and [left[k] for k in prior] == ["update"] and list(left.values()).count("update") == 4,
+          "repeated updates keep the only older and the only newer copy")
+    old = json.loads(server.STATE_FILE.read_text(encoding="utf-8"))
+    old["_rev"] += 1  # the older program saved again and left our receipt as it was
+    server.STATE_FILE.write_text(json.dumps(old), encoding="utf-8")
+    known = set(kinds())
+    bound("return", "delete")
+    returned = next(k for k, kind in kinds().items() if k not in known and kind == "delete")
+    for i in range(27):
+        bound(f"del{i}", "delete")
+    check(returned in kinds() and sum(v == "delete" for v in kinds().values()) == 25,
+          "operations keep the last copy of work done in the older version")
+
+real_time = state_store.time.time_ns
+for label, shift in (("fast", 86400 * 10**9), ("short", 946684800 * 10**9 - real_time())):
+    with installed(label):
+        server.STATE_FILE.write_text(json.dumps({**draft, "_rev": 1}), encoding="utf-8")
+        bound("first")
+        with patch.object(state_store.time, "time_ns", lambda: real_time() + shift):
+            for i in range(26):
+                bound(f"old{i}", "delete")
+                if i > 22:
+                    server.snapshot_before_update()
+        fresh_copies = []
+        for i in range(3):
+            seen = set(kinds())
+            bound(f"new{i}", "delete")
+            server.snapshot_before_update()
+            fresh_copies += set(kinds()) - seen
+        listed = list(kinds())
+        check(len(fresh_copies) == 6 and set(fresh_copies) == set(listed[:6]), label + " clock never ranks an old copy ahead")
+        folder = state_store.recovery(server.STATE_DIR)
+        for i, copy in enumerate(reversed(listed)):  # the two oldest get an unclear place
+            if i < 2:
+                doc = json.loads((folder / copy / "manifest.json").read_bytes())
+                doc.pop("seq", 0) if i else doc.update(seq=10**6)
+                (folder / copy / "manifest.json").write_text(json.dumps(doc), encoding="utf-8")
+        twin = json.loads((folder / listed[7] / "manifest.json").read_bytes())
+        twin["seq"] = 10**6
+        (folder / listed[7] / "manifest.json").write_text(json.dumps(twin), encoding="utf-8")
+        for i in range(30):
+            bound(f"later{i}", "delete")
+        check({listed[7], listed[-1], listed[-2]} <= kinds().keys(), label + " clock, unclear order is kept")
+
+# Another process holds the lock, or a scanner holds a copy. Reading goes on, or says busy, and never says damaged.
+with installed("held"):
+    server.STATE_FILE.write_text(json.dumps({**draft, "_rev": 1}), encoding="utf-8")
+    bound("first")
+    bound("second", "delete")
+    held = next(iter(kinds()))
+    quiet = request()
+    with patch.object(state_store, "WAIT", 0.05), state_store.locked(server.STATE_DIR, threading.Lock()):
+        listing = request(path="/api/state/snapshots")
+        check(listing[0] == 200 and not any(row.get("damaged") or row["earlier"] for row in listing[1]), "list while saving")
+        check(request(path=f"/api/state/snapshots/{held}/work")[0] == 200, "open a copy while saving")
+        check(request() == quiet, "read the saved work while saving")
+        writing = request({**draft, "_rev": quiet[1]["_rev"]}, quiet[2], "late")
+        check(writing[0] == 503 and writing[1]["busy"], "a second writer is told to wait")
+    read_bytes = server.Path.read_bytes
+
+    def scanner(name):
+        def read(path):
+            if path.name == name:
+                raise PermissionError(13, "held")
+            return read_bytes(path)
+        return patch.object(server.Path, "read_bytes", read)
+
+    with scanner("manifest.json"):
+        answers = [request(path="/api/state/snapshots" + rest) for rest in ("", f"/{held}/work")]
+        check(all(a[0] == 503 and a[1]["busy"] for a in answers), "a held manifest is busy, not damaged")
+    with scanner("state.json"):
+        copy = request(path=f"/api/state/snapshots/{held}/work")
+        now = request()
+        check(copy[0] == 503 and copy[1]["busy"] and now[0] == 503 and now[1]["busy"] and not now[1].get("state_unreadable"),
+              "a held file is busy, not unreadable")
+    check(request() == quiet and not list(server.STATE_DIR.glob("state.corrupt-*")), "a held file is never replaced")
+    server.STATE_FILE.unlink()
+    lost = request()
+    with scanner("state.json"):
+        check(request({}, lost[2], "wait", "recover")[1].get("busy") and not server.STATE_FILE.exists(),
+              "recovery waits for a held copy instead of taking an older one")
+    away = request(path="/api/state/snapshots/1-1234567890abcdef/work")
+    check(away[0] == 404 and away[1]["gone"], "a cleaned away copy is named as such")
+    (state_store.recovery(server.STATE_DIR) / held / "state/state.json").write_bytes(b"{")
+    broken = request(path=f"/api/state/snapshots/{held}/work")
+    check(broken[0] == 404 and not broken[1]["gone"], "a damaged copy is still named damaged")
 
 srv.shutdown()
 srv.server_close()
