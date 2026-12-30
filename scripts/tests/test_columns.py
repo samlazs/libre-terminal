@@ -341,5 +341,7 @@ check(rec["f"]["recommendation"]["labels"] == {"strong_buy": "Strong buy", "buy"
       and "labels" not in rec["f"].get("name", {}), "recommendation codes read as words")
 trades = C.spec({"widgetId": "w", "data": {"table": {"columnsDefs": []}}}, "tmx/markets/trades")
 check(trades["show"] == ["date", "price", "volume", "buyer_name", "seller_name"] and trades["h"]["buyer_name"] == "Buyer", "TMX trades: time, price, volume, buyer, seller")
+check(trades["h"]["date"] == "Time (ET)" and trades["f"]["price"] == {"pinned": "left", "ccyOf": "tmx"} and trades["f"]["date"]["pinned"] == "left",
+      f"TMX trades: the zone is in the header, the currency comes from the listing, time and price stay in view: {trades}")
 
 done("test_columns")

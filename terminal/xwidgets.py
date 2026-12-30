@@ -127,6 +127,8 @@ def _p(name, label, value, desc="", typ="text", **kw):
     return d
 
 
+SURPRISE_TIP = ("(Reported - consensus) / |consensus|. n.m. (not meaningful): the estimate is zero, or so close to it that the difference is more than "
+                "ten times the estimate.")
 RET_TIP = ("Price returns exclude distributions. Total returns reinvest distributions. Gross TR indices reinvest dividends "
            "before tax. Check the row basis on mixed boards. Yield changes are in basis points. Futures (=F): change in Yahoo's "
            "stitched front-month price, which jumps at each roll.")
@@ -680,14 +682,14 @@ def widgets():
                       "spelling (listings outside the U.S. and Japan).", pinned="left", **OPEN_SYMBOL),
                  _col("name", "Company", "text"), _col("country", "Country", "text", "Country of the listing (not always the company's home)."),
                  _col("reporting_time", "Time", "text", "Before market open or after market close; blank when the source does not say."),
-                 _col("eps_consensus", "EPS est.", tip="Consensus EPS forecast, in Ccy (blank Ccy: as the source publishes it, see the note)."),
-                 _col("eps_actual", "EPS", tip="Reported EPS. Green: beat, red: miss (Investing.com's rating).",
+                 _col("eps_consensus", "EPS est.", tip="Consensus EPS forecast, in Ccy (blank Ccy: as the source publishes it, see the note).", decimalPlaces=2, maxDecimals=4),
+                 _col("eps_actual", "EPS", tip="Reported EPS. Green: beat, red: miss (Investing.com's rating).", decimalPlaces=2, maxDecimals=4,
                       renderFn="textClass", renderFnParams={"field": "eps_result", "classes": {"Beat": "pos", "Miss": "neg"}}),
-                 _pct("eps_surprise", "EPS surprise", "(Reported - consensus) / |consensus|.", heat=False),
+                 _pct("eps_surprise", "EPS surprise", SURPRISE_TIP, heat=False),
                  _col("revenue_consensus", "Revenue est.", tip="Consensus revenue forecast for the quarter, in Ccy."),
                  _col("revenue_actual", "Revenue", tip="Reported revenue. Green: beat, red: miss (Investing.com's rating).",
                       renderFn="textClass", renderFnParams={"field": "revenue_result", "classes": {"Beat": "pos", "Miss": "neg"}}),
-                 _pct("revenue_surprise", "Rev. surprise", "(Reported - consensus) / |consensus|.", heat=False),
+                 _pct("revenue_surprise", "Rev. surprise", SURPRISE_TIP, heat=False),
                  _col("sec_filed", "8-K filed", "dateString", "Day the company filed its results with the SEC (Form 8-K, item 2.02): the filing day, not the hour of the "
                       "release. Looked for on the 40 largest U.S. reports of the last 7 days among the days shown; blank elsewhere, and for foreign companies, which file no 8-K."),
                  _col("release_url", "Release", "text", "The earnings release filed with that 8-K (exhibit 99.1 or 99). Its GAAP figures can differ from the EPS "

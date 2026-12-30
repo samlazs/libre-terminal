@@ -211,6 +211,8 @@ def static_sources(name, params=None):
               src("SEC", "earnings release: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")] if name == "earnings" else [])
     if name in ("comps", "snapshot", "search"):
         return [src("Yahoo Finance", "company profile, quote, valuation and consensus" if name != "search" else "symbol search", YAHOO_URL)]
+    if name == "series_search":
+        return [src("FRED", "series search", "https://fred.stlouisfed.org/")]
     if name == "chart":
         syms = _chart_symbols(p)
         yahoo = [s for s in syms if not s.startswith(("FRED:", "YIELD:"))]
@@ -382,6 +384,7 @@ LATE_VIEWS = {
     "onchain_history": ("crypto_onchain", "onchain_history"),
     "ofr_fsi": ("composite.macro.ofr_fsi", "ofr_fsi"),
     "mct_inflation": ("composite.macro.mct", "mct_inflation"),
+    "series_search": ("composite.macro.series_search", "series_search"),
     "customs_duties": ("composite.macro.customs", "customs_duties"),
     "oil_scorecard": ("composite.macro.energy_desk", "oil_scorecard"),
     **{v: ("composite.macro.agri_desk", v) for v in ("crop_stocks_use", "crop_balances", "food_price_index")},

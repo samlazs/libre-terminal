@@ -6423,6 +6423,134 @@ window.__fcPromise = (async function (T) {
     }
   })();
 
+  // ---- a chart follows its columns, a series box takes series, trades name their currency, a surprise can be n.m.
+  await (async function () {
+    var keepFetch = window.fetch, keepReq = T.request, stage = document.createElement("div"), card, tick = function (ms) { return new Promise(function (r) { setTimeout(r, ms || 40); }); };
+    stage.style.cssText = "position:fixed;left:0;top:0;width:900px;height:420px;display:flex;flex-direction:column;background:#1a1a19;z-index:1";
+    document.body.appendChild(stage);
+    var days = ["2026-12-22", "2026-12-23", "2026-12-24"], item = { uid: "f-0", widgetId: "x_fredlike", backend: "x", params: { symbol: "DGS10,DGS2" }, view: "chart" };
+    window.fetch = function (u) {
+      var m = /\/__fredlike.*[?&]symbol=([^&]*)/.exec(String(u));
+      if (!m) return keepFetch.apply(window, arguments);
+      var rows = days.map(function (d, i) { var r = { date: d }; decodeURIComponent(m[1]).split(",").forEach(function (s, k) { r[s] = 4 + k + i / 100; }); return r; });
+      return Promise.resolve({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), text: function () { return Promise.resolve(JSON.stringify({ results: rows })); } });
+    };
+    try {
+      card = T.widget({ item: item, def: { widgetId: "x_fredlike", name: "Series", type: "table", endpoint: "/__fredlike", params: [{ paramName: "symbol", value: "", type: "text", show: true }], data: { table: { columnsDefs: [{ field: "date", headerName: "Date", cellDataType: "date" }] } } },
+        backend: { id: "x", url: "http://127.0.0.1:6950" }, scroller: stage, groupOf: function () { return null; }, groupsOf: function () { return []; }, overrides: function () { return {}; }, setView: function () {}, setGroup: function () {},
+        broadcast: function () { return false; }, siblings: function () { return []; }, alternatives: function () { return []; }, hasFreeOnTab: function () { return false; }, onChange: function () {}, onRemove: function () {}, relayout: function () {} });
+      stage.appendChild(card.node);
+      var said = function () { var b = card.node.querySelector(".chart-cfg-fold"); return b ? b.textContent.replace(/^\S+ /, "") : ""; };
+      var lines = function () { var p = card.node.querySelector(".plot"); return ((p && p.data) || []).map(function (t) { return t.name + ":" + t.y.filter(function (v) { return v != null; }).length; }).join(); };
+      var show = async function (ids) { card.setParamValue("symbol", ids); await tick(60); return said() + " | " + lines(); };
+      card.refresh(true); await tick(60);
+      ok(said() === "DGS10 by Date" && lines() === "DGS10:3", "chart mode: the first series is drawn (" + said() + " | " + lines() + ")");
+      var now = await show("DGS2");
+      ok(now === "DGS2 by Date | DGS2:3", "chart mode: the chart follows the series that is there (" + now + ")");
+      ok(card.node.querySelector(".w-foot .as-of").textContent === "latest 2026-12-24", "chart mode: the footer has the date of the newest point, not only the time it was fetched (" + card.node.querySelector(".w-foot").textContent + ")");
+      now = await show("DGS10,DGS2");
+      ok(now === "DGS10 by Date | DGS10:3", "chart mode: and back (" + now + ")");
+      item.chart = { x: "date", ys: ["DGS2"], split: "", type: "bar" }; delete item._guessedChart;
+      now = await show("DGS2,DGS30");
+      ok(now === "DGS2 by Date | DGS2:3", "chart mode: the reader's own column is kept while it is there (" + now + ")");
+      now = await show("DGS30");
+      ok(now === "DGS30 by Date | DGS30:3" && /DGS2 is not in this answer/.test(card.node.querySelector(".chart-cfg").textContent) && item.chart.ys.join() === "DGS2" && card.node.querySelector(".plot").data[0].type === "bar",
+        "chart mode: gone, another one is drawn and the card says so; the choice itself is not touched (" + now + ")");
+      now = await show("DGS2,DGS30");
+      ok(now === "DGS2 by Date | DGS2:3" && !/not in this answer/.test(card.node.querySelector(".chart-cfg").textContent), "chart mode: the choice is back with its column (" + now + ")");
+    } finally { if (card) card.destroy(); window.fetch = keepFetch; stage.textContent = ""; }
+    var guess = T.chartFor({ x: "day", ys: ["a"], split: "who", type: "bar" }, [{ field: "date", type: "date", name: "Date" }, { field: "a", type: "number", name: "A" }], [{ date: "2026-12-24", a: 1 }]);
+    ok(guess.x === "date" && guess.ys.join() === "a" && guess.split === "" && guess.type === "bar" && !guess.missing, "chart mode: an axis or a split that is gone is replaced, the rest stays");
+
+    // the box of a dashboard whose cards take FRED IDs
+    ok(T.sec.boxKind(["economy_fred_search_fred_obb", "economy_fred_series_fred_obb", "fred_economy_release_table_custom_obb"]) === "fred" && T.sec.boxKind(["economy_survey_bls_series_bls_obb"]) === "code" && T.sec.boxKind(["ecb_indicators_ecb_obb"]) === "code"
+      && T.sec.boxKind(["deribit_market_ticker_deribit_obb"]) === "code" && T.sec.boxKind(["x_chart", "economy_fred_series_fred_obb"]) === "" && T.sec.boxKind(["ffiec_ubpr_federal_reserve_obb"]) === "" && T.sec.boxKind([]) === "",
+      "box: series and exchange codes take IDs; a box that also drives a security card, a bank's ticker or nothing takes securities");
+    var keepCur = T.S.cur, keepTab = T.S.tabId, asked = [], hold = null, group = { name: "Series", paramName: "symbol", value: "RSAFS" };
+    T.request = function (url) {
+      var m = /^\/x\/(search|series_search)\?query=(.*)$/.exec(url);
+      if (!m) return keepReq.apply(T, arguments);
+      asked.push(m[1]);
+      var rows = m[1] === "search" ? [{ symbol: "DGS2B.NX", name: "Turbo", type: "equity", type_label: "Equity", exchange: "ENX" }]
+        : /^dgs2$/.test(decodeURIComponent(m[2])) ? [{ symbol: "DGS2", name: "2-Year Constant Maturity", type_label: "Daily", exchange: "%" }, { symbol: "DGS20", name: "20-Year", type_label: "Daily", exchange: "%" }]
+          : /treasury/.test(m[2]) ? [{ symbol: "DGS2", name: "2-Year Constant Maturity", type_label: "Daily", exchange: "%" }] : [{ symbol: "DGS2MO", name: "2-Month", type_label: "Daily", exchange: "%" }];
+      var answer = { ok: true, status: 200, json: function () { return Promise.resolve({ results: rows }); }, text: function () { return Promise.resolve(JSON.stringify({ results: rows })); } };
+      return hold ? hold.then(function () { return answer; }) : Promise.resolve(answer);
+    };
+    var open = function (g, ids) { T.S.cur = { id: "user:box", name: "Box", source: "user", groups: [g], tabs: [{ id: "t", name: "T", items: ids.map(function (w, i) { return { uid: "b" + i, widgetId: w, backend: "v5", params: {}, groups: [g.name] }; }) }] }; T.S.tabId = "t"; T.paintGroups(); };
+    var box = function () { return document.querySelector('#groups input[data-group-param="symbol"]'); };
+    var type = async function (v, ms) { box().focus(); box().value = v; box().dispatchEvent(new Event("input", { bubbles: true })); await tick(ms || 180); };
+    var press = function (k) { box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); };
+    var opts = function () { return [].map.call(document.querySelectorAll("#pop-root .goto-list .opt"), function (o) { return o.querySelector(".gl").textContent; }).join(); };
+    try {
+      open(group, ["economy_fred_search_fred_obb", "economy_fred_series_fred_obb"]);
+      await type("DGS2");
+      ok(opts() === "DGS2,DGS20" && asked.indexOf("search") < 0, "series box: series are suggested, never listings (" + opts() + " asked " + asked.join() + ")");
+      press("Enter"); await tick();
+      ok(group.value === "DGS2" && box().value === "DGS2", "series box: Enter keeps what was typed (" + group.value + ")");
+      await type("DGS2"); press("ArrowDown"); press("Enter"); await tick();
+      ok(group.value === "DGS20", "series box: a suggestion chosen by hand is taken (" + group.value + ")");
+      await type("NEWID"); ok(opts() === "NEWID,DGS2MO", "series box: an ID nobody suggests stands first (" + opts() + ")"); press("Enter"); await tick();
+      ok(group.value === "NEWID", "series box: and is taken as typed (" + group.value + ")");
+      hold = new Promise(function () {}); await type("SLOWID", 10); press("Enter"); await tick(); hold = null;
+      ok(group.value === "SLOWID", "series box: Enter does not wait for the search (" + group.value + ")");
+      await type("DGS10, dgs2"); ok(opts() === "DGS10,DGS2" || /DGS10,DGS2/.test(opts()), "series box: several IDs are one entry (" + opts() + ")"); press("Enter"); await tick();
+      ok(group.value === "DGS10,DGS2", "series box: several IDs as typed (" + group.value + ")");
+      await type("2-year treasury"); press("Enter"); await tick();
+      ok(group.value === "DGS2", "series box: words take the best match (" + group.value + ")");
+      await type("two words"); box().blur(); box().dispatchEvent(new Event("change")); await tick();
+      ok(group.value === "DGS2" && box().value === "DGS2", "series box: words left behind are no ID, the last one stays (" + group.value + ")");
+      await type("DE10Y"); press("Enter"); await tick();
+      ok(group.value === "DE10Y" && T.S.cur.id === "user:box", "series box: a government yield's name does not leave the page (" + group.value + ")");
+      group.value = "BTC-PERPETUAL"; asked = [];
+      open(group, ["deribit_market_ticker_deribit_obb"]);
+      await type("eth-perpetual"); press("Enter"); await tick();
+      ok(group.value === "ETH-PERPETUAL" && !asked.length, "code box: taken as typed, nothing searched (" + group.value + " " + asked.join() + ")");
+      group.value = "AAPL";
+      open(group, ["x_chart", "economy_fred_series_fred_obb"]);
+      await type("DGS2 turbo"); ok(asked.join() === "search" && opts() === "DGS2B.NX", "security box: still searches securities (" + asked.join() + " " + opts() + ")");
+      press("Escape");
+      // the other ID boxes have no suggestions at all: Enter keeps the entry
+      var cusip = { name: "Bond", paramName: "cusip", value: "037833EH9" }, rssd = { name: "Bank", paramName: "rssd_id", value: "852218" }; asked = [];
+      [[cusip, "finra_fixedincome_bond_historical_finra_obb", "037833DU1"], [rssd, "ffiec_bhcpr_federal_reserve_obb", "1039502"]].forEach(function (x) {
+        open(x[0], [x[1]]);
+        var b = document.querySelector('#groups input[data-group-param="' + x[0].paramName + '"]');
+        b.focus(); b.value = x[2]; b.dispatchEvent(new Event("input", { bubbles: true })); b.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); b.dispatchEvent(new Event("change"));
+        ok(x[0].value === x[2] && !asked.length, x[0].name + " box: keeps what was typed, nothing searched (" + x[0].value + ")");
+      });
+    } finally { T.closePop(); T.request = keepReq; T.S.cur = keepCur; T.S.tabId = keepTab; T.paintGroups(); delete (T.S.state.groups || {})["user:box"]; }
+
+    // trades: the currency from the listing, time and price in view
+    var trade = function (s, x) { return { date: "2026-12-29T16:00:00-05:00", symbol: s, price: 264.31, volume: 46, exchange: x || "TSX", buyer_name: "Citadel Securities Canada ULC", seller_name: "Morgan Stanley Canada Limited" }; };
+    var spec = { show: ["date", "price", "volume", "buyer_name", "seller_name"], h: { date: "Time (ET)" }, f: { date: { pinned: "left" }, price: { pinned: "left", ccyOf: "tmx" } } };
+    var defs = ["date", "symbol", "price", "volume", "exchange", "buyer_name", "seller_name"].map(function (f) { return { field: f, headerName: f, cellDataType: f === "date" ? "date" : /price|volume/.test(f) ? "number" : "text" }; });
+    var heads = function (rows) { stage.textContent = ""; T.table(stage, { data: rows, colDefs: defs, spec: spec }); return [].map.call(stage.querySelectorAll("thead tr:first-child th"), function (h) { return h.textContent.replace(/[^\w() ]/g, "").trim() + (h.classList.contains("pin") ? "*" : ""); }).slice(0, 3).join(); };
+    try {
+      stage.style.width = "420px";
+      var h1 = heads([trade("RY"), trade("RY")]);
+      ok(h1 === "Time (ET)*,price (CAD)*,volume", "trades: zone and currency in the header, time and price pinned (" + h1 + ")");
+      var wrap = stage.querySelector("tbody").closest("table").parentNode; wrap.scrollLeft = 200; wrap.dispatchEvent(new Event("scroll")); await tick(60);
+      var cells = stage.querySelectorAll("tbody tr:first-child td"), a = cells[0].getBoundingClientRect(), b = cells[1].getBoundingClientRect();
+      ok(wrap.scrollLeft > 0 && Math.abs(b.left - a.right) < 2 && a.left >= stage.getBoundingClientRect().left - 1, "trades: scrolled sideways, the price stands beside the time (" + [a.left, a.right, b.left].map(Math.round).join() + ")");
+      ok(/price \(USD\)/.test(heads([trade("DLR.U")])) && !/price \(/.test(heads([trade("DLR.U"), trade("RY")])) && !/price \(/.test(heads([trade("AAPL", "NYSE")])), "trades: a .U line is in U.S. dollars; mixed or unknown, no currency is claimed");
+      stage.textContent = ""; stage.style.width = "900px";
+      T.table(stage, { data: [{ name: "HUCK", est: 0.006, eps: 7.95, surprise: null, _text: { surprise: "n.m." }, _why: { surprise: "the estimate is close to zero" } }, { name: "COST", est: 4.92, eps: 5.66, surprise: 0.150407 }, { name: "SOON", est: 1.5, eps: null, surprise: null }],
+        colDefs: [{ field: "name", headerName: "Name", cellDataType: "text" }, { field: "est", headerName: "Est.", cellDataType: "number", decimalPlaces: 2, maxDecimals: 4 }, { field: "eps", headerName: "EPS", cellDataType: "number", decimalPlaces: 2, maxDecimals: 4 }, { field: "surprise", headerName: "Surprise", cellDataType: "number", formatterFn: "normalizedPercent" }] });
+      var rowOf = function (i) { return [].map.call(stage.querySelectorAll("tbody tr")[i].cells, function (td) { return td.textContent; }).join("|"); };
+      ok(rowOf(0) === "HUCK|0.006|7.95|n.m." && rowOf(1) === "COST|4.92|5.66|15.04%" && rowOf(2) === "SOON|1.50|–|–" && /close to zero/.test(stage.querySelector("tbody tr").cells[3].title),
+        "surprise: small estimates keep their digits, a percentage that means nothing says n.m. and why (" + [0, 1, 2].map(rowOf).join(" ; ") + ")");
+    } finally { stage.remove(); }
+
+    // add a widget: nothing found, nothing to add
+    try {
+      T.S.cur = { id: "user:lib", name: "Lib", source: "user", groups: [], tabs: [{ id: "t", name: "T", items: [] }] }; T.S.tabId = "t";
+      T.openLibrary();
+      var find = document.querySelector(".modal input[type=search]"), foot = document.querySelector(".modal .modal-foot");
+      find.value = "zzqxv"; find.dispatchEvent(new Event("input"));
+      ok(/^0 matching widgets/.test(foot.textContent) && !/Enter adds/.test(foot.textContent), "add a widget: with no match, Enter adds nothing and the line does not say it does (" + foot.textContent + ")");
+    } finally { T.S.cur = keepCur; T.S.tabId = keepTab; [].forEach.call(document.querySelectorAll(".modal-bg"), function (x) { x.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); }); }
+  })();
+
   console.log("frontend checks: " + n + " passed");
   return n;
 })(window.T);

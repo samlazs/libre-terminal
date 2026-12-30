@@ -603,10 +603,13 @@ _DTS_HEADERS = {
     "Total TGA Withdrawals (Table II) (-) (Open Fiscal Year)": "Withdrawals, fiscal year to date ($)",
 }
 # endpoints whose headers need the unit the source documents only in prose (or clear label preserved over field name)
+# What one route's columns need beyond their headers. A list of trades keeps its time and price in view when it is scrolled
+# sideways, and its price names the currency (ccyOf: worked out from the listing by table.js; TMX sends none).
+ROUTE_FORMATS = {"tmx/markets/trades": {"date": {"pinned": "left"}, "price": {"pinned": "left", "ccyOf": "tmx"}}}
 UNIT_HEADERS = {
     "equity/ownership/institutional": {"market_value": "Market value ($ thous.)"},
     "cftc/cds_index_trades": {"spread_bp": "Spread (bp)", "spread": "Spread (as reported)"},
-    "tmx/markets/trades": {"date": "Time", "buyer_name": "Buyer", "seller_name": "Seller"},
+    "tmx/markets/trades": {"date": "Time (ET)", "buyer_name": "Buyer", "seller_name": "Seller"},
     "cftc/ois_policy_path": {"num_trades": "Trades (14d)"},
     # EconDB (UN Comtrade) sends "Value million USD"; its fetcher puts "Millions of USD" in a units column (review A6;
     # live 2026-11-18: United States -> Mexico 33,656)
@@ -679,6 +682,8 @@ def spec(widget: dict, endpoint: str | None = None) -> dict | None:
     for field in UNITS.get(wid or "", {}):          # a declared field the widget does not list (options chains list none)
         if field not in listed and (o := unit_format(wid, {"field": field})):
             f[field] = o
+    for field, o in ROUTE_FORMATS.get(endpoint or "", {}).items():
+        f[field] = {**f.get(field, {}), **o}
     out: dict = {}
     show = preset_for(endpoint) if endpoint else None
     if show:

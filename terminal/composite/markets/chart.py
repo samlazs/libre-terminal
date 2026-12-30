@@ -435,7 +435,8 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
     if quotes:
         out["quotes"] = [Y.quote_row(lines[s].name, m) for s, m in quotes.items()]
         drawn = C.newest_date(d for d in table)
-        out["as_of"] = C.newest_date([drawn, *(m.quote.observation.date for m in quotes.values())])
+        as_of = C.newest_date([drawn, *(m.quote.observation.date for m in quotes.values())])
+        out["as_of"] = as_of and C._contract.reader_date(as_of) or as_of
         official = C.newest_date(lines[s].rows[-1][0] for s in lines if lines[s].official)
         newest = official or C.newest_date(line.rows[-1][0] for line in lines.values())
         if newest and newest < out["as_of"][:10]:              # a fresher quote must not date the line

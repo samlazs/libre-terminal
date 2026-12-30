@@ -176,6 +176,12 @@
     return [{ value: data }];
   };
 
+  // TMX names no currency beside a trade. Toronto quotes in Canadian dollars, except a line whose ticker ends in .U: U.S. dollars.
+  function tmxCurrency(rows) {
+    if (!rows.length || !rows.every(function (r) { return /^(TSX|TSXV)$/.test(r.exchange || "") && r.symbol; })) return "";
+    var usd = rows.filter(function (r) { return /\.U$/i.test(r.symbol); }).length;
+    return !usd ? "CAD" : usd === rows.length ? "USD" : "";
+  }
   function buildColumns(rows, defs, spec) {
     var cols = [], seen = {}, H = (spec && spec.h) || {}, F = (spec && spec.f) || {};
     (defs || []).forEach(function (d) {
@@ -220,6 +226,7 @@
       else if (has && c.type === "number" && t && t !== "number") c.type = t;
       return has;
     });
+    cols.forEach(function (c) { var ccy = c.def && c.def.ccyOf === "tmx" && tmxCurrency(rows); if (ccy) c.name += " (" + ccy + ")"; });
     cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, c.scan); });   // mixed: each row has its own unit
     cols.forEach(function (c) { if (c.type === "date") c.clock = T.hasClock(c.scan, c.field); delete c.scan; });
     cols.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0); });
@@ -234,6 +241,13 @@
   // what a list of trades is about: it stays even when a quiet minute gives every row the same price or time
   var TRADED = /(^|_)(price|last|close)$|(^|_)(time|timestamp|datetime)$/i;
   var DATEISH = /(date|timestamp)$|(^|_)(period|period_ending|time|month|quarter)$/i;
+  /** The newest date in a list's date column, for its footer: never a future expiry or forecast period end ("updated" is only the fetch time). */
+  T.latestDate = function (cols, rows) {
+    var today = T.marketDate ? T.marketDate() : new Date().toISOString().slice(0, 10), out = "";
+    var c = cols.filter(function (c) { return c.type === "date" && !EXPIRY.test(c.field) && !NOT_ASOF.test(c.field); })[0];
+    if (c) rows.forEach(function (r) { var v = String(r[c.field] || "").slice(0, 10); if (DATE_RE.test(v) && v <= today && v > out) out = v; });
+    return out;
+  };
   /** The columns a list shows by default. The ticker the card is about (opts.subject, in its title) is not repeated on every row. */
   function defaultColumns(baseCols, rows, opts, spec) {
     var out = chosenColumns(baseCols, rows, opts, spec), subject = String(opts.subject || "").toUpperCase();
@@ -917,7 +931,7 @@
         var nwhy = !c.perRow && row._why && row._why[c.field];
         if (nwhy) td.className += " why";
         if (nwhy || ntip) td.title = nwhy || ntip;
-        td.textContent = c.field === "__f" ? "" : "–";
+        td.textContent = c.field === "__f" ? "" : !c.perRow && row._text && row._text[c.field] || "–";      // "n.m." says more than a dash
         return td;
       }
       // a readable form of what the source wrote (a filed name, a stake that is gone), for the eye only: sorting, links and exports use the row's value
@@ -1190,10 +1204,7 @@
         var isData = function (r) { return !r._section && !r._pin && !r._node; };
         var total = dataCount, shown = view.transposed ? (state.wl && !state.filter.trim() ? wlRows(baseRows).filter(isData).length : view.rows.length) : view.rows.filter(isData).length;
         var nAll = baseCols.length, asOf = "";
-        // as-of: the latest date in the list's date column (never a future expiry or forecast period end; "updated" is only the fetch time)
-        var today = T.marketDate ? T.marketDate() : new Date().toISOString().slice(0, 10);
-        var dcol = visCols.filter(function (c) { return c.type === "date" && !EXPIRY.test(c.field) && !NOT_ASOF.test(c.field) && !opts.calendar; })[0];
-        if (dcol && total >= 1) baseRows.forEach(function (r) { var v = String(r[dcol.field] || "").slice(0, 10); if (DATE_RE.test(v) && v <= today && v > asOf) asOf = v; });
+        if (total >= 1 && !opts.calendar) asOf = T.latestDate(visCols, baseRows);
         var countText = view.transposed && state.filter.trim()
           ? nf(0, 0, true).format(shown) + " of " + nf(0, 0, true).format(view.totalFields) + " fields"
           : (state.filter || state.wl ? nf(0, 0, true).format(shown) + " of " : "") + nf(0, 0, true).format(total) + (total === 1 ? " row" : " rows");
@@ -1516,6 +1527,24 @@
   };
 
   /**
+   * The chart to draw for this answer: the reader's choice, or a guess when the answer lacks what was chosen (another
+   * series ID, another company). `cfg` itself is never changed, so the choice is back when its columns are.
+   * `cfg.missing` names the chosen columns that are not in the answer.
+   */
+  T.chartFor = function (cfg, cols, rows) {
+    var guess = T.guessChart(cols, rows);
+    if (!cfg) return guess;
+    function has(f) { return cols.some(function (c) { return c.field === f; }) && rows.some(function (r) { return r[f] !== undefined; }); }
+    var picked = cfg.ys || [], ys = picked.filter(has), x = cfg.x && !has(cfg.x) ? guess.x : cfg.x;
+    var out = { x: x, ys: ys, split: cfg.split && !has(cfg.split) ? "" : cfg.split, type: cfg.type };
+    if (picked.length && !ys.length) { out.ys = guess.ys; if (!out.split) out.split = guess.split === x ? "" : guess.split; }
+    if (x !== cfg.x && !ys.length) out.type = guess.type;
+    var missing = picked.filter(function (f) { return !has(f); });
+    if (missing.length) out.missing = missing;
+    return out;
+  };
+
+  /**
    * What a quick chart draws: {series: [{name, x, y, yaxis}], units, msg}. Every value is in the unit it is shown in
    * (fraction columns × 100, so a fraction and a percent column share one percent axis). A row that carries its own
    * unit for a column (a yield's bp on a board of returns) is left out of that line and counted in the note. The first
@@ -1577,9 +1606,9 @@
       bar.appendChild(el("label", null, label)); bar.appendChild(s);
     }
     /** What is drawn, in one line; a press opens the choices. */
+    function named(f) { var c = cols.filter(function (x) { return x.field === f; })[0]; return c ? c.name : f; }
     function fold() {
-      function name(f) { var c = cols.filter(function (x) { return x.field === f; })[0]; return c ? c.name : f; }
-      var said = cfg.ys.map(name).join(", ") + (cfg.x ? " by " + name(cfg.x) : "") + (cfg.split ? ", split by " + name(cfg.split) : "");
+      var said = cfg.ys.map(named).join(", ") + (cfg.x ? " by " + named(cfg.x) : "") + (cfg.split ? ", split by " + named(cfg.split) : "");
       return el("button", { type: "button", class: "chart-cfg-fold", "aria-expanded": String(open), title: "Choose the columns, the split and the type of the chart",
         onclick: function () { open = !open; build(); draw(); bar.firstChild.focus(); } }, (open ? "▾ " : "▸ ") + (open ? "Chart" : said));
     }
@@ -1592,7 +1621,7 @@
       bar.appendChild(el("label", null, "Y"));
       bar.appendChild(T.dropdown({
         value: cfg.ys, options: numOpts, multi: true, placeholder: "choose…",
-        onChange: function (v) { cfg.ys = (v || []).slice(0, 8); changed(); }
+        onChange: function (v) { cfg.ys = (v || []).slice(0, 8); delete cfg.missing; changed(); }
       }));
       sel("Split by", cfg.split, [["", "(none)"]].concat(cols.filter(function (c) { return c.type === "text"; }).map(function (c) { return [c.field, c.name]; })), function (v) { cfg.split = v; changed(); });
       sel("Type", cfg.type, [["line", "Line"], ["step", "Step"], ["bar", "Bar"], ["area", "Area"], ["scatter", "Dots"]], function (v) { cfg.type = v; changed(); });
@@ -1646,6 +1675,9 @@
       }
       if (cfg.type === "bar") { layout.bargap = 0.25; layout.barmode = "group"; }
       if (cfg.type === "scatter") layout.hovermode = "closest";
+      var blank = !series.some(function (s) { return s.y.some(function (v) { return v !== null; }); });
+      if (blank) msg = ["No figures to draw in " + cfg.ys.map(named).join(", ") + ".", msg].filter(Boolean).join(" ");
+      if (cfg.missing) msg = [cfg.missing.join(", ") + (cfg.missing.length > 1 ? " are" : " is") + " not in this answer.", msg].filter(Boolean).join(" ");
       note.textContent = msg;
       T.plot(plot, series, layout);
     }

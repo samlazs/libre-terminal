@@ -1796,9 +1796,20 @@
         return;
       }
       if (!item.chart) { item.chart = T.guessChart(tv.cols, tv.baseRows); item._guessedChart = true; }
-      var qc = T.quickChart(body, tv, item.chart, function () { delete item._guessedChart; ctx.onChange(); });
+      // the answer may lack the chosen columns (DGS10,DGS2, then DGS2): draw what is there; the choice changes only by hand
+      var drawn = T.chartFor(item.chart, tv.cols, tv.baseRows);
+      if (item._guessedChart) delete drawn.missing;                    // a guess is no choice to miss
+      var was = JSON.parse(JSON.stringify(drawn));
+      var qc = T.quickChart(body, tv, drawn, function (cfg) {
+        item.chart = Object.assign({}, item.chart);                   // only what was changed by hand: a column that is away for now stays chosen
+        ["x", "ys", "split", "type"].forEach(function (k) { if (JSON.stringify(cfg[k]) !== JSON.stringify(was[k])) item.chart[k] = was[k] = cfg[k]; });
+        delete item._guessedChart; ctx.onChange();
+      });
       plotNode = qc.plot;
-      stamp({ warn: [lastJson && typeof lastJson.warning === "string" ? lastJson.warning : "", capNote()],
+      // dated by the newest point drawn, as the table is by its newest row
+      var drawnRows = tv.baseRows.filter(function (r) { return drawn.ys.some(function (f) { return typeof r[f] === "number"; }); });
+      stamp({ latest: /calendar|upcoming/i.test(def.widgetId || "") ? "" : T.latestDate(tv.cols.filter(function (c) { return c.field === drawn.x; }), drawnRows),
+              warn: [lastJson && typeof lastJson.warning === "string" ? lastJson.warning : "", capNote()],
               conv: lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "",
               details: [tv.baseRows.length.toLocaleString() + " rows"] });
     }

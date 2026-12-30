@@ -35,6 +35,7 @@ UNDATED = {
     "data_status": "A status report on the data sources, not market data.",
     "company_links": "Links to the company's own pages, not dated data.",
     "search": "Search results (symbols and names), not dated data.",
+    "series_search": "Search results (series IDs and names), not dated data.",
     "bank_rssd": "A directory lookup (bank identifiers), not dated data.",
     "bond_pricer": "A calculation on the price or yield you entered, not market data.",
     "earnings_release": "A filed document: its date is on the document.",
@@ -488,6 +489,29 @@ def latest_possible() -> str:
     return (_dt.date.today() + _dt.timedelta(days=1)).isoformat()
 
 
+FUTURE_DATE = "The newest date in this answer is still ahead, so it does not date the data."
+
+
+def reader_date(as_of: str) -> str | None:
+    """The date a footer may show for data dated `as_of`: never a day the reader has not reached. A quote taken in Tokyo or
+    Sydney carries that market's date, and a rate set for tomorrow is published today: both are today's data here. None for
+    a date no observation can carry (after tomorrow). An instant with its zone (a date, a time and an offset) is kept."""
+    day, today = as_of.strip()[:10], (_dt.date.fromisoformat(latest_possible()) - _dt.timedelta(days=1)).isoformat()
+    if day <= today or re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", as_of.strip()[16:]):
+        return as_of
+    return today if day <= latest_possible() else None
+
+
+def dated(out: dict) -> dict:
+    """`out` with an as_of the reader can have reached (reader_date), or with the reason it has none."""
+    if not is_iso(out.get("as_of")):
+        return out
+    shown = reader_date(out["as_of"])
+    if shown == out["as_of"] or shown is None and strict():        # strict: enforce() raises on it
+        return out
+    return dict(out, as_of=shown) if shown else dict({k: v for k, v in out.items() if k != "as_of"}, as_of_na=FUTURE_DATE)
+
+
 def newest(values) -> str | None:
     """The newest ISO date or datetime among values (anything else is ignored), or None."""
     return _newest(values)
@@ -576,7 +600,7 @@ def finish(out: dict, name: str | None = None) -> dict:
             add["notes"] = notes
     elif isinstance(have, list) and any(n not in have for n in notes):   # a view's own notes (a partial answer) keep these too
         add["notes"] = have + [n for n in notes if n not in have]
-    return dict(out, **add) if add else out
+    return dated(dict(out, **add) if add else out)
 
 
 def violations(out, name: str | None = None) -> list[str]:
