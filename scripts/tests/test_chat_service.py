@@ -671,7 +671,7 @@ def test_reconnect_and_resume():
         check({x["id"] for x in rows} == {e["id"] for e in base + [while_down, live]} and len(rows) == 5,
               "no loss and no duplicates across the reconnect")
         check(wait_until(lambda: svc.store.get_cursor(r.url, "room") == NOW - 20), "cursor = the live event before shutdown")
-        since = [f.get("since") for f in r.reqs[-1][1]][0]
+        since = [f for sid, f in r.reqs if sid == "room"][-1][0].get("since")      # its pages ask on subscriptions of their own
         check(since == NOW - 58 - K.RESUME_OVERLAP_SEC, "reconnect REQ resumes at cursor - 600")
         check(health(svc, r.url)["reconnects"] >= 1, "reconnect counted")
     finally:
