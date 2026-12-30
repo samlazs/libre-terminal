@@ -103,6 +103,19 @@ CASES = r"""
     await until(() => b.S.cur && b.S.cur.id !== "user:fresh", "moves on");
     assert(!(await read()).dashboards["user:fresh"], "stays deleted");
   });
+  await scenario("both windows bring a deleted board back", async () => {
+    const [a, b] = await two(["d:company"]);
+    b.S.state.cardview = {"user:fresh": {w1: {compact: true}}}; b.saveState(); await save(b);
+    await a.writer.refresh();
+    assert(await a.deleteOwned("user:fresh"), "deleted");
+    b.writer.refresh();
+    const box = await until(() => b.dialog(), "says so");
+    a.press("Undo", a.$(".toast.offer")); await save(a);
+    a.S.state.cardview["user:fresh"].w1.compact = false; a.saveState(); await save(a);
+    await b.writer.refresh();
+    b.press("Undo", box); await wait(50); await save(b);
+    assert((await read()).cardview["user:fresh"].w1.compact === false && b.S.cur.id === "user:fresh" && b.uids().length === 2, "the other window's change stays");
+  });
   await scenario("undo a card, also when another window saved in between", async () => {
     const [a, b] = await two(null, ["d:company"]);
     a.S.cards[0].item.params.period = "quarter"; a.touch(); await save(a); await b.writer.refresh();
@@ -183,10 +196,47 @@ CASES = r"""
     const work = await (await fetch("/api/state/snapshots/" + made[0].id + "/work")).json();
     assert(JSON.stringify(work.dashboards["user:fresh"]) === full, "the state before the first of them");
     a.press("Undo", a.$(".toast.offer"));
-    assert(/^Brought back the card “.+”\. Before that you deleted the card “/.test(a.$(".toast.offer").textContent), "says which one Undo brings back next: " + a.$(".toast.offer").textContent);
-    for (let i = 0; i < 6; i++) a.press("Undo", a.$(".toast.offer"));
+    const next = await until(() => a.$(".toast.offer"), "offers the one before");
+    assert(/^Brought back the card “.+”\. Before that you deleted the card “/.test(next.textContent), "says which one Undo brings back next: " + next.textContent);
+    for (let i = 0; i < 6; i++) a.press("Undo", await until(() => a.$(".toast.offer"), "offer " + i));
+    await until(async () => (await cardsIn()).length === 7, "saved");
     await save(a);
     assert((await cardsIn()).length === 7, "all back, one by one");
+  });
+  for (const [keep, title] of [["Keep “My Insiders”", "My Insiders"], ["Keep “W2 Kept Title”", "W2 Kept Title"], [null, "W2 Kept Title"]])
+    await scenario("undo asks about a card the other window kept: " + keep, async () => {
+      const [a, b] = await two(), named = async () => (await read()).dashboards["user:fresh"].tabs[0].items.find(i => i.uid === "w1").title;
+      const item = t => t.S.cards.find(c => c.item.uid === "w1").item;
+      item(a).title = "My Insiders"; a.touch(); await save(a); await b.writer.refresh();
+      item(b).title = "W2 Kept Title"; b.touch();
+      a.cardMenu("w1")("Remove from dashboard"); await save(a);
+      const keeping = b.writer.flush();
+      b.press("Keep “W2 Kept Title”", await until(() => b.dialog(), "asks in the other window")); await keeping; await save(b);
+      await a.writer.refresh();
+      assert(await named() === "W2 Kept Title" && item(a).title === "W2 Kept Title", "kept");
+      a.said.length = 0;
+      a.press("Undo", a.$(".toast.offer"));
+      const box = await until(() => a.dialog(), "Undo asks");
+      assert(box.textContent.includes("“My Insiders” here, “W2 Kept Title” in the other window") && await named() === "W2 Kept Title" && !a.writer.pending(), "nothing before the answer: " + box.textContent);
+      if (keep) a.press(keep, box); else a.doc.dispatchEvent(new a.frame.contentWindow.KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+      await until(() => !a.dialog(), "closed"); await wait(50); await save(a);
+      assert(await named() === title && item(a).title === title, "file has " + await named());
+      const text = a.said.join() + (a.$(".toast.offer") || {textContent: ""}).textContent;
+      assert(/Brought back/.test(text) === (title === "My Insiders") && /^Deleted the card/.test(text) === !keep, "says: " + text);
+    });
+  await scenario("undo says so once the file has it, and asks nothing without a clash", async () => {
+    const [a] = pages = [await page("user:fresh")];
+    a.cardMenu("w1")("Remove from dashboard"); await save(a);
+    const request = a.request; let go, puts = 0;
+    const gate = new Promise(r => { go = r; });
+    a.request = async (u, o) => { if (o && o.method === "PUT") { puts++; await gate; } return request(u, o); };
+    a.press("Undo", a.$(".toast.offer"));
+    await until(() => puts, "saves");
+    await wait(100);
+    assert(a.uids().includes("w1") && !a.dialog() && !/Brought back/.test(a.said + a.doc.body.textContent), "too early: " + a.said);
+    go();
+    await until(() => a.said.some(m => /^Brought back the card “Insider buys”/.test(m)), "says so");
+    assert((await cardsIn()).length === 2, "file has it");
   });
   await scenario("one question with both names", async () => {
     const [a, b] = await two();
@@ -198,7 +248,7 @@ CASES = r"""
     assert((await read()).dashboards["user:fresh"].name === "Rates desk" && a.$("#dash-title").textContent === "Rates desk" && !a.dialog(), "kept what was named");
   });
 """
-check(run(CASES) == "passed 14", "two windows share the saved work")
+check(run(CASES) == "passed 19", "two windows share the saved work")
 check(SEEN == {"built"}, f"every save names the card set of its page ({SEEN})")
 print("CASE share")
 done("test_state_share")

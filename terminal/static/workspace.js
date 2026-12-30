@@ -161,6 +161,7 @@
         "Undo, bring " + T.quote(live.name) + " back", "Close it here too");
       if (S.cur !== live) return;
       if (answer === "mine") {
+        if (S.state.dashboards[id]) return;                    // the other window brought it back meanwhile, maybe changed
         S.state.dashboards[id] = live;
         BAGS.concat("groups").forEach(function (k) {
           if ((was[k] || {})[id]) (S.state[k] = S.state[k] || {})[id] = was[k][id];
@@ -177,7 +178,7 @@
     }
 
     // ---------- undo ----------
-    var done = [], burst = null, bar = null;
+    var done = [], burst = null, bar = null, asking = false, turn = 0;
     function hide() { if (bar) bar.close(); bar = null; }
     function show(lead) {
       hide();
@@ -188,21 +189,38 @@
     }
     /** what: the words for it. before, after: the whole work on both sides of the deletion. at: where to look again. */
     function offer(what, before, after, at) {
+      turn++;
       done.push({ what: what, before: before, after: after, at: at });
       if (done.length > 10) done.shift();
       show();
     }
-    /** Put the last deletion back into the work as it is now, so whatever was saved in between stays. */
-    function undo() {
-      var last = done.pop();
+    /**
+     * Put the last deletion back into the work as it is now, so whatever was saved in between stays. What was changed since
+     * at the same place is asked about, like every other clash. Closing the question leaves all as it is, and the offer open.
+     */
+    async function undo() {
+      if (asking) return;
+      var last = done.pop(), now, decided;
       hide();
       if (!last || S.stateBroken) return;
-      var live = JSON.parse(app.serialize()), back = T.mergeEdits(JSON.parse(last.after), JSON.parse(last.before), live).state;
-      back._rev = live._rev;
-      takeIn(back, true);
+      var after = JSON.parse(last.after), before = function () { return JSON.parse(last.before); }, mine = ++turn;
+      asking = true;
+      try {
+        do {
+          now = app.serialize();
+          decided = await T.decideEdits(after, before, JSON.parse(now));
+        } while (decided && now !== app.serialize());          // another window saved while the question was open
+      } finally { asking = false; }
+      if (S.stateBroken) return;
+      if (!decided) { done.push(last); show(); return; }
+      var live = JSON.parse(now);
+      decided.state._rev = live._rev;
+      if (!differ(decided.state, live)) { show(); return; }    // the answer was to leave it as it is
+      takeIn(copy(decided.state), true);
       T.saveState();
       if (last.at && S.state && (!S.cur || S.cur.id !== last.at[0] || (last.at[1] && S.tabId !== last.at[1]))) app.open(last.at[0], last.at[1]);
-      show("Brought back " + last.what);
+      if (!await T.writer.settled()) return;                   // the save line says why
+      if (turn === mine) show("Brought back " + last.what); else T.toast("Brought back " + last.what);
     }
     document.addEventListener("keydown", function (e) {
       T.byKeyboard = true;

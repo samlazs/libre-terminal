@@ -195,7 +195,7 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
     frame.contentDocument.getElementById("btn-more").click();
     t.menu = menu;
     assert(item, "undo offered");
-    item.onClick();
+    await item.onClick();
     await save(t);
   }
   await undo();

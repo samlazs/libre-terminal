@@ -50,6 +50,7 @@ HEAD = r"""<!doctype html><title>starting</title><body><script>
     return t;
   }
   async function save(t) {
+    await wait(0);                                                   // an Undo begins its save right after the click
     for (let i = 0; i < 6 && t.writer.pending(); ++i) await t.writer.flush();
     assert(!t.writer.pending(), "save");
   }
