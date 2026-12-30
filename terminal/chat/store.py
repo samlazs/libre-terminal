@@ -967,6 +967,18 @@ class ChatStore:
                 db.execute("INSERT INTO meta (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                            (key, None if value is None else str(value)))
 
+    def advance_read(self, key: str, scope: str, peer: str, seq: int | None = None) -> int:
+        """Move a read mark forward to the newest stored row of the thread (at or before seq), in one step: never back,
+        never past what is stored. -> the mark now."""
+        with self._lock:
+            db = self._db()
+            with db:
+                top = db.execute("SELECT MAX(seq) FROM events WHERE scope=? AND peer=? AND seq <= ?",
+                                 (scope, peer, 2 ** 62 if seq is None else min(int(seq), 2 ** 62))).fetchone()[0]
+                db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value="
+                           "MAX(CAST(COALESCE(meta.value, 0) AS INTEGER), CAST(excluded.value AS INTEGER))", (key, int(top or 0)))
+                return int(db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()[0])
+
     def delete_room_history(self, room_id: str, sub_name: str, read_key: str) -> int:
         """Forget one room: its rows, its relay cursors and its read mark. -> rows deleted."""
         with self._lock:

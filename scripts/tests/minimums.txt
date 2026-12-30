@@ -49,6 +49,7 @@ test_chat_rooms 214 214 214
 test_chat_rotate 92 92 92
 test_chat_service 274 271 271
 test_chat_sync 170 170 170
+test_chat_unread 30 30 30
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
 test_columns 1011 1011 1011

@@ -64,6 +64,7 @@ from . import blocklist, card, cards, constants, crypto, dm, events, moderation,
 from .events import is_hex64
 from .relay import RelayPool, is_auth_required
 from .store import PRIVATE_ROOM_DEFAULT_NAME, ChatStore
+from .unread import UnreadMixin, read_key
 
 ROOM_SUB = "room"                      # the global room's subscription (and cursor) id
 ROOM_SUB_PREFIX = "room-"              # other rooms: "room-" + the first 16 hex characters of the room id
@@ -97,7 +98,7 @@ def room_sub_id(room_id: str) -> str:
 
 
 def room_read_key(room_id: str) -> str:
-    return "read_seq:room" if room_id == constants.GLOBAL_CHANNEL_ID else f"read_seq:room:{room_id}"
+    return read_key("room", room_id)
 
 
 def clean_profile_name(value) -> str:
@@ -122,7 +123,7 @@ class IdentityExists(ValueError):
         super().__init__("an identity already exists")
 
 
-class ChatService:
+class ChatService(UnreadMixin):
     def __init__(self, chat_dir: Path | None = None, *, backoff_base: float = 2.0, backoff_max: float = 60.0,
                  on_secret=None):
         self.store = ChatStore(chat_dir)
@@ -275,6 +276,7 @@ class ChatService:
             locked_rooms = (self._secrets_state == "locked"
                             or any(r["kind"] == "private" and r["id"] not in self._room_keys
                                    for r in self._settings["rooms"]))
+        self._remember_own_key()
         self._purge_blocked(pub)
         if locked_rooms:
             self._load_room_secrets()
@@ -1120,6 +1122,7 @@ class ChatService:
             if reseal and state == "locked":
                 raise ValueError("unlock the identity first: private room secrets are sealed under it")
             self._emit_secret(sk)
+            self._remember_own_key()            # the key being replaced
             if reseal:                          # sealed under the old key: readable under the new one before it is saved
                 self.store.stage_room_secrets(kept, sk)
             try:
@@ -1736,104 +1739,6 @@ class ChatService:
                 return []
             return st._db().execute(sql, args).fetchall()
 
-    def _read_seq(self, key: str) -> int:
-        try:
-            return max(0, int(self.store.get_meta(key, 0) or 0))
-        except (TypeError, ValueError):
-            return 0
-
-    def list_dm_threads(self) -> list[dict]:
-        """[{peer, npub, name, last_ts, unread, has_inbox}], newest first."""
-        with self._state_lock:
-            me = self._pubkey
-        rows = self._sql(
-            "SELECT e.peer AS peer, MAX(e.created_at) AS last_ts, SUM(CASE WHEN e.kind=? AND e.pubkey != ? AND "
-            "e.deleted=0 AND e.seq > COALESCE(CAST(m.value AS INTEGER), 0) THEN 1 ELSE 0 END) AS unread "
-            "FROM events e LEFT JOIN meta m ON m.key = 'read_seq:dm:' || e.peer "
-            "WHERE e.scope='dm' AND e.peer != '' GROUP BY e.peer ORDER BY last_ts DESC, e.peer LIMIT ?",
-            (constants.KIND_DM, me, constants.RETENTION_DM_THREADS))
-        peers = [r["peer"] for r in rows if is_hex64(r["peer"])]
-        profiles = self.store.get_profiles(peers) if peers else {}
-        contacts = self.store.get_contacts(peers) if peers else {}
-        out = []
-        for r in rows:
-            peer = r["peer"]
-            if not is_hex64(peer):
-                continue
-            last = self._sql("SELECT pubkey, content FROM events WHERE scope='dm' AND peer=? AND deleted=0 "
-                             "ORDER BY created_at DESC, seq DESC LIMIT 1", (peer,))
-            c = contacts.get(peer) or {}
-            out.append({"peer": peer, "npub": crypto.nip19_encode("npub", peer),
-                        "name": (profiles.get(peer) or {}).get("name", ""), "last_ts": int(r["last_ts"] or 0),
-                        "unread": int(r["unread"] or 0), "has_inbox": bool(self.get_peer_dm_relays(peer)),
-                        "nickname": c.get("nickname", ""), "contact": bool(c), "origin": c.get("origin", ""),
-                        "preview": (last[0]["content"] or "")[:120] if last else "",
-                        "last_mine": bool(last) and last[0]["pubkey"] == me})
-        return out
-
-    def _room_unread(self, room_id: str) -> int:
-        """Messages of others in one room after its read mark; deleted and muted ones excluded."""
-        with self._state_lock:
-            me = self._pubkey
-        args = (room_id, constants.KIND_CHANNEL_MESSAGE, me, self._read_seq(room_read_key(room_id)))
-        where = "WHERE scope='room' AND peer=? AND kind=? AND pubkey != ? AND deleted=0 AND seq > ?"
-        if self._mutes():
-            rows = self._sql(f"SELECT id, pubkey, content, scope FROM events {where}", args)
-            return len(self._visible([dict(r) for r in rows]))
-        rows = self._sql(f"SELECT COUNT(*) FROM events {where}", args)
-        return int(rows[0][0]) if rows else 0
-
-    def _room_mentions(self, room_id: str) -> int:
-        """Unread messages of others in one room that tag the owner's key (["p", me, ...]); deleted and muted ones
-        excluded."""
-        with self._state_lock:
-            me = self._pubkey
-        if not is_hex64(me):
-            return 0
-        rows = self._sql(
-            "SELECT id, pubkey, content, scope, tags_json FROM events WHERE scope='room' AND peer=? AND kind=? "
-            "AND pubkey != ? AND deleted=0 AND seq > ? AND tags_json LIKE ?",
-            (room_id, constants.KIND_CHANNEL_MESSAGE, me, self._read_seq(room_read_key(room_id)), f'%"{me}"%'))
-        hits = []
-        for r in rows:
-            try:
-                tags = json.loads(r["tags_json"])
-            except ValueError:
-                continue
-            if isinstance(tags, list) and any(isinstance(t, list) and len(t) >= 2 and t[0] == "p" and t[1] == me
-                                              for t in tags):
-                hits.append({"id": r["id"], "pubkey": r["pubkey"], "content": r["content"], "scope": r["scope"]})
-        return len(self._visible(hits))
-
-    def _room_counts(self, entry: dict, has_key: bool = True) -> tuple[int, int]:
-        """(unread, mentions) of one room entry: every unread message while open or closed with "all"; only mentions
-        while closed with "mentions"; nothing while closed with "none" or locked."""
-        if not has_key:
-            return 0, 0
-        notify = entry.get("notify_closed", "none")
-        try:
-            if entry["open"] or notify == "all":
-                return self._room_unread(entry["id"]), self._room_mentions(entry["id"])
-            if notify == "mentions":
-                m = self._room_mentions(entry["id"])
-                return m, m
-        except RuntimeError:
-            pass
-        return 0, 0
-
-    def _dm_unread(self) -> int:
-        with self._state_lock:
-            me = self._pubkey
-        where = ("WHERE e.scope='dm' AND e.peer != '' AND e.kind=? AND e.pubkey != ? AND e.deleted=0 "
-                 "AND e.seq > COALESCE(CAST(m.value AS INTEGER), 0)")
-        join = "FROM events e LEFT JOIN meta m ON m.key = 'read_seq:dm:' || e.peer "
-        if self._mutes():
-            rows = self._sql("SELECT e.id AS id, e.pubkey AS pubkey, e.content AS content, e.scope AS scope " + join
-                             + where, (constants.KIND_DM, me))
-            return len(self._visible([dict(r) for r in rows]))
-        rows = self._sql("SELECT COUNT(*) " + join + where, (constants.KIND_DM, me))
-        return int(rows[0][0]) if rows else 0
-
     def unread_counts(self) -> dict:
         """{"room": n, "dm": n}: unread messages of others over every room (as _room_counts counts them) and over every
         DM thread (while direct messages are open or closed with notifications); deleted and muted ones excluded."""
@@ -1926,34 +1831,6 @@ class ChatService:
                         "reply_to": r["reply_to"] or "", "content": r["content"] or "",
                         "cards": [str(x) for x in labels if x]})
         return out
-
-    def mark_read(self, scope: str, peer: str = "", seq: int | None = None) -> dict:
-        """Move the read mark of a room (peer = room id, default the global room) or of one DM thread forward (to seq,
-        default the newest row)."""
-        self._check_open()
-        if scope == "room":
-            rid = peer or constants.GLOBAL_CHANNEL_ID
-            if not is_hex64(rid):
-                raise ValueError("room_id must be 64 lowercase hex characters")
-            if self._room_entry(rid) is None:
-                raise ValueError("unknown room")
-            peer = rid
-            key, where, args = room_read_key(rid), "scope='room' AND peer=?", (rid,)
-        elif scope == "dm":
-            if not is_hex64(peer):
-                raise ValueError("peer must be 64 lowercase hex characters")
-            key, where, args = f"read_seq:dm:{peer}", "scope='dm' AND peer=?", (peer,)
-        else:
-            raise ValueError("scope must be room or dm")
-        if seq is None:
-            rows = self._sql(f"SELECT MAX(seq) FROM events WHERE {where}", args)
-            seq = int(rows[0][0] or 0) if rows else 0
-        elif not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
-            raise ValueError("seq must be a non-negative integer")
-        new = max(self._read_seq(key), seq)
-        self.store.set_meta(key, new)
-        self._notify()
-        return {"scope": scope, "peer": peer, "seq": new}
 
     # ------------------------------------------------------------------ the chat list
     def _save_settings(self, new: dict) -> dict:

@@ -20,7 +20,8 @@ Contract (every route but status and enable answers 409 {"code": "disabled"} whi
   GET  /api/chat/feed      ?cursor&wait (<= 25 s)&limit (<= 200)&scope=all|room|dm|dmreq&room_id&peer
                             -> {cursor, events, profiles, relays, errors}; rows of scope "dmctl" are edits / unsends
                             of a DM (["lt-edit" | "lt-unsend", id]) already applied to the stored row
-  GET  /api/chat/dms       -> {threads, requests, decrypt_failed}
+  GET  /api/chat/dms       -> {threads, requests, decrypt_failed}; a thread of a muted person has muted: true, comes last and
+                            carries no unread number, time or preview
   GET  /api/chat/card      -> {code, qr, npub, name, relays} (the owner's contact card; no-store)
   GET  /api/chat/contacts  -> {contacts}
   GET  /api/chat/mutes     -> {mutes: [{type: pubkey|event|word, target, reason, updated_at, pubkey?, name?, preview?}]}
