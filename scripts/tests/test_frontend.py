@@ -14,8 +14,9 @@ import sys
 import tempfile
 import threading
 
-from _browser import CAPTURE, REPORT, find_browser
-from _common import REAL_LOCAL, ROOT, browser_server, check, done
+from _browser import CAPTURE, REPORT, browser_error, find_browser
+from _catalogs import catalog
+from _common import ROOT, browser_server, check, done
 
 
 browser = find_browser()
@@ -36,10 +37,14 @@ page = (STATIC / "index.html").read_text(encoding="utf-8").replace(
     "</body>", '<script src="/__capture.js"></script><script src="/__checks.js"></script><script src="/__report.js"></script>\n</body>')
 
 
+base = json.loads((ROOT / "scripts" / "dashboards" / "uid_baseline.json").read_text(encoding="utf-8"))
+layouts = {**base.get("earlier", {}), base["rev"]: base["dashboards"]}
+
+
 def uid_moves():
     """The built-in layouts of today and of every state still in use, for the real run of the page's card moves (null before the first start).
     A card's place today is looked up by what it shows, not by the table of moves."""
-    cat = REAL_LOCAL / "cache" / "catalog-v5.json"
+    cat = catalog("v5")
     if not cat.exists():
         return None
     import build_dashboards as bd
@@ -51,9 +56,8 @@ def uid_moves():
         out = bd.build()
     local_paths.DASHBOARDS_FILE.unlink(missing_ok=True)       # the page of this test starts without built dashboards
     now = mv.layout_sigs(out["dashboards"])
-    base = json.loads((ROOT / "scripts" / "dashboards" / "uid_baseline.json").read_text(encoding="utf-8"))
     revs, states = list(mv.MOVED_UIDS), []
-    for first, layout in {**base.get("earlier", {}), base["rev"]: base["dashboards"]}.items():
+    for first, layout in layouts.items():
         cards = {}
         for did, old in layout.items():
             for u, s in old.items():
@@ -68,9 +72,10 @@ def uid_moves():
     return {"rev": out["layoutRev"], "dashboards": dash, "states": states}
 
 
+moves = uid_moves()
 SCRIPTS = {
     "/__capture.js": CAPTURE,
-    "/__checks.js": "window.__uidMoves = " + json.dumps(uid_moves()) + ";\ntry {\n" + CHECKS + "\n} catch (e) { window.__fcError = String(e && e.message || e); }\n",
+    "/__checks.js": "window.__uidMoves = " + json.dumps(moves) + ";\ntry {\n" + CHECKS + "\n} catch (e) { window.__fcError = String(e && e.message || e); }\n",
     "/__report.js": REPORT,
 }
 
@@ -99,7 +104,7 @@ threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
 cmd = [browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
        "--enable-precise-memory-info", "--js-flags=--expose-gc",      # heap figures for the long-session check
-       f"--user-data-dir={profile}", "--virtual-time-budget=30000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html"]
+       f"--user-data-dir={profile}", "--virtual-time-budget=45000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html"]
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
     dom = r.stdout or ""
@@ -108,8 +113,7 @@ finally:
     shutil.rmtree(profile, ignore_errors=True)
 
 m = re.search(r'id="frontend-result">([^<]*)<', dom)
-tail = (r.stderr or "").strip().splitlines()
-result = m.group(1) if m else "no result in the page" + (f" ({tail[-1][:200]})" if tail else "")
+result = m.group(1) if m else f"no result in the page ({browser_error(r.stderr)})"
 check(m is not None, "the browser ran the page: " + result)
 notes = re.search(r'id="frontend-notes">([^<]*)<', dom)
 if notes and notes.group(1):
@@ -118,6 +122,15 @@ mm = re.match(r"frontend checks: (\d+) passed", result)
 check(mm is not None, result)
 n = int(mm.group(1))
 check(n >= 230, f"all browser checks ran ({n})")
+print("CASE page")
+if moves and moves["states"]:
+    from dashboards import moved as mv
+    revs = list(mv.MOVED_UIDS)
+    expected = "migration ran " + ",".join(revs[revs.index(first) - 1] for first in layouts)
+    check(notes and expected in notes.group(1).split(" | "), "all migration inputs executed")
+    print("CASE migration")
+else:
+    print("test_frontend: migration skipped (missing V5 catalog or migration payload)")
 wjs = (STATIC / "widgets.js").read_text(encoding="utf-8")
 check('caches.delete("obb-slow-v1")' in wjs and 'caches.open("obb-slow-v1")' not in wjs
       and "slowCacheGet" not in wjs and "slowCachePut" not in wjs,

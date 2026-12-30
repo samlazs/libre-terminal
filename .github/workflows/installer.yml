@@ -1,47 +1,49 @@
-# Builds the Windows installer (Libre-Terminal-Setup.exe) and the release ZIP as workflow artifacts.
+# Build all four public assets at the same event SHA. Only the final bundle is for distribution.
 # It never publishes: attach the artifacts to a GitHub release by hand (or with the release workflow) after checking them.
 #
 # Code signing (optional, off until configured): SignPath Foundation signs open-source projects for free.
 # Once the project is approved there, set the repository variables SIGNPATH_ENABLED=true, SIGNPATH_ORGANIZATION_ID,
-# SIGNPATH_PROJECT_SLUG and SIGNPATH_SIGNING_POLICY_SLUG, and the secret SIGNPATH_API_TOKEN. Until then the installer is
+# SIGNPATH_PROJECT_SLUG and SIGNPATH_SIGNING_POLICY_SLUG, and put SIGNPATH_API_TOKEN only in the release-signing
+# environment, restricted to v* tags with reviewer approval. Until then the installer is
 # built unsigned and Windows SmartScreen shows its usual first-run warning.
-name: Windows installer
+name: Release artifacts
 
 on:
   workflow_dispatch:
   push:
     tags:
       - "v*"
-      - "!v*-macos*"
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
+    environment: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true' && 'release-signing' || 'unsigned-build' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Ensure Inno Setup 6
         shell: pwsh
         run: |
-          $candidates = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-          )
-          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not ($candidates | Where-Object { Test-Path $_ })) {
-            choco install innosetup --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { throw "Installing Inno Setup failed" }
+          $setup = Join-Path $env:RUNNER_TEMP "innosetup-6.5.4.exe"
+          $dir = Join-Path $env:RUNNER_TEMP "inno"
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/is-6_5_4/innosetup-6.5.4.exe" -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne "fa73bf47a4da250d185d07561c2bfda387e5e20db77e4570004cf6a133cc10b1") {
+            throw "Inno Setup checksum mismatch"
           }
-          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
-          if (-not $iscc) { $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1 }
-          Write-Host "ISCC.exe: $iscc"
+          $process = Start-Process -FilePath $setup -WindowStyle Hidden -Wait -PassThru -ArgumentList "/VERYSILENT /CURRENTUSER /NORESTART /DIR=`"$dir`""
+          if ($process.ExitCode -ne 0 -or !(Test-Path "$dir\ISCC.exe")) { throw "Inno Setup installation failed" }
+          $dir >> $env:GITHUB_PATH
 
       - name: Build the release ZIP
         shell: pwsh
@@ -65,15 +67,15 @@ jobs:
       # --- Optional signing hook (SignPath Foundation); skipped unless repository variable SIGNPATH_ENABLED is 'true' ---
       - name: Upload unsigned installer for SignPath
         id: unsigned
-        if: vars.SIGNPATH_ENABLED == 'true'
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: installer-unsigned
           path: dist/Libre-Terminal-Setup.exe
 
       - name: Sign the installer with SignPath
-        if: vars.SIGNPATH_ENABLED == 'true'
-        uses: signpath/github-action-submit-signing-request@v1
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -84,27 +86,130 @@ jobs:
           output-artifact-directory: dist-signed
 
       - name: Use the signed installer
-        if: vars.SIGNPATH_ENABLED == 'true'
-        shell: pwsh
-        run: Copy-Item -LiteralPath dist-signed/Libre-Terminal-Setup.exe -Destination dist/Libre-Terminal-Setup.exe -Force
-      # --- end of the signing hook ---
-
-      - name: Write SHA256SUMS.txt
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
         shell: pwsh
         run: |
-          $lines = foreach ($name in "Libre-Terminal-Setup.exe", "Libre-Terminal-Windows.zip") {
-            $h = (Get-FileHash -Algorithm SHA256 -LiteralPath "dist/$name").Hash.ToLowerInvariant()
-            "$h  $name"
-          }
-          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", (($lines -join "`n") + "`n"))
-          Get-Content dist/SHA256SUMS.txt
+          $signature = Get-AuthenticodeSignature -LiteralPath dist-signed/Libre-Terminal-Setup.exe
+          if ($signature.Status -ne 'Valid') { throw "Invalid Authenticode signature: $($signature.Status)" }
+          Copy-Item -LiteralPath dist-signed/Libre-Terminal-Setup.exe -Destination dist/Libre-Terminal-Setup.exe -Force
+      # --- end of the signing hook ---
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+      - name: Hash final Windows assets after optional signing
+        run: python scripts/installer/release_assets.py partial windows dist
+
+      - uses: actions/upload-artifact@v4
         with:
           name: libre-terminal-windows
           if-no-files-found: error
           path: |
             dist/Libre-Terminal-Setup.exe
             dist/Libre-Terminal-Windows.zip
-            dist/SHA256SUMS.txt
+            dist/SHA256SUMS-windows.txt
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build macOS DMG
+        run: bash scripts/installer/build_macos_dmg.sh "${{ runner.temp }}/dist"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: libre-terminal-macos
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/dist/Libre-Terminal-macOS.dmg
+            ${{ runner.temp }}/dist/SHA256SUMS-macos.txt
+
+  macos-smoke:
+    needs: macos
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: libre-terminal-macos
+          path: dist
+      - name: Verify the uploaded image and test its packaged installer
+        shell: bash
+        run: |
+          cd dist
+          shasum -a 256 -c SHA256SUMS-macos.txt
+          MOUNT_DIR="$(mktemp -d)"
+          hdiutil attach Libre-Terminal-macOS.dmg -mountpoint "$MOUNT_DIR" -nobrowse -readonly
+          trap 'hdiutil detach "$MOUNT_DIR" -force' EXIT
+          test -d "$MOUNT_DIR/Libre Terminal.app"
+          test -L "$MOUNT_DIR/Applications"
+          test -f "$MOUNT_DIR/README-macOS.txt"
+          codesign --verify --deep --strict "$MOUNT_DIR/Libre Terminal.app"
+          APP="$(mktemp -d)"
+          ditto "$MOUNT_DIR/Libre Terminal.app/Contents/Resources/app" "$APP"
+          cd "$APP"
+          sh install.sh
+          .venv-v5/bin/python scripts/launcher.py check
+
+  unix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python scripts/installer/release_assets.py unix dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libre-terminal-unix
+          if-no-files-found: error
+          path: |
+            dist/Libre-Terminal-Unix.tar.gz
+            dist/SHA256SUMS-unix.txt
+
+  merge-checksums:
+    needs: [windows, macos, macos-smoke, unix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: libre-terminal-windows
+          path: parts/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: libre-terminal-macos
+          path: parts/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: libre-terminal-unix
+          path: parts/unix
+      - name: Verify exact names and digests before and after merging
+        run: |
+          python scripts/installer/release_assets.py merge parts bundle
+          cd bundle
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libre-terminal-release-bundle
+          if-no-files-found: error
+          path: bundle/

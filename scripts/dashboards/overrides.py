@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "terminal"))
+import keys_api  # noqa: E402
+
 # Provider preference: sources that work without a key first, dead scrapers last.
 PREF = ["yfinance", "sec", "federal_reserve", "ecb", "oecd", "imf", "cboe", "nasdaq", "us_treasury", "government_us", "cftc", "finra", "deribit", "tmx",
         "usda", "jodi", "famafrench", "congress_gov", "econdb", "finviz", "multpl", "wsj",
@@ -329,20 +335,20 @@ SKIP = {f"tmx/derivatives/options/{k}" for k in OPT_LABELS} | {f"regulators/sec/
 # Scrapers that no longer return data (blocked or shut down upstream); their widgets are left out.
 DEAD = {"stockgrid", "seeking_alpha"}
 
-# Providers that need an API key, and the credential each one reads.
-KEYS = {"fred": "fred_api_key", "bls": "bls_api_key", "eia": "eia_api_key", "congress_gov": "congress_gov_api_key", "fmp": "fmp_api_key", "polygon": "polygon_api_key",
-        "tiingo": "tiingo_token", "intrinio": "intrinio_api_key", "alpha_vantage": "alpha_vantage_api_key", "tradier": "tradier_api_key", "benzinga": "benzinga_api_key",
-        "biztoc": "biztoc_api_key", "tradingeconomics": "tradingeconomics_api_key"}
+# Providers with an API key, in the order the Data status card lists them.
 KEY_LABELS = {"fred": "FRED", "bls": "BLS", "eia": "EIA", "congress_gov": "Congress.gov", "fmp": "FMP", "polygon": "Polygon", "tiingo": "Tiingo", "intrinio": "Intrinio (paid)",
               "alpha_vantage": "Alpha Vantage", "tradier": "Tradier", "benzinga": "Benzinga (paid)", "biztoc": "BizToc", "tradingeconomics": "Trading Economics (paid)"}
 KEY_SIGNUP = {"fred": "https://fredaccount.stlouisfed.org/apikeys", "bls": "https://data.bls.gov/registrationEngine/", "eia": "https://www.eia.gov/opendata/register.php",
               "congress_gov": "https://api.congress.gov/sign-up/", "fmp": "https://site.financialmodelingprep.com/developer/docs",
               "polygon": "https://polygon.io/dashboard/signup", "tiingo": "https://www.tiingo.com/account/api/token", "alpha_vantage": "https://www.alphavantage.co/support/#api-key"}
 
+# The credential each one reads. Which card needs it is only written down in terminal/keys_api.py (key_table, key_for).
+_KEY_TABLE = keys_api.key_table()
+KEYS = {p: next(row["id"] for row in _KEY_TABLE if p in row["providers"]) for p in KEY_LABELS}
+
 # FRED without a key: scripts/run_backend.py serves series requests from FRED's public download, so most FRED cards
 # work keyless. These still need the key (search, release tables, GeoFRED maps are not in the public download).
-FRED_KEY_ONLY = {"economy/fred_search", "economy/fred_release_table", "economy/fred_regional", "economy/pce", "economy/survey/nonfarm_payrolls",
-                 "fixedincome/corporate/hqm", "fixedincome/government/tips_yields"}
+FRED_KEY_ONLY = {r for row in _KEY_TABLE if "fred" in row["providers"] for r in row["required"]}
 # ... and for these, a keyless build shows the same series as a curated chart (composite.MACRO_SETS) instead.
 FRED_KEYLESS_SUB = {"fixedincome/government/tips_yields": "real_yields", "fixedincome/corporate/hqm": "hqm_yields", "economy/pce": "pce_report"}
 

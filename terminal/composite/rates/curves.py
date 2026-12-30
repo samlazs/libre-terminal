@@ -276,6 +276,7 @@ def _dated(out, yields, others, notes=()):
     when it is older, so that a quote or a policy rate never hides yields that stopped."""
     official = C.newest_date(yields)
     newest = C.newest_date([official, *others])
+    newest = newest and C._contract.reader_date(newest) or newest        # Tokyo's morning is not a day newer than today's yields
     notes = [*notes, *([f"Newest official yield: {official}"] if official and newest[:10] > official[:10] else [])]
     return {**out, **({"notes": notes} if notes else {}), **({"as_of": newest, "yield_as_of": official} if newest else {})}
 

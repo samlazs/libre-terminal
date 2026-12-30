@@ -247,14 +247,38 @@ def _nasdaq(start: dt.date, end: dt.date) -> list[dict]:
 # The Fed sets a target range: a "Fed Interest Rate Decision" row quotes its upper bound (actual, consensus, previous), while
 # /x/policy_path prices the expected effective rate (EFFR, near the range midpoint) and the BIS policy rate is the midpoint.
 FED_DECISION = re.compile(r"\bFed(?:eral Reserve)?\b.*\b(?:Interest Rate Decision|Funds (?:Target )?Rate)\b", re.I)
-FED_UPPER = ("Upper bound of the Fed's target range (policy_path shows the expected effective rate, near the range midpoint; "
-             "the BIS policy rate is the midpoint)")
+FED_UPPER = ("Upper bound of the Fed's target range. The policy rate elsewhere in the Terminal is the midpoint of that range; "
+             "the policy path shows the expected effective rate, near the midpoint.")
 
 
-def convention(r: dict) -> str:
-    """The quote convention of a row whose figures are not self-explanatory ("" for every other row)."""
-    us = r.get("currency") == "USD" or r.get("country") == "United States"
-    return FED_UPPER if us and FED_DECISION.search(r.get("event") or "") else ""
+# The ECB has three key rates. The calendar names two of them on rows of their own (deposit facility, marginal lending) and gives the
+# third as "ECB Interest Rate Decision": the main refinancing rate, between the two. The policy rate of the other views is the deposit rate.
+ECB_DECISION, ECB_DEPOSIT, ECB_LENDING = (re.compile(p, re.I) for p in (r"^ECB Interest Rate Decision\b", r"^(?:ECB )?Deposit Facility Rate\b", r"^(?:ECB )?Marginal Lending (?:Facility|Rate)\b"))
+ECB_MAIN = ("The ECB's main refinancing rate, between its deposit facility and marginal lending rates of the same day. "
+            "The policy rate elsewhere in the Terminal is the deposit facility rate.")
+WORDS = {FED_UPPER: "upper bound", ECB_MAIN: "main refinancing"}      # beside the figure; the sentence is on hover and in exports
+
+
+def _is_main_rate(r: dict, rows) -> bool:
+    """Whether the answer itself shows that an ECB decision row is the main refinancing rate: the deposit and the lending rate
+    listed at the same time lie on either side of it, in every field that has all three. Else its name stays unsaid."""
+    def pct(row, field):
+        m = re.fullmatch(r"([-−]?\d+(?:\.\d+)?)\s?%", str(row.get(field) or "").strip())
+        return float(m[1].replace("−", "-")) if m else None
+    beside = [x for x in rows if x["date"] == r["date"] and x.get("country") == r.get("country")]
+    low, high = (next((x for x in beside if p.search(x.get("event") or "")), None) for p in (ECB_DEPOSIT, ECB_LENDING))
+    if not low or not high:
+        return False
+    told = [t for t in ([pct(x, f) for x in (low, r, high)] for f in ("actual", "previous")) if None not in t]
+    return bool(told) and all(a < b < c for a, b, c in told)
+
+
+def convention(r: dict, rows=()) -> str:
+    """The quote convention of a row whose figures are not self-explanatory ("" for every other row). rows: the whole calendar."""
+    name = r.get("event") or ""
+    if (r.get("currency") == "USD" or r.get("country") == "United States") and FED_DECISION.search(name):
+        return FED_UPPER
+    return ECB_MAIN if r.get("currency") == "EUR" and ECB_DECISION.search(name) and _is_main_rate(r, rows) else ""
 
 
 INVESTING_SRC = C.src("Investing.com", "economic calendar (times in New York time; actual, consensus and previous as published)", PAGE)
@@ -293,10 +317,11 @@ def calendar(start_date=None, end_date=None, country=None, importance="all", win
         rated = LEVELS.get(str(importance or "all").lower(), 0)
         C.note_fallback("Nasdaq", f"{e}" + (" Nasdaq rates no importance: every release shown." if rated else ""))
         importance = "all"                      # filtering on ratings Nasdaq does not give would blank the card
+    listed = rows                                # before the filters: what a row is may be told by one they leave out
     rows = sorted(_keep(rows, country, importance), key=lambda r: (r["date"][:10], r["date"][11:] or "00:00", r["country"]))
     # dated by the newest release with its actual out (never after now); a window still to come, by when it was asked
     out_ = [r["date"] for r in rows if r["actual"] and r["date"] <= now.strftime("%Y-%m-%d %H:%M")]
     as_of = max(out_).replace(" ", "T") if out_ else now.strftime("%Y-%m-%dT%H:%M")
-    return {"results": [dict({k: v for k, v in r.items() if k != "id"}, convention=convention(r)) for r in rows], "sources": sources, "as_of": as_of,
+    return {"results": [dict({k: v for k, v in r.items() if k != "id"}, convention=convention(r, listed)) for r in rows], "sources": sources, "as_of": as_of,
             # the window chip lit is the one this answer used ("day" / "range": none of the chips)
             "controls": {"window": shown, "day": start.isoformat() if shown == "day" else ""}}

@@ -35,6 +35,7 @@ UNDATED = {
     "data_status": "A status report on the data sources, not market data.",
     "company_links": "Links to the company's own pages, not dated data.",
     "search": "Search results (symbols and names), not dated data.",
+    "series_search": "Search results (series IDs and names), not dated data.",
     "bank_rssd": "A directory lookup (bank identifiers), not dated data.",
     "bond_pricer": "A calculation on the price or yield you entered, not market data.",
     "earnings_release": "A filed document: its date is on the document.",
@@ -271,7 +272,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "consensus": ("text", "as the source prints it; for a Fed rate decision the upper bound of the target range "
                               "(policy_path shows the expected effective rate, near the range midpoint)"),
         "previous": ("text", "as the source prints it"), "revised_from": ("text", "as the source prints it"),
-        "convention": ("text", "the quote convention of a row whose consensus is not self-explanatory (Fed: upper bound)"),
+        "convention": ("text", "the quote convention of a row whose consensus is not self-explanatory (Fed: upper bound; ECB: main refinancing rate)"),
     },
     # structured credit (composite/credit/)
     "bank_ndfi_leaders": {
@@ -488,6 +489,29 @@ def latest_possible() -> str:
     return (_dt.date.today() + _dt.timedelta(days=1)).isoformat()
 
 
+FUTURE_DATE = "The newest date in this answer is still ahead, so it does not date the data."
+
+
+def reader_date(as_of: str) -> str | None:
+    """The date a footer may show for data dated `as_of`: never a day the reader has not reached. A quote taken in Tokyo or
+    Sydney carries that market's date, and a rate set for tomorrow is published today: both are today's data here. None for
+    a date no observation can carry (after tomorrow). An instant with its zone (a date, a time and an offset) is kept."""
+    day, today = as_of.strip()[:10], (_dt.date.fromisoformat(latest_possible()) - _dt.timedelta(days=1)).isoformat()
+    if day <= today or re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", as_of.strip()[16:]):
+        return as_of
+    return today if day <= latest_possible() else None
+
+
+def dated(out: dict) -> dict:
+    """`out` with an as_of the reader can have reached (reader_date), or with the reason it has none."""
+    if not is_iso(out.get("as_of")):
+        return out
+    shown = reader_date(out["as_of"])
+    if shown == out["as_of"] or shown is None and strict():        # strict: enforce() raises on it
+        return out
+    return dict(out, as_of=shown) if shown else dict({k: v for k, v in out.items() if k != "as_of"}, as_of_na=FUTURE_DATE)
+
+
 def newest(values) -> str | None:
     """The newest ISO date or datetime among values (anything else is ignored), or None."""
     return _newest(values)
@@ -576,7 +600,7 @@ def finish(out: dict, name: str | None = None) -> dict:
             add["notes"] = notes
     elif isinstance(have, list) and any(n not in have for n in notes):   # a view's own notes (a partial answer) keep these too
         add["notes"] = have + [n for n in notes if n not in have]
-    return dict(out, **add) if add else out
+    return dated(dict(out, **add) if add else out)
 
 
 def violations(out, name: str | None = None) -> list[str]:
@@ -606,6 +630,27 @@ def violations(out, name: str | None = None) -> list[str]:
     return v
 
 
+_declared: dict = {}
+
+
+def undeclared(out, name: str) -> list[str]:
+    """The row fields of a view's table that its card does not declare (xwidgets.py): the page would show them under a name
+    made from the field ("Key"). A field for the terminal's own use is declared with hide=True, or starts with "_"."""
+    if not isinstance(out, dict) or not isinstance(out.get("results"), list):
+        return []
+    if not _declared:
+        import xwidgets                             # terminal/xwidgets.py (imported late: it is not part of composite)
+        for w in xwidgets.widgets().values():
+            cols = w["data"]["table"].get("columnsDefs")
+            if w["type"] == "table" and cols and w["endpoint"].startswith("/x/"):
+                view = w["endpoint"][3:].split("?")[0]
+                _declared[view] = _declared.get(view, frozenset()) | {c["field"] for c in cols}
+    known = _declared.get(name)
+    if known is None:
+        return []
+    return sorted({k for r in out["results"] if isinstance(r, dict) for k in r if not str(k).startswith("_")} - known)
+
+
 def enforce(name: str, out) -> None:
     """Raise (strict mode) or log once per view when an answer is outside the envelope."""
     v = violations(out, name)
@@ -616,6 +661,14 @@ def enforce(name: str, out) -> None:
     if name not in _logged:
         _logged.add(name)
         _log.warning("view %s answered outside the envelope: %s", name, "; ".join(v))
+
+
+def enforce_declared(name: str, fn, out) -> None:
+    """Strict mode: a table of ours that returns a field its card does not declare raises. A stand-in view written inside a
+    test (fn of the script itself) is not one of ours."""
+    extra = undeclared(out, name) if strict() and getattr(fn, "__module__", "") != "__main__" else []
+    if extra:
+        raise ContractViolation(f"view {name}: row fields {', '.join(extra)} are not declared in xwidgets.py")
 
 
 def enforce_finite(name: str, out) -> None:

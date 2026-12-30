@@ -1,0 +1,107 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main, "work/**"]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      lifecycle: ${{ steps.paths.outputs.lifecycle }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check added lines and select lifecycle smoke
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$BASE" HEAD; then
+            BASE=$(git merge-base origin/main HEAD)
+          fi
+          python3 scripts/check_changed_lines.py --base "$BASE" --head HEAD
+          git -c core.quotePath=false diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed"
+          if grep -Eq '^(scripts/(launcher|run_backend)\.py|scripts/install|config/requirements|.*\.sh$|\.github/)' "$RUNNER_TEMP/changed"; then
+            echo "lifecycle=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  core-checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # test_updater replays shipped releases from history
+      - uses: ./.github/actions/prepare
+      - name: Check the project, offline sources and demo size
+        run: python scripts/tests/ci_core.py
+      - name: Require the offline suites including UID moves and install guards
+        run: python scripts/tests/run_all.py --strict core
+
+  browser-checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+      # The hosted image runs chmod -R 777 /opt, so Edge refuses its own sandbox helper and quits. Give the helper its
+      # installed mode back instead of testing without a sandbox.
+      - name: Restore the browser's sandbox helper
+        if: runner.os == 'Linux'
+        run: sudo chmod 4755 /opt/microsoft/msedge/msedge-sandbox
+      - run: python scripts/tests/run_all.py --strict browser -j 2
+
+  lifecycle-smoke:
+    needs: changes
+    if: needs.changes.outputs.lifecycle == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install, start, probe and stop
+        shell: bash
+        run: |
+          sh install.sh
+          trap 'sh stop.sh --ui-port 7950 --v5-port 7900' EXIT
+          sh start.sh --no-browser --no-update --no-wait --ui-port 7950 --v5-port 7900
+          for endpoint in config dashboards; do
+            status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:7950/api/$endpoint")
+            test "$status" = 200
+          done
+          sh stop.sh --ui-port 7950 --v5-port 7900
+          trap - EXIT
+          .venv-v5/bin/python - <<'PY'
+          import socket
+          for port in (7950, 7900):
+              with socket.socket() as sock:
+                  sock.settimeout(2)
+                  if sock.connect_ex(("127.0.0.1", port)) == 0:
+                      raise SystemExit(f"listener still running on {port}")
+          PY

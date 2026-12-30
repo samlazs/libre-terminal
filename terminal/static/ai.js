@@ -53,7 +53,7 @@
       clearTimeout(btn._copyT);
       btn._copyT = setTimeout(function () { btn.textContent = btn._label; btn.classList.remove("copied"); }, 1500);
     }
-    function fallback() { if (T.copyText) { T.copyText(s, what); if (btn) done(); } else if (T.toast) T.toast("Could not copy " + what.toLowerCase(), true); }
+    function fallback() { if (T.copyText) Promise.resolve(T.copyText(s, what)).then(function (copied) { if (btn && copied !== false) done(); }); else if (T.toast) T.toast("Could not copy " + what.toLowerCase(), true); }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       try { navigator.clipboard.writeText(s).then(done, fallback); } catch (e) { fallback(); }
     } else fallback();
@@ -1365,14 +1365,14 @@
           onclick: function () {
             var ctx = buildContext();
             postJSON("/api/ai/context-preview", { context: ctx.obj }).then(function (j) {
-              var box = el("div", { class: "panel" }), modal;
+              var box = el("div", { class: "modal ctx-box" }), modal;
               box.appendChild(el("h3", null, "Screen context for this question"));
               box.appendChild(el("p", null, "Selections and card references only. Tool calls may fetch data after you send."));
               var pre = el("pre", null, j.evidence || "No screen context");
               pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto";
               box.appendChild(pre);
               box.appendChild(el("button", { type: "button", class: "btn", onclick: function () { modal.close(); } }, "Close"));
-              modal = T.modal(box);
+              modal = T.modal(box, null, "Screen context for this question");
             }, function (e) { T.toast(errText(e)); });
           } }, "Preview context"));
       }
@@ -2042,11 +2042,12 @@
     document.addEventListener("keydown", key);
     setSidebar(sbOpen, false);
     document.body.appendChild(node);
+    var release = T.trapFocus(node, "Agent Workspace");
     return {
       node: node, panel: panel, paint: function () { panel.paint(); paintDesks(); }, paintDesks: paintDesks,
       mounted: function () { return mounted.slice(); },
       mode: function () { return mode; },
-      destroy: function () { document.removeEventListener("keydown", key); unmount(); panel.destroy(); node.remove(); }
+      destroy: function () { document.removeEventListener("keydown", key); unmount(); panel.destroy(); node.remove(); release(); }
     };
   }
   function openWorkspace(wsId) {
@@ -2135,8 +2136,8 @@
       }
       group("Free Data Keys", keys.filter(function (k) { return k && k.tier === "free"; }), dataRow);
       group("Paid / Other Data Keys", keys.filter(function (k) { return k && k.tier !== "free"; }), dataRow);
-      group("AI Provider Keys (sealed locally)", aik.filter(Boolean), function (k) {
-        return row(String(k.label || k.provider), "Sealed with Windows DPAPI under your user account; used only in Bring Your Own Key mode.", null, !!k.configured, k.last4,
+      group("AI Provider Keys (your account only)", aik.filter(Boolean), function (k) {
+        return row(String(k.label || k.provider), "Windows seals the saved key to your user account (DPAPI). macOS and Linux keep it unencrypted in a file only your account can read. Used only in Bring Your Own Key mode.", null, !!k.configured, k.last4,
           { name: String(k.provider), ai: true }, true, "text", null);
       });
       note.appendChild(document.createTextNode("Keys are stored on this computer only. Values are never shown again after saving; the badge shows the last four characters."));
@@ -2495,7 +2496,7 @@
         el("button", { class: "icon-btn", type: "button", title: "Close (Esc)", onclick: function () { m.close(); } }, "✕")]),
       body
     ]);
-    m = T.modal(box, function () { if (settingsOpen === m) settingsOpen = null; });
+    m = T.modal(box, function () { if (settingsOpen === m) settingsOpen = null; }, "Settings");
     settingsOpen = m;
     show(cur);
     return m;

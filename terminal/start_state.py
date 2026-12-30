@@ -21,18 +21,20 @@ import json
 import threading
 from pathlib import Path
 
+import keys_api
+
 SEED = Path(__file__).resolve().parent / "dashboards.seed.json.gz"
 V5_ENV = Path(__file__).resolve().parents[1] / ".venv-v5"
-SETTINGS = Path.home() / ".openbb_platform" / "user_settings.json"
 BY_ID = ("v", "uidrev", "dashboards", "cardview", "srcsel", "viewsel", "colsel", "libsel")          # what a saved state says about cards by their id
 
 
 def keys_set() -> set:
-    """The names of the API keys that are set (never their values)."""
+    """The names of the API keys that are set (never their values): in OpenBB's settings, or outside them, where the data service finds them too."""
+    outside = keys_api.environment_ids()
     try:
-        return {k for k, v in json.loads(SETTINGS.read_text(encoding="utf-8")).get("credentials", {}).items() if v}
+        return outside | {k for k, v in json.loads((Path.home() / ".openbb_platform" / "user_settings.json").read_text(encoding="utf-8")).get("credentials", {}).items() if v}
     except (OSError, ValueError, AttributeError):
-        return set()
+        return outside
 
 
 def packages() -> str:

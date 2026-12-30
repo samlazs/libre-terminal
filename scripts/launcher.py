@@ -529,7 +529,8 @@ def _supervise(a):
         if pump:
             pump.start()
         try:
-            _write_atomic(pidfile(name), json.dumps({"supervisor": os.getpid(), "child": proc.pid, "port": p[name], "root": str(ROOT)}))
+            _write_atomic(pidfile(name), json.dumps({"supervisor": os.getpid(), "child": proc.pid, "port": p[name], "root": str(ROOT),
+                                                         "start": os.urandom(8).hex()}))
         except OSError as e:            # the service runs on; `stop` still finds this supervisor in the previous pid file
             say(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] could not record the new process in {pidfile(name).name}: {e}")
         try:

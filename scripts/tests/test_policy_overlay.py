@@ -91,7 +91,7 @@ check((us["rate"], us["as_of"], us["previous"], us["last_move"], us["last_move_b
 check(us["chg_1y"] == 50 and us["note"] == "midpoint of the 4.00\u20134.25% target range; effective rate 4.14%", f"Fed: 4.125 - 3.625 a year ago = 50 bp: {us}")
 check((ea["rate"], ea["as_of"], ea["last_move"], ea["chg_1y"]) == (2.5, "2026-12-21", "2026-09-16", 50), f"ECB: today's rate, not tomorrow's: {ea}")
 check(ea["note"] == "deposit facility rate; 2.75% from 2026-12-23", "ECB: the decided change is said, not applied")
-check((us["vs_us"], ea["vs_us"], gb["vs_us"]) == (0, -162, -12), "differentials against the new Fed rate: 2.5 - 4.125 and 4.0 - 4.125")
+check((us["vs_us"], ea["vs_us"], gb["vs_us"]) == (0, -162.5, -12.5), "differentials against the new Fed rate: 2.5 - 4.125 and 4.0 - 4.125, to the tenth of a basis point")
 check(gb["as_of"] == "2026-12-14" and "note" not in gb and names(out) == ["BIS", "NY Fed", "ECB"] and out["status"] == "ok", "the others stay with BIS")
 check(len(asked) == 2 and saved == ["ecb_dfr_daily", "fed_target_daily"], "one request to each, both kept on disk")
 check("startDate=2025-11-16&endDate=2026-12-21" in "".join(asked) and "D+B.U2.EUR.4F.KR.DFR.LEV?startPeriod=2025-11-16" in "".join(asked), "400 days asked for")
@@ -100,6 +100,24 @@ out, _, _ = ask("policy_rates", today=dt.date(2026, 12, 23), ecb_body=ecb(ECB_DA
 ea = next(r for r in out["results"] if r["code"] == "XM")
 check_as_of("policy_rates", out, "2026-12-23", "the day the ECB change takes effect")
 check((ea["rate"], ea["last_move"], ea["last_move_bp"], ea["note"]) == (2.75, "2026-12-23", 25, "deposit facility rate"), f"the change applies on its day: {ea}")
+
+# ---- one way to write a policy rate, in the table, the legend and the hover: 4.125, never 4.12 here and 4.13 there
+from composite.rates import policy as PR  # noqa: E402
+
+check([PR.rate_text((lo + hi) / 2) for lo, hi in ((4.0, 4.25), (3.75, 4.0), (5.25, 5.5), (5.0, 5.25))] == ["4.125", "3.875", "5.375", "5.125"], "midpoints of the ranges: three decimals")
+check([PR.rate_text(v) for v in (2.75, 2, 0.5, -0.1, 14.75, 0)] == ["2.75", "2.00", "0.50", "-0.10", "14.75", "0.00"], "two decimals where that is the figure")
+hist, _, _ = ask("policy_rate_history", {"central_bank": "US,XM", "start": "2025"})
+fed_line, ecb_line = hist["data"]
+check(fed_line["name"] == "United States  4.125% midpoint" and ecb_line["name"].endswith("  2.50%"), f"the legend: {fed_line['name']} | {ecb_line['name']}")
+check(fed_line["text"][-1] == "4.125" and fed_line["y"][-1] == 4.125 and fed_line["hovertemplate"].startswith("%{text}%") and len(fed_line["text"]) == len(fed_line["y"]), "the hover: the same figure as the legend")
+import xwidgets  # noqa: E402
+
+defs = {w: {c["field"]: c for c in d["data"]["table"].get("columnsDefs") or []} for w, d in xwidgets.widgets().items()}
+for wid, field, who in (("x_policy_rates", "rate", ("code", "US")), ("x_policy_rates", "previous", None), ("x_global_yields", "policy", ("key", "united_states")), ("x_country_monitor", "policy", ("key", "united_states"))):
+    c = defs[wid][field]
+    check((c["decimalPlaces"], c["maxDecimals"], c["suffix"]) == (2, 3, "%"), f"{wid}.{field}: two decimals, three where needed")
+    check((c.get("word") or {}).get("text") == ("midpoint" if who else None) and (not who or (c["word"]["field"], c["word"]["is"]) == who and who[0] in defs[wid]), f"{wid}.{field}: the Fed's figure says midpoint")
+check("maxDecimals" not in defs["x_global_yields"]["y10"], "market yields keep their own decimals")
 
 # ---- an official series that does not answer, or answers nonsense: BIS under its own date, said
 out, _, saved = ask("policy_rates", ecb_body=DOWN)
@@ -138,7 +156,7 @@ except C.CompositeError as e:
 copy = {"pts": [["2026-12-15", 2.5], ["2026-12-21", 2.5], ["2026-12-22", 2.5]], "changes": [["2026-09-16", 2.5], ["2026-12-23", 2.75]]}
 out, _, _ = ask("policy_rates", today=dt.date(2026, 12, 26), ecb_body=DOWN, disk=[("ecb_dfr_daily", 5, copy)])
 ea = next(r for r in out["results"] if r["code"] == "XM")
-check((ea["rate"], ea["as_of"], ea["last_move"], ea["vs_us"]) == (2.75, "2026-12-23", "2026-12-23", -138) and "showing the copy saved" in out["stale"], f"saved copy past a change: {ea}")
+check((ea["rate"], ea["as_of"], ea["last_move"], ea["vs_us"]) == (2.75, "2026-12-23", "2026-12-23", -137.5) and "showing the copy saved" in out["stale"], f"saved copy past a change: {ea}")
 out, _, _ = ask("policy_rates", ecb_body=DOWN, disk=[("ecb_dfr_daily", 19, {"pts": [["2026-12-02", 2.5]], "changes": []})])
 ea = next(r for r in out["results"] if r["code"] == "XM")
 check(ea["as_of"] == "2026-12-15" and not out.get("stale") and out["status"] == "fallback" and "ECB" not in names(out), f"old saved copy: BIS, said, not called stale: {out.get('notes')}")

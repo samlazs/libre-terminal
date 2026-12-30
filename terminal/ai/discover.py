@@ -460,9 +460,9 @@ def _in_checkout(folder: Path, host: Host) -> bool:
     cwd = host.cwd or Path.cwd()
     if _norm(folder) == _norm(cwd) or _under(folder, local_paths.PROJECT) or _under(folder, local_paths.LOCAL):
         return True
-    top = _norm(host.home)
+    top = {_norm(host.home), _norm(_real(host.home))}    # a program's folder arrives with links and short names followed
     for d in (folder, *folder.parents):
-        if _norm(d) == top or d == d.parent:             # a home folder kept in git is not a project
+        if _norm(d) in top or d == d.parent:             # a home folder kept in git is not a project
             break
         try:
             if (d / ".git").exists():
