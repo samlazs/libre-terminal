@@ -55,6 +55,7 @@ def _fetch_sec_fact_series(symbols, tags, instant, optional=False):
     # PaymentsToAcquireProductiveAssets in 2017), so "the first tag with data" cut their history short. A period
     # reported under several tags keeps the value of the tag listed first.
     merged = {}
+    excluded = {}
     for tag in tags:
         try:
             rows = C.api(C.V5, "equity/compare/company_facts", provider="sec", symbol=",".join(symbols), fact=tag, instantaneous="true" if instant else None)
@@ -73,21 +74,31 @@ def _fetch_sec_fact_series(symbols, tags, instant, optional=False):
                 continue
             if not instant and span == "annual" and base_form and base_form not in ANNUAL_FORMS:
                 continue
+            unit = r.get("unit")
+            if unit != "USD":
+                excluded.setdefault(r["symbol"], set()).add(f"{base_form or 'filing'} in {unit or 'unknown units'}")
+                continue
             val = C.num(r.get("value"))
             if val is None:
                 continue
             d = merged.setdefault(r["symbol"], {"quarter": {}, "annual": {}, "instant": {}})[span]
-            d.setdefault(str(r["period_ending"])[:10], (str(r.get("period_beginning") or "")[:10], float(val)))
+            d.setdefault(str(r["period_ending"])[:10], (str(r.get("period_beginning") or "")[:10], float(val), tag, r.get("basis"), r.get("reported_date") or ""))
     out = {}
     for sym, spans in merged.items():
         # fiscal Q4 is only reported inside the annual figure: annual minus the three reported quarters
-        for end, (begin, total) in spans["annual"].items():
-            inside = sorted((qe, qb, v) for qe, (qb, v) in spans["quarter"].items() if begin and qb >= begin and qe <= end)
+        for end, (begin, total, tag, basis, filed) in spans["annual"].items():
+            inside = sorted((qe, qb, v) for qe, (qb, v, qt, qb_type, qf) in spans["quarter"].items()
+                            if begin and qb >= begin and qe < end and qt == tag and qb_type == basis and (not filed or qf <= filed))
             if len(inside) == 3 and end not in spans["quarter"]:
-                covered_to = max(q[0] for q in inside)
-                if (dt.date.fromisoformat(end) - dt.date.fromisoformat(covered_to)).days > 60:
-                    spans["quarter"][end] = (covered_to, total - sum(q[2] for q in inside))
+                date = dt.date.fromisoformat
+                starts = [date(q[1]) for q in inside] + [date(inside[-1][0]) + dt.timedelta(days=1)]
+                ends = [date(q[0]) for q in inside] + [date(end)]
+                if (starts[0] == date(begin) and all(60 <= (b-a).days <= 120 for a, b in zip(starts, ends))
+                        and all((a-b).days == 1 for a, b in zip(starts[1:], ends))):
+                    spans["quarter"][end] = (starts[-1].isoformat(), total - sum(q[2] for q in inside))
         out[sym] = {k: sorted([e, v[1]] for e, v in d.items()) for k, d in spans.items()}
+    for sym in excluded.keys() - out.keys():
+        out[sym] = {"_unit_note": f"{sym} reports SEC {', '.join(sorted(excluded[sym]))}, not USD"}
     return out
 
 
@@ -116,7 +127,7 @@ def _facts(symbols, fact):
         if not out:
             raise C.CompositeError(f"SEC filings have no '{label}' figures for: {', '.join(symbols)}")
         return out
-    return C.cached_disk(C.disk_name("facts8_" + fact + "_", "_".join(sorted(symbols))), 12 * 3600, run)
+    return C.cached_disk(C.disk_name("facts9_usd_" + fact + "_", "_".join(sorted(symbols))), 12 * 3600, run)
 
 
 # HANDOFF P3-5: peer ratios. Derived figures combine two reported ones matched on the period end; a ratio is None when
@@ -232,6 +243,9 @@ def compare(group="hyperscalers", symbols=None, fact="capex", period="quarter", 
         traces.append({"type": "scatter", "mode": "lines+markers", "name": name, "x": [q[0] for q in pts], "y": [None if q[1] is None else round(q[1], 3) for q in pts],
                        "line": {"width": 2, "color": C.PALETTE[n % len(C.PALETTE)]}, "marker": {"size": 5, "color": C.PALETTE[n % len(C.PALETTE)]}, "connectgaps": False,
                        "hovertemplate": ("%{y:,.1f}%" if pct else "$%{y:,.2f}bn") + "<extra>" + s + "</extra>"})
+    unit_notes = sorted({d["_unit_note"] for data in datas.values() for d in data.values() if d.get("_unit_note")})
+    if not traces and unit_notes:
+        raise C.CompositeError("; ".join(unit_notes))
     if not traces:
         raise C.CompositeError(f"No '{label}' figures since {since} for: {', '.join(syms)}")
     lay = C._layout(len(traces) > 1, hovermode="closest")
@@ -242,6 +256,7 @@ def compare(group="hyperscalers", symbols=None, fact="capex", period="quarter", 
         (["No figures under the tags this source covers: " + ", ".join(missing)] if missing else []) + \
         (["Missing quarters in the SEC data (line not drawn across them): " + ", ".join(holes)] if holes else []) + \
         (["Blank where the denominator is missing or not above zero"] if pct else [])
+    notes.extend(unit_notes)
     if notes:
         lay["annotations"] = [C._note("<br>".join(notes))]
     return {"data": traces, "layout": lay, "results": [table[e] for e in sorted(table, reverse=True)]}

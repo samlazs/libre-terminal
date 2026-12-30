@@ -176,10 +176,10 @@ try:
         if tag == "Revenues":
             return []
         if tag == "RevenueFromContractWithCustomerExcludingAssessedTax":
-            return [{"symbol": "AAPL", "period_ending": "2018-09-29", "period_beginning": "2017-10-01", "span": "annual", "value": 265.6e9},
-                    {"symbol": "AAPL", "period_ending": "2026-09-26", "period_beginning": "2025-09-28", "span": "annual", "value": 420.0e9}]
-        return [{"symbol": "AAPL", "period_ending": "2018-09-29", "period_beginning": "2017-10-01", "span": "annual", "value": 999e9},
-                {"symbol": "AAPL", "period_ending": "2016-09-24", "period_beginning": "2015-09-27", "span": "annual", "value": 215.6e9}]
+            return [{"symbol": "AAPL", "unit": "USD", "period_ending": "2018-09-29", "period_beginning": "2017-10-01", "span": "annual", "value": 265.6e9},
+                    {"symbol": "AAPL", "unit": "USD", "period_ending": "2026-09-26", "period_beginning": "2025-09-28", "span": "annual", "value": 420.0e9}]
+        return [{"symbol": "AAPL", "unit": "USD", "period_ending": "2018-09-29", "period_beginning": "2017-10-01", "span": "annual", "value": 999e9},
+                {"symbol": "AAPL", "unit": "USD", "period_ending": "2016-09-24", "period_beginning": "2015-09-27", "span": "annual", "value": 215.6e9}]
     c.api, c.cached_disk = _api2, (lambda name, ttl, fn: fn())
     _f = c._facts(["AAPL"], "revenue")["AAPL"]["annual"]
     check(_f == [["2016-09-24", 215.6e9], ["2018-09-29", 265.6e9], ["2026-09-26", 420.0e9]], "revenue: SalesRevenueNet fills FY2016, current tag wins FY2018: " + str(_f))

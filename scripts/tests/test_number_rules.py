@@ -38,4 +38,18 @@ check(not bars([2650, 26.5], [None, "GBP"]), "unknown transition")
 check(not bars([2650, 26.5, 2650], [None]*3), "alternating unmarked unit jumps")
 check(C._ret(bars([26.5, .265], ["GBP"]*2), "1D") == -.99, "single real loss survives")
 
+
+
+# SEC annual revenues, local tags first.
+facts = [dict(symbol=s, unit=u, form="20-F" if s != "NVDA" else "10-K", span="annual",
+              period_ending=d, value=v*1e9) for s, u, d, v in [
+    ("TSM", "TWD", "2024-12-31", 2894.3077), ("TSM", "USD", "2024-12-31", 88.268),
+    ("NVDA", "USD", "2025-01-26", 130.497), ("NVDA", "USD", "2026-01-25", 215.938),
+    ("TM", "JPY", "2025-03-31", 48036.704), ("NVO", "DKK", "2025-12-31", 309.064)]]
+with patch.object(C, "api", return_value=facts), patch.object(C, "cached_disk", side_effect=lambda k, ttl, fn: fn()) as disk:
+    chart = C.compare(symbols="TSM,NVDA,TM,NVO", fact="revenue", period="annual")
+    check([q["y"] for q in chart["data"]] == [[88.268], [130.497, 215.938]], "USD only before tag preference")
+    check(all(u in str(chart["layout"]) for u in ("JPY", "DKK")), "foreign units disclosed")
+    check("facts8_" not in disk.call_args.args[0], "do not serve old SEC units")
+
 done("number_rules")
