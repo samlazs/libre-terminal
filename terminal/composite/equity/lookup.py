@@ -24,6 +24,8 @@ def _syms(value, cap=40):
     out = []
     for s in C._split(value if isinstance(value, (list, tuple)) else str(value or "").replace(";", ",")):
         s = s.strip().upper()
+        if _SHARE_CLASS.fullmatch(s):
+            s = s.replace(".", "-")
         if s and s not in out:
             out.append(s)
     return out[:cap]

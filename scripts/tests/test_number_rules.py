@@ -80,8 +80,8 @@ with patch.object(V, "_sec_rows", side_effect=lambda s, tags, *a, **kw: [{"end":
     try:
         V.sec_figures("TM", ["revenue", "shares"])
         check(False, "never return shares alone")
-    except C.CompositeError:
-        pass
+    except C.CompositeError as err:
+        check(bool(str(err)), "missing SEC figures have a reason")
 with patch.object(statement_fx, "_ecb", return_value={"USD": [("2026-12-29", 1.0662)], "GBP": [("2026-12-29", .83415)]}):
     check(abs(statement_fx.rates("GBp", "USD", day).on(day)-.012782) < .000001, "penny FX")
 
@@ -306,5 +306,10 @@ with patch("composite.equity.comps._financial_data", return_value=dict(currency=
                                                                       total_cash=4e9, ebitda=4.4e9, total_revenue=17e9)):
     r = C._ev_parts(dict(symbol="TEVA.TA", currency="USD", market_cap=154e9), "ILA", {"ILA": .003, "USD": 1}, "TEVA.TA")
     check(abs(r["ev_usd"] - 59.2) < .001, "missing OpenBB operands filled from Yahoo financialData")
+
+
+ma = C._ev_parts(dict(currency="USD", book_value=7.56, return_on_equity=2.314), "USD", {})
+check(ma["roe"] == 2.314 and "buybacks" in ma["note"], "small positive equity still earns a return")
+check(C._syms("BRK.B,BF.B,BRK-B,SAP.DE") == ["BRK-B", "BF-B", "SAP.DE"], "one listing per US class")
 
 done("number_rules")

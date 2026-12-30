@@ -507,9 +507,11 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     if (book is not None and book <= 0) or (pb is not None and pb <= 0):
         out["pb"] = out["roe"] = None
         reason = "P/B and ROE left blank: book equity zero or negative"
-    elif roe is not None and (abs(roe) > 2 or (book is None and pb is None)):
+    elif roe is not None and book is None and pb is None:
         out["roe"] = None
-        reason = "ROE left blank: book equity unverified or thin"
+        reason = "ROE left blank: book equity unverified"
+    elif roe is not None and abs(roe) > 2:
+        reason = "ROE can be large when equity is small after buybacks"
     if reason:
         out["note"] = ". ".join(filter(None, (out["note"], reason)))
     if out["note"]:

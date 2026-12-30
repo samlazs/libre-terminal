@@ -674,8 +674,8 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
             # never the ticker's trading currency or an undated latest currency.
             try:
                 actual_ccy = verified_unit(None, [yahoo_currencies(sym).get(end)])
-            except C.CompositeError:
-                pass
+            except C.CompositeError as exc:
+                C.partial_from(exc, "Yahoo statement currency")
             if not actual_ccy:
                 chart = C._yahoo_quarter_chart(sym) or {}
                 actual_ccy = verified_unit(None, [chart.get("currency") for _, v, _ in chart.get("quarters", [])
