@@ -313,6 +313,7 @@ def test_flow():
         check(owner.unread_mentions() == 1, "a muted author's mention no longer counts")
         st, _, j = api("GET", "/api/chat/status")
         check(j["unread_mentions"] == 1 and set(j["unread"]) == {"room", "dm"} and j["unread"]["room"] >= 1, f"status mentions (got {j})")
+        api("GET", "/api/chat/feed?cursor=0&scope=room")                   # a page shows them, then marks them read
         st, _, j = api("POST", "/api/chat/read", {"scope": "room"})
         check(st == 200 and j["unread_mentions"] == 0 and j["unread"] == {"room": 0, "dm": 0} and set(j) == {"ok", "unread", "unread_mentions", "rooms"}
               and j["rooms"][0]["unread"] == 0 and j["rooms"][0]["mentions"] == 0,

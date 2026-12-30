@@ -36,20 +36,30 @@ test_cboe_fallback 102 102 102
 test_cds 49 49 49
 test_changed_lines 31 31 31
 test_chart_drawings 59 59 59 browser browser
+test_chat_backup 359 359 359
 test_chat_blocklist 194 194 194
 test_chat_cards 73 73 73
 test_chat_contacts 200 200 200
 test_chat_crypto 338 338 338
-test_chat_dm 277 277 277
+test_chat_dm 281 277 277
+test_chat_door 245 245 245
 test_chat_guards 56 54 54
 test_chat_http 241 241 241
 test_chat_ib 145 145 145
+test_chat_identity_faults 55 55 55
+test_chat_join 87 87 87
+test_chat_keys 102 102 102
+test_chat_missed 98 98 98
 test_chat_moderation 99 99 99
+test_chat_outbox 92 92 92
+test_chat_outbox_kill 127 127 127
+test_chat_people 423 423 423
 test_chat_room 197 197 197
 test_chat_rooms 214 214 214
 test_chat_rotate 92 92 92
 test_chat_service 274 271 271
 test_chat_sync 170 170 170
+test_chat_unread 64 64 64
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
 test_columns 1014 1014 1014
@@ -90,7 +100,7 @@ test_filed_lines 149 149 149
 test_filing_pages 42 42 42
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1799 1799 1799 browser page migration
+test_frontend 1804 1804 1804 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15

@@ -30,6 +30,12 @@ Test vectors copied into scripts/tests/fixtures/nostr/ for offline tests:
   * nip44.vectors.json, the NIP-44 v2 conformance vectors referenced by the
     NIP-44 specification (github.com/paulmillr/nip44).
 
+Data copied into terminal/chat/ for the opt-in chat (names that look the same):
+
+  * confusables.txt, cut from the Unicode data files confusables.txt (UTS #39)
+    and DerivedCoreProperties.txt by scripts/build_confusables.py, Unicode
+    License v3 (the full text is in the file).
+
 scripts/run_backend.py changes the behaviour of some OpenBB functions at run
 time (monkey-patching, in memory; no OpenBB file is modified or redistributed).
 Those changes are part of this project's source and are licensed under the

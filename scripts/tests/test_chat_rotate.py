@@ -24,7 +24,7 @@ os.environ["TERMINAL_CHAT_ALLOW_LOCAL_WS"] = "1"   # the fake relay listens on w
 import local_paths  # noqa: E402,F401  (temporary local/ folder for the HTTP service)
 
 from chat import constants as K  # noqa: E402
-from chat import crypto, http_api  # noqa: E402
+from chat import crypto, dm, http_api  # noqa: E402
 from chat import events as E  # noqa: E402
 from chat import room as R  # noqa: E402
 from chat.service import ChatService  # noqa: E402
@@ -230,6 +230,7 @@ def test_rotation():
         check(raises(lambda: alice.send_room_message("still here?", room_id=rid)), "no posting in the old room")
 
         check(wait_until(lambda: (entry(bob, new_id) or {}).get("locked") is False), "bob moves to the new room")
+        check(wait_until(lambda: entry(bob, rid)["moved_to"] == new_id), "and then the old one is marked")
         b_old, b_new = entry(bob, rid), entry(bob, new_id)
         check(b_old["read_only"] and b_old["moved_to"] == new_id, "bob's old room is read-only")
         check(b_new["owner"] == PK_A and b_new["open"], "bob's new room is open with the same owner")
@@ -244,7 +245,9 @@ def test_rotation():
         check(old_sub in [sid for sid, _f in dave._build_subscriptions(r.url)], "a member who was not moved still is")
         check(wait_until(lambda: r.closes.count(old_sub) >= 2), "the moved members CLOSE the old room's REQ")
 
-        check(len(wraps_to(r, PK_C)) == carol_wraps, "the removed member receives no rotate DM")
+        # opened with her key: a slow run may hold a copy that her own device sent to itself
+        senders = {dm.unwrap_dm(SK_C, w, kinds=(K.KIND_DM, K.KIND_SYNC))["seal_pubkey"] for w in wraps_to(r, PK_C)[carol_wraps:]}
+        check(senders <= {PK_C}, "the removed member receives no rotate DM")
         check(entry(carol, new_id) is None, "carol is not in the new room")
         check(entry(dave, new_id) is None and not entry(dave, rid)["read_only"],
               "a member never seen posting is not moved (needs a fresh invite)")

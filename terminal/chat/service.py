@@ -8,10 +8,11 @@ unread count; closed DMs publish no kind 10050); with "mentions" or "all" it sta
 stores what arrives and counts unread messages (every one, or only those tagging the owner; for DMs both count every
 message). Reopening resubscribes from the stored cursor. With no chat subscribed the pool holds no relay connection.
 
-One dispatcher thread reads the pool's inbox, validates every event (NIP-01 id, BIP-340 signature, limits), drops
+One dispatcher thread reads the pool's inbox, lets in only genuine events that were asked for (door.py), drops
 duplicates with an LRU of recent ids, stores what belongs to an open chat and wakes long-polls through a Condition.
 Security invariant: an id enters the LRU only after its event validated, so a forged copy carrying a real id cannot
-shadow the genuine event. The store lock is never held across network I/O or a Condition wait.
+shadow the genuine event. The store lock is never held across network I/O or a Condition wait. Locks are taken in one
+order: _write_lock, then the folder (store.lock()), then _state_lock, then the store's own lock.
 
 Rooms (room.py): only outer kind-42 wraps tagged with an open room's id are read, one subscription per room (`room` for
 the global room, `room-<id prefix>` for the others). Each wrap is size-checked, rate-capped before decryption while
@@ -52,18 +53,28 @@ inside each signed inner room event and DM rumor as ["name", ...], and mutes sta
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from websockets.sync.client import connect
 
-from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room, sync
+from . import blocklist, card, cards, constants, crypto, dm, events, lookalikes, moderation, qr, room, sync
+from .backfill import BackfillMixin
+from .backup import BackupMixin
+from .door import Admitted, DoorMixin
+from .drafts import DraftMixin
 from .events import is_hex64
+from .join import JoinMixin
+from .outbox import NotTakenBack, SendMixin, digest, fresh
+from .people import PeopleMixin
 from .relay import RelayPool, is_auth_required
-from .store import PRIVATE_ROOM_DEFAULT_NAME, ChatStore
+from .store import CLOSED_FILE, PRIVATE_ROOM_DEFAULT_NAME, ChatStore
+from .unread import UnreadMixin, read_key
 
 ROOM_SUB = "room"                      # the global room's subscription (and cursor) id
 ROOM_SUB_PREFIX = "room-"              # other rooms: "room-" + the first 16 hex characters of the room id
@@ -77,7 +88,7 @@ EXTERNAL_MAX_FRAME = 65536
 MAX_NAME_CHARS = constants.MAX_PROFILE_NAME_CHARS
 MAX_WAIT_SEC = 60.0
 _HEX64_ANYCASE = re.compile(r"[0-9a-fA-F]{64}")
-_NAME_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩﻿]")
+_NAME_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\ufff9-\ufffb]")
 MAX_MENTIONS = 16
 MAX_QUERY_CHARS = 200
 _SETTING_KEYS = ("relays", "dm_relays", "pow_min", "dms_open", "dms_notify_closed", "dm_strangers", "sync_devices")
@@ -97,15 +108,15 @@ def room_sub_id(room_id: str) -> str:
 
 
 def room_read_key(room_id: str) -> str:
-    return "read_seq:room" if room_id == constants.GLOBAL_CHANNEL_ID else f"read_seq:room:{room_id}"
+    return read_key("room", room_id)
 
 
 def clean_profile_name(value) -> str:
-    """A display name from a ["name", ...] tag or the owner: control and direction characters removed, trimmed,
+    """A display name from a ["name", ...] tag or the owner: control characters and those that show nothing removed, trimmed,
     at most MAX_NAME_CHARS characters ("" for anything else)."""
     if not isinstance(value, str):
         return ""
-    return re.sub(r"\s+", " ", _NAME_CONTROL.sub("", value)).strip()[:MAX_NAME_CHARS].strip()
+    return re.sub(r"\s+", " ", _NAME_CONTROL.sub("", lookalikes.shown(value))).strip()[:MAX_NAME_CHARS].strip()
 
 
 class RoomSecretsUnreadable(ValueError):
@@ -115,10 +126,50 @@ class RoomSecretsUnreadable(ValueError):
         super().__init__("room secrets unreadable")
 
 
-class ChatService:
+class IdentityExists(ValueError):
+    """An identity is saved here already; nothing was changed."""
+
+    code = "identity_exists"
+
+    def __init__(self, text: str = "an identity already exists"):
+        super().__init__(text)
+
+
+class ForeignIdentity(IdentityExists):
+    """The folder holds an identity only a Windows account opens; nothing was changed."""
+
+    code = "identity_foreign"
+
+    def __init__(self):
+        super().__init__("This folder holds an identity made on Windows; it opens only there. Export it there (Chat "
+                         "settings), then move identity.dpapi out of local/chat here and import the exported key.")
+
+
+class IdentityChanged(ValueError):
+    """Another program saved another identity in this folder; this one changes nothing."""
+
+    code = "identity_changed"
+
+    def __init__(self):
+        super().__init__("Another Libre Terminal window changed the identity in this folder. Nothing was changed here; "
+                         "restart Libre Terminal to use the saved identity.")
+
+
+class RoomFileBusy(ValueError):
+    """The private room file is in use by another program; nothing was changed."""
+
+    code = "busy"
+
+    def __init__(self):
+        super().__init__("Another program is using the file of your private rooms. Nothing was changed; try again in a "
+                         "moment.")
+
+
+class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, BackupMixin, PeopleMixin, DraftMixin):
     def __init__(self, chat_dir: Path | None = None, *, backoff_base: float = 2.0, backoff_max: float = 60.0,
                  on_secret=None):
         self.store = ChatStore(chat_dir)
+        self._init_outbox()
         self._on_secret = on_secret
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
@@ -133,6 +184,8 @@ class ChatService:
         self._pool_epoch = 0
         self._sk: bytes | None = None
         self._pubkey = ""
+        self._own_known: set | None = None   # every key known as the owner's (unread.py); memory only
+        self._late_security: int | None = None    # key_security that could not be written yet
         self._pool: RelayPool | None = None
         self._dispatcher: threading.Thread | None = None
         self._dispatch_halt: threading.Event | None = None
@@ -141,8 +194,11 @@ class ChatService:
         self._gen = 0
         self._dedupe: OrderedDict = OrderedDict()
         self._dedupe_lock = threading.Lock()
-        self._sub_lock = threading.Lock()
-        self._sub_state: dict = {}           # (relay_url, sub_id) -> {"eose": bool, "max_seen": int, "closed": str}
+        self._init_backfill()
+        self._init_unread()
+        self._init_people()
+        self._init_join()
+        self._init_drafts()
         self._discovery: dict = {}           # ad hoc kind-10050 lookups: sub_id -> relay urls still answering
         self._discovery_authors: dict = {}   # ad hoc kind-10050 lookups: sub_id -> the author looked up
         self._dm_relay_misses: dict = {}     # pubkey -> monotonic time of the last lookup that found nothing
@@ -180,16 +236,18 @@ class ChatService:
         if hook is not None:
             hook(stage, key)
 
-    def _seen(self, eid: str):
+    def _seen(self, eid: str) -> bool:
         with self._dedupe_lock:
             if eid in self._dedupe:
                 self._dedupe.move_to_end(eid)
-                return True, self._dedupe[eid]
-            return False, None
+                return True
+            return False
 
-    def _remember(self, eid: str, created_at) -> None:
+    def _remember(self, eid: str, created_at, sig: str = "") -> None:
+        """created_at: None for one that was refused, or that has no cursor of its own. sig: of a wrap, so that a copy of it is
+        recognised without checking its signature again (door.py)."""
         with self._dedupe_lock:
-            self._dedupe[eid] = created_at
+            self._dedupe[eid] = (created_at, sig)
             self._dedupe.move_to_end(eid)
             while len(self._dedupe) > constants.DEDUPE_CACHE_SIZE:
                 self._dedupe.popitem(last=False)
@@ -221,7 +279,7 @@ class ChatService:
         """Earlier versions: drop moderator mutes, and move nothing else (read marks and cursors keep their keys)."""
         try:
             self.store.purge_legacy_moderation()
-        except (RuntimeError, OSError):
+        except (RuntimeError, OSError, sqlite3.Error):
             pass
 
     def _load_room_secrets(self) -> None:
@@ -261,19 +319,47 @@ class ChatService:
     def _set_identity(self, sk: bytes) -> None:
         pub = crypto.get_public_key(sk).hex()
         with self._state_lock:
-            changed = pub != self._pubkey
+            before = self._pubkey
             self._sk = bytes(sk)
             self._pubkey = pub
-            pool = self._pool
+        self._identity_ready(before)
+
+    def _identity_ready(self, before: str) -> None:
+        """What follows a new or unlocked identity, `before` being the public key held until now."""
+        with self._state_lock:
+            pub, pool = self._pubkey, self._pool
+            changed = pub != before
             locked_rooms = (self._secrets_state == "locked"
                             or any(r["kind"] == "private" and r["id"] not in self._room_keys
                                    for r in self._settings["rooms"]))
+        self._remember_own_key(before, pub)
         self._purge_blocked(pub)
-        if locked_rooms:
+        if locked_rooms or (before and changed):
             self._load_room_secrets()
+        self._tidy_identity(0.0)
         if pool is not None and (changed or locked_rooms):  # start (or re-address) the DM and private room subs
             pool.set_relays(self._pool_relays())
             pool.refresh_subscriptions()
+
+    def _tidy_identity(self, wait: float = 1.0) -> None:
+        """Finish what an identity change left: the room file moves into place, staged and temporary files go, the
+        origin of the key is noted. Only while the saved identity is the one held here; else another time."""
+        try:
+            with self._state_lock:
+                sk, late = self._sk, self._late_security
+            if sk is None or self.store.identity_format() is None:
+                return
+            with self.store.lock(wait):
+                if self.store.identity_mark() is None or self.store.identity_changed():
+                    return
+                self.store.promote_room_secrets(sk)
+                self.store.sweep_leftovers()
+                if late is not None:
+                    self.store.set_meta("key_security", str(late))
+                    with self._state_lock:
+                        self._late_security = None
+        except (OSError, ValueError, RuntimeError, sqlite3.Error):
+            pass  # lt-allow: tidying is tried again at the next unlock and at the end
 
     @staticmethod
     def _active(entry: dict) -> bool:
@@ -349,7 +435,8 @@ class ChatService:
         except RuntimeError:
             latest = 0
         ident = self._identity_info()
-        ident.update({"exists": fmt is not None or unlocked, "format": fmt, "unlocked": unlocked})
+        ident.update({"exists": fmt is not None or unlocked, "format": fmt, "unlocked": unlocked,
+                      "foreign": self.store.foreign_identity()})
         try:
             requests = len(self.list_requests())
         except RuntimeError:
@@ -362,7 +449,9 @@ class ChatService:
     def list_rooms(self) -> list[dict]:
         """[{id, kind, name, open, notify_closed, removable, locked, unread, mentions, owner, is_owner, read_only,
         moved_to}] in list order; never a room secret. Unread counts follow _room_counts. owner: the private room's
-        owner key ("" when unknown); read_only / moved_to: the owner moved the members to that room."""
+        owner key ("" when unknown); read_only / moved_to: the owner moved the members to that room. joined_by only
+        on a room that came without a click here: "moved" (its owner moved an earlier room to it) or "synced" (joined on
+        another device of this identity)."""
         with self._state_lock:
             rows = [dict(r) for r in self._settings["rooms"]]
             keys = set(self._room_keys)
@@ -375,7 +464,7 @@ class ChatService:
                         "notify_closed": r["notify_closed"], "removable": r["kind"] != "global",
                         "locked": r["id"] not in keys, "unread": unread, "mentions": mentions, "owner": owner,
                         "is_owner": bool(owner) and owner == me, "read_only": bool(r.get("moved_to")),
-                        "moved_to": r.get("moved_to") or ""})
+                        "moved_to": r.get("moved_to") or "", **({"joined_by": r["joined_by"]} if r.get("joined_by") else {})})
         return out
 
     def relay_health(self) -> list[dict]:
@@ -389,7 +478,7 @@ class ChatService:
         for url in urls:
             h = dict(live.get(url) or {"url": url, "state": "down", "connected": False, "since": 0, "reconnects": 0,
                                        "failures": 0, "last_error": "", "last_notice": "", "auth": "none"})
-            mine = [v for (u, _), v in subs.items() if u == url]
+            mine = [v for (u, _), v in subs.items() if u == url and "parent" not in v]
             h["eose"] = bool(h["connected"] and mine and all(v["eose"] for v in mine))
             h["closed"] = next((v["closed"] for v in mine if v["closed"]), "")
             out.append(h)
@@ -400,18 +489,20 @@ class ChatService:
         """Turn the chat on for this session (never saved): unlock the identity when possible (read-only without one)
         and connect to the relays of the open chats."""
         self._check_open()
+        fmt = self.store.identity_format()
+        if self._unlocked_sk() is None and (fmt == "dpapi" or (fmt is not None and passphrase)):
+            sk = self.store.load_identity(passphrase)
+            if sk is not None:
+                self._emit_secret(sk)
+                self._set_identity(sk)
+        self._join_ended(False)
         with self._state_lock:
-            if self._sk is None and self.store.identity_format() is not None:
-                if self.store.identity_format() == "dpapi" or passphrase:
-                    sk = self.store.load_identity(passphrase)
-                    if sk is not None:
-                        self._emit_secret(sk)
-                        self._set_identity(sk)
             self._start_pool()
         return self.status()
 
     def disable(self) -> dict:
         self._check_open()
+        self._join_ended(True)
         self._stop_pool()
         return self.status()
 
@@ -424,6 +515,7 @@ class ChatService:
             self._gen += 1
             self._cond.notify_all()
         self._stop_pool()
+        self._tidy_identity()
         with self._state_lock:
             self._sk = None
             self._room_secrets = {}
@@ -433,13 +525,14 @@ class ChatService:
     def _start_pool(self) -> None:
         if self._pool is not None:
             return
-        pool = RelayPool(subscriptions=self._subscriptions_for, signer=self._sign_auth,
+        pool = RelayPool(subscriptions=self._subscriptions_for, signer=self._sign_auth, on_answer=self._on_answer,
+                         on_unsent=self._on_unsent, expects=self._expects,
                          backoff_base=self._backoff_base, backoff_max=self._backoff_max)
         halt = threading.Event()
         with self._sub_lock:
             self._epoch += 1
             epoch = self._epoch
-            self._sub_state.clear()
+            self._clear_subs()
         disp = threading.Thread(target=self._dispatch_loop, args=(pool, halt, epoch), name="chat-dispatch",
                                 daemon=True)
         syncer = threading.Thread(target=self._sync_loop, args=(halt,), name="chat-sync", daemon=True)
@@ -465,7 +558,7 @@ class ChatService:
         self._hook("pool-stopped")
         with self._sub_lock:
             if self._epoch == epoch:        # a pool enable() started meanwhile keeps its subscription state
-                self._sub_state.clear()
+                self._clear_subs()
                 self._discovery.clear()
                 self._discovery_authors.clear()
 
@@ -524,8 +617,12 @@ class ChatService:
 
     # ------------------------------------------------------------------ inbound
     def _dispatch_loop(self, pool: RelayPool, halt: threading.Event, epoch: int = 0) -> None:
+        looked = time.monotonic()
         while not (halt.is_set() or self._stop.is_set()):
             item = pool.recv(0.2)
+            if item is None or time.monotonic() - looked >= 1.0:
+                looked = time.monotonic()
+                self._late_pages()
             if item is None:
                 continue
             try:
@@ -534,8 +631,10 @@ class ChatService:
                 if self._stop.is_set():
                     return
                 self.errors += 1
-            except Exception:
+            except Exception as e:
                 self.errors += 1
+                if isinstance(e, (sqlite3.Error, OSError)) and item[1][0] == "EVENT" and len(item[1]) > 1:
+                    self._hold_cursor(item[0], item[1][1])      # not stored (disk full, file in use): read it again
 
     def _on_message(self, relay_url: str, msg: list, size: int, epoch: int | None = None) -> None:
         if epoch is not None and epoch != self._epoch:
@@ -543,40 +642,31 @@ class ChatService:
         typ = msg[0]
         if typ == "_CONNECTED":
             sub_ids = msg[1] if len(msg) > 1 and isinstance(msg[1], list) else []
+            gaps = self.store.gaps(relay_url, sub_ids)
             with self._sub_lock:
                 if epoch is not None and epoch != self._epoch:
                     return
-                for key in [k for k in self._sub_state if k[0] == relay_url]:
-                    del self._sub_state[key]
-                for sub_id in sub_ids:
-                    self._sub_state[(relay_url, sub_id)] = {"eose": False, "max_seen": 0, "closed": "", "backfill": 0}
+                self._reset_subs(relay_url, sub_ids, msg[2] if len(msg) > 2 and isinstance(msg[2], dict) else {}, gaps)
+        elif typ == "_ASKED_AGAIN":
+            gaps = self.store.gaps(relay_url, [msg[1]])
+            with self._sub_lock:
+                if epoch is not None and epoch != self._epoch:
+                    return
+                self._restart_sub(relay_url, msg[1], gaps)
+            self._next_page(relay_url)
         elif typ == "EVENT":
             if len(msg) >= 3 and isinstance(msg[1], str):
                 self._ingest(relay_url, msg[1], msg[2], size)
             else:
                 self.dropped += 1
         elif typ == "EOSE":
-            if len(msg) >= 2 and isinstance(msg[1], str):
-                with self._sub_lock:
-                    st = self._sub_state.get((relay_url, msg[1]))
-                    if st is not None:
-                        st["eose"] = True
-                        ts = st["max_seen"]
-                if st is None:
-                    self._discovery_answered(relay_url, msg[1])
-                    return
-                if ts:
-                    self._write_cursor(relay_url, msg[1], ts)
-                self._notify()
+            if len(msg) >= 2 and isinstance(msg[1], str) and not self._answer_ended(relay_url, msg[1]):
+                self._discovery_answered(relay_url, msg[1])
         elif typ == "OK":
             if len(msg) >= 3 and is_hex64(msg[1]) and isinstance(msg[2], bool):
                 self.store.record_ack(msg[1], relay_url, msg[2], msg[3] if len(msg) > 3 else "")
         elif typ == "CLOSED":
-            with self._sub_lock:
-                st = self._sub_state.get((relay_url, msg[1]))
-                if st is not None:
-                    st["closed"] = str(msg[2])[:200] if len(msg) > 2 else "closed"
-            if st is None:
+            if not self._answer_ended(relay_url, msg[1], str(msg[2]) if len(msg) > 2 else "closed"):
                 self._discovery_answered(relay_url, msg[1])
 
     def _discovery_answered(self, relay_url: str, sub_id) -> None:
@@ -587,19 +677,8 @@ class ChatService:
             waiting.discard(relay_url)
         self._notify()
 
-    def _live(self, relay_url: str, sub_id: str) -> bool:
-        """True once the subscription reached EOSE (or is unknown): backfill before EOSE is bounded by the REQ limit
-        instead, so a reconnect that replays a busy history is not mistaken for a flood. A relay that sends more than
-        the REQ limit (plus a margin) without EOSE is treated as live from then on."""
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            return st is None or st["eose"] or st["backfill"] > constants.REQ_LIMIT + constants.BACKFILL_MARGIN
-
-    def _count_backfill(self, relay_url: str, sub_id: str) -> None:
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            if st is not None and not st["eose"]:
-                st["backfill"] += 1
+    def _history_of(self, scope: str, peer: str) -> str:
+        return self.history_state(room_sub_id(peer) if scope == "room" else DM_SUB)
 
     def _room_live(self, room_id: str) -> bool:
         """The room is still listed, subscribed and keyed (checked again right before its data is written)."""
@@ -614,95 +693,91 @@ class ChatService:
             return self._dms_active()
         return False
 
-    def _write_cursor(self, relay_url: str, sub_id: str, created_at: int) -> None:
-        """Save a cursor unless its chat was closed or left meanwhile (under the write lock, like leave_room)."""
-        self._hook("cursor", sub_id)
-        with self._write_lock:
-            if self._sub_live(sub_id):
-                self.store.update_cursor(relay_url, sub_id, created_at)
+    def _worth_checking(self, sub_id: str, ev: dict, size: int) -> bool:
+        """The cheap checks of a live message, before its signature is looked at (door.py): how many a second, and for a room
+        size and proof of work. Refused ones are not remembered: the genuine event may come again later."""
+        if sub_id == DM_SUB:
+            if not self._dm_pre_decrypt.allow("dm", DM_SUB):
+                self.pre_decrypt_dropped += 1
+                return False
+            return True
+        rk = self._room_for_sub(sub_id)
+        if rk is None:
+            return True
+        if size > constants.ROOM_MAX_OUTER_BYTES:
+            return False
+        if not self._room_pre_decrypt.allow("room", rk.room_id):
+            self.pre_decrypt_dropped += 1
+            return False
+        return self._has_pow(rk, ev)
+
+    def _has_pow(self, rk: room.RoomKey, ev: dict) -> bool:
+        with self._state_lock:
+            pow_min = self._settings["pow_min"]
+        if rk.room_id == constants.GLOBAL_CHANNEL_ID:
+            pow_min = max(pow_min, constants.GLOBAL_POW_BITS)
+        return pow_min <= 0 or moderation.check_pow(ev, pow_min)
 
     def _ingest(self, relay_url: str, sub_id: str, ev, size: int) -> None:
-        eid = ev.get("id") if isinstance(ev, dict) else None
-        if isinstance(eid, str):
-            hit, ts = self._seen(eid)
-            if hit:                     # already validated once; the copy itself is not trusted
-                if ts is not None:
-                    self._track(relay_url, sub_id, ts)
-                return
-        self._count_backfill(relay_url, sub_id)
+        adm = self._admit(relay_url, sub_id, ev, size)
+        if adm is None:
+            return
+        sub_id = adm.sub
+        if adm.copy:
+            self._came_back(relay_url, ev["id"])
+            if adm.taken_at is not None:
+                self._track(relay_url, sub_id, adm.taken_at)
+            return
         if sub_id == ROOM_SUB or sub_id.startswith(ROOM_SUB_PREFIX):
             rk = self._room_for_sub(sub_id)
             if rk is None:              # a room closed or left since the REQ: nothing of it is read
                 self.dropped += 1
                 return
-            self._ingest_room(relay_url, sub_id, ev, size, rk)
+            self._ingest_room(relay_url, ev, size, rk, adm)
             return
         if sub_id in (DM_SUB, DM_RELAYS_SUB) and not self._dms_active():
             self.dropped += 1           # direct messages closed (without notifications) since the REQ
             return
-        if sub_id == DM_SUB and self._live(relay_url, sub_id) and not self._dm_pre_decrypt.allow("dm", DM_SUB):
-            self.pre_decrypt_dropped += 1   # live gift-wrap cap, before any signature check or decryption
-            self.dropped += 1
-            return
-        ok, _why = events.validate_event(ev, raw_bytes_len=size or None)
+        ok, _why = events.validate_event(ev, raw_bytes_len=size or None, verify_sig=False)
         if not ok:
             self.dropped += 1
             return
-        accepted = self._handle_event(relay_url, sub_id, ev)
+        accepted = self._handle_event(sub_id, ev, adm)
         if accepted is None:            # not final (locked key, chat closed meanwhile, wrong subscription): forgotten
             self.dropped += 1
             return
-        self._remember(eid, ev["created_at"] if accepted else None)   # only after validation
+        self._remember(ev["id"], ev["created_at"] if accepted else None, ev["sig"])
         if accepted:
             self._track(relay_url, sub_id, ev["created_at"])
         else:
             self.dropped += 1
 
-    def _ingest_room(self, relay_url: str, sub_id: str, ev, size: int, rk: room.RoomKey) -> None:
-        """One outer room wrap: kind and size, live pre-decrypt cap, proof of work, unwrap (outer signature, decrypt,
-        inner validation, same room, close in time), inner de-duplication, per-author flood cap, dispatch."""
-        if not isinstance(ev, dict) or ev.get("kind") != constants.KIND_CHANNEL_MESSAGE:
-            self.dropped += 1
-            return
-        if not size:
-            try:
-                size = len(json.dumps(ev, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-            except (TypeError, ValueError, RecursionError):
-                self.dropped += 1
-                return
-        if size > constants.ROOM_MAX_OUTER_BYTES:
-            self.dropped += 1
-            return
-        live = self._live(relay_url, sub_id)
-        if live and not self._room_pre_decrypt.allow("room", rk.room_id):
-            self.pre_decrypt_dropped += 1   # not remembered: the genuine event may come again later
-            self.dropped += 1
-            return
-        with self._state_lock:
-            pow_min = self._settings["pow_min"]
-        if rk.room_id == constants.GLOBAL_CHANNEL_ID:
-            pow_min = max(pow_min, constants.GLOBAL_POW_BITS)
-        if pow_min > 0 and not moderation.check_pow(ev, pow_min):
+    def _ingest_room(self, relay_url: str, ev: dict, size: int, rk: room.RoomKey, adm: Admitted) -> None:
+        """One outer room wrap that came through the door: size, proof of work, unwrap (decrypt, inner validation, same room,
+        close in time), inner de-duplication, per-author flood cap, dispatch."""
+        sub_id = adm.sub
+        if size > constants.ROOM_MAX_OUTER_BYTES or not self._has_pow(rk, ev):
             self.dropped += 1
             return
         try:
-            res = room.unwrap_room_event(rk, ev, raw_bytes_len=size)
+            res = room.unwrap_room_event(rk, ev, raw_bytes_len=size or None, genuine=True)
         except room.RoomDecryptError:
-            self._remember(ev["id"], None)  # its outer signature verified: a replay is skipped cheaply
+            self._remember(ev["id"], None, ev["sig"])   # a replay is skipped cheaply
             self.dropped += 1
             return
         except room.RoomInvalidError:
             self.dropped += 1
             return
         inner = res["inner"]
-        hit, _ = self._seen(inner["id"])
-        if hit or self.store.get_event(inner["id"]) is not None:
-            self._remember(ev["id"], ev["created_at"])      # a re-wrapped copy: no flood charge, nothing new
+        if self._seen(inner["id"]) or self.store.get_event(inner["id"]) is not None:
+            self._came_back(relay_url, ev["id"], inner["id"])
+            self._remember(ev["id"], ev["created_at"], ev["sig"])   # a re-wrapped copy: no flood charge, nothing new
             self._track(relay_url, sub_id, ev["created_at"])
             return
         kind = inner["kind"]
-        if live and not self._flood.allow("room", inner["pubkey"]):
-            self._remember(ev["id"], None)
+        if adm.live and not self._flood.allow("room", inner["pubkey"]):
+            if not self._look_again(adm):
+                self._remember(ev["id"], None, ev["sig"])
             self.dropped += 1
             return
         if kind == constants.KIND_CHANNEL_MESSAGE:
@@ -714,31 +789,20 @@ class ChatService:
         if accepted is None:            # the room was closed or left meanwhile: nothing stored, nothing remembered
             self.dropped += 1
             return
-        self._remember(ev["id"], ev["created_at"] if accepted else None)
+        self._remember(ev["id"], ev["created_at"] if accepted else None, ev["sig"])
         if accepted:
             self._remember(inner["id"], None)
             self._track(relay_url, sub_id, ev["created_at"])
         else:
             self.dropped += 1
 
-    def _track(self, relay_url: str, sub_id: str, created_at: int) -> None:
-        """Cursor bookkeeping: during backfill remember the newest created_at (saved at EOSE); afterwards save it."""
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            if st is None:
-                return
-            if not st["eose"]:
-                st["max_seen"] = max(st["max_seen"], created_at)
-                return
-        self._write_cursor(relay_url, sub_id, created_at)
-
-    def _handle_event(self, relay_url: str, sub_id: str, ev: dict) -> bool | None:
+    def _handle_event(self, sub_id: str, ev: dict, adm: Admitted) -> bool | None:
         """A validated event not seen before. -> True when it belongs to the subscription (stored or applied), False
         when refused for good, None when not final (not remembered: the genuine copy may come on its subscription)."""
         if ev["kind"] == constants.KIND_DM_RELAYS:
             return self._on_dm_relays(ev) if self._dm_relays_wanted(sub_id, ev["pubkey"]) else None
         if sub_id == DM_SUB and ev["kind"] == constants.KIND_GIFT_WRAP:
-            return self._on_gift_wrap(ev, self._live(relay_url, sub_id))
+            return self._on_gift_wrap(ev, adm.live, adm)
         return None                          # cleartext room and deletion kinds, profiles and lists are never honoured
 
     def _dm_relays_wanted(self, sub_id: str, author: str) -> bool:
@@ -765,7 +829,7 @@ class ChatService:
         now drops, and display names it refuses. Never creates chat.db."""
         try:
             self.store.purge_blocked(me, blocklist.VERSION, blocklist.is_blocked_event, blocklist.is_blocked)
-        except (RuntimeError, OSError, ValueError):
+        except (RuntimeError, OSError, ValueError, sqlite3.Error):
             pass
 
     # ------------------------------------------------------------------ local mutes (never published)
@@ -827,9 +891,10 @@ class ChatService:
             if pubkey == self._pubkey:
                 return
         if self.store.upsert_profile(pubkey, name, "", created_at):
+            self._shows_name(pubkey, name)
             self._notify()
 
-    def _on_gift_wrap(self, ev: dict, live: bool = True) -> bool:
+    def _on_gift_wrap(self, ev: dict, live: bool = True, adm: Admitted | None = None) -> bool | None:
         """Open a gift wrap. Undecryptable: counted in memory only (no row, no log); True, so its id is remembered and a
         replay is not counted twice. Invalid or spoofed: dropped. A rumor already seen is not charged to the flood
         limiter, which is keyed on the seal author (the one-time wrap key says nothing about the sender)."""
@@ -846,13 +911,12 @@ class ChatService:
         except dm.DMInvalidError:
             return False
         rumor = res["rumor"]
-        hit, _ = self._seen(rumor["id"])
-        if hit or self.store.get_event(rumor["id"]) is not None:
+        if self._seen(rumor["id"]) or self.store.get_event(rumor["id"]) is not None:
             return True
         if rumor["kind"] == constants.KIND_SYNC:
             return self._on_sync_rumor(sk, res)
         if live and not self._flood.allow("dm", res["seal_pubkey"]):
-            return False
+            return None if adm is not None and self._look_again(adm) else False
         self._hook("dm")
         with self._write_lock:
             if not self._dms_active():          # direct messages closed meanwhile
@@ -911,9 +975,7 @@ class ChatService:
         """name, or name + " · " + 4 hex characters when it would read like a saved contact's or the owner's name (a
         self-chosen name never impersonates someone already in the contact list)."""
         name = clean_profile_name(name) or ("npub " + pubkey[:8])
-        taken = {c["nickname"].casefold() for k, c in self.store.get_contacts().items() if k != pubkey}
-        taken.add(self.my_name().casefold())
-        if name.casefold() in taken:
+        if self._reads_like_known(pubkey, name):
             name = f"{name[:MAX_NAME_CHARS - 7]} · {pubkey[:4]}"
         return name
 
@@ -1051,12 +1113,16 @@ class ChatService:
             if self._stop.is_set():
                 return self._poll_result([], cursor)
             try:
+                top = self.store.latest_seq()
                 rows = self.store.query_events(cursor, scope, peer, limit)
             except RuntimeError:            # store closed by shutdown
                 return self._poll_result([], cursor)
+            last = rows[-1]["seq"] if rows else 0
+            visible = self._visible(rows)
+            self._note_shown(rows, visible)
+            self._note_handed(scope, peer, cursor, last if len(rows) >= limit else max(top, last))
             if rows:
-                cursor = rows[-1]["seq"]     # past hidden rows too, so a poller never spins on a muted row
-                visible = self._visible(rows)
+                cursor = last                # past hidden rows too, so a poller never spins on a muted row
                 if visible:
                     return self._poll_result(visible, cursor)
                 continue
@@ -1077,7 +1143,7 @@ class ChatService:
         return {"events": rows, "cursor": max(cursor, rows[-1]["seq"]) if rows else cursor, "profiles": profiles}
 
     # ------------------------------------------------------------------ identity
-    def _parse_secret(self, secret, passphrase) -> tuple[bytes, int]:
+    def _parse_secret(self, secret, passphrase, much_memory: bool = False) -> tuple[bytes, int]:
         if not isinstance(secret, str):
             raise ValueError("invalid secret key")
         s = secret.strip()
@@ -1091,48 +1157,113 @@ class ChatService:
             elif low.startswith("ncryptsec1"):
                 if not passphrase:
                     raise ValueError
-                sk, sec = crypto.nip49_decrypt(s, passphrase)
+                sk, sec = crypto.nip49_decrypt(s, passphrase, much_memory=much_memory)
             elif _HEX64_ANYCASE.fullmatch(s):
                 sk = bytes.fromhex(s)
                 sec = 0
             else:
                 raise ValueError
             crypto.get_public_key(sk)
+        except crypto.NeedsMemory:
+            raise
         except (ValueError, TypeError):
             raise ValueError("invalid secret key or passphrase") from None
         return sk, sec
 
-    def _store_new_identity(self, sk: bytes, passphrase, replace: bool, *, key_security: int = 1) -> dict:
+    def _store_new_identity(self, sk: bytes, passphrase, replace: bool, *, key_security: int = 1,
+                            expect: str | None = None, rooms_lost: bool = False) -> dict:
+        """Save a new or imported identity. The order keeps one rule: until the new identity is saved, everything of the
+        present one stays; the file of its rooms goes only once the new identity and its own room file were read back
+        from disk. A refusal (ValueError, OSError) means nothing was changed. What is replaced is what was here when this began;
+        expect: its public key, or its closed_file_name(). rooms_lost: a room file that the lost key sealed is set aside."""
         self._check_open()
-        if not replace and self.store.identity_format() is not None:
-            raise ValueError("an identity already exists")
-        with self._write_lock:
+        store = self.store
+        crypto.get_public_key(sk)               # validates the key
+        seen = store.identity_mark()
+        with self._write_lock, store.lock():    # one change at a time, in every window and program on this folder
+            if not replace:
+                if store.identity_format() is not None:
+                    raise IdentityExists()
+                if store.foreign_identity():
+                    raise ForeignIdentity()
+            store.check_passphrase(passphrase)
             with self._state_lock:
-                state, kept = self._secrets_state, dict(self._room_secrets)
-            reseal = self.store.room_secrets_sealed_by_identity() and state != "unreadable"
-            if reseal and state == "locked":
-                raise ValueError("unlock the identity first: private room secrets are sealed under it")
+                old, before = self._sk, self._pubkey
+            if (store.identity_changed() or store.identity_mark() != seen
+                    or (expect and expect != (store.closed_file_name() if expect.startswith(CLOSED_FILE) else before))):
+                raise IdentityChanged()
+            lost = rooms_lost and old is None and store.room_secrets_sealed_by_identity() and not self._rooms_open_with(sk)
+            kept = None if lost else self._rooms_to_carry(old, sk)
             self._emit_secret(sk)
-            self.store.save_identity(sk, passphrase)
-            self.store.set_meta("key_security", str(key_security))
-            if reseal:                          # sealed under the old key: seal them again under the new one
-                self.store.save_room_secrets(kept, sk)
-            self._set_identity(sk)
+            present = store.identity_mark()
+            try:
+                if kept is not None:            # readable under the new identity before that is saved
+                    store.stage_room_secrets(kept, sk)
+                store.save_identity(sk, passphrase, create_only=not replace)
+            except Exception as e:
+                if store.identity_mark() == present:
+                    store.unstage_room_secrets(sk)
+                    if isinstance(e, FileExistsError):
+                        raise IdentityExists() from None
+                    raise
+                # the new identity took its place before the error: go on with what is on disk
+            with self._state_lock:              # saved: memory follows at once, whatever happens to the rest
+                self._sk, self._pubkey, self._late_security = bytes(sk), crypto.get_public_key(sk).hex(), key_security
+                if kept is not None:
+                    self._room_secrets, self._secrets_state = dict(kept), "ok"
+                    self._rebuild_room_keys()
+            try:
+                if kept is not None:
+                    store.promote_room_secrets(sk)
+                    store.drop_replaced_rooms()
+                if lost:
+                    store.set_rooms_aside()
+            except Exception:  # noqa: BLE001
+                self.errors += 1                # the waiting file is read, and moved, the next time (_tidy_identity)
+            try:
+                self._identity_ready(before)
+            except Exception:  # noqa: BLE001
+                self.errors += 1                # the identity is saved and in use: no longer a failed change
         return self._identity_info()
 
-    def generate_identity(self, passphrase: str | None = None, *, replace: bool = False) -> dict:
-        return self._store_new_identity(crypto.generate_secret_key(), passphrase, replace, key_security=1)
+    def _rooms_to_carry(self, old: bytes | None, new: bytes) -> dict | None:
+        """The private room secrets that must follow the identity, as they are on disk (another window may have added
+        some); None when none depend on it, or when they open with neither key and stay as they are. The present
+        identity's own file is in place afterwards, so that a new staged one never takes its place."""
+        store = self.store
+        if not store.room_secrets_sealed_by_identity():
+            return None
+        if old is None:
+            if self._rooms_open_with(new):      # the same key comes back: its rooms are readable as they are
+                return None
+            raise ValueError("unlock the identity first: private room secrets are sealed under it")
+        try:
+            kept = store.read_room_secrets(old)
+            store.promote_room_secrets(old)
+        except OSError:
+            raise RoomFileBusy() from None
+        except ValueError:
+            with self._state_lock:
+                if self._secrets_state == "ok" and self._room_secrets:
+                    raise RoomSecretsUnreadable() from None      # damaged while in use: memory holds the only good copy
+            return None
+        return kept
 
-    def import_identity(self, secret: str, passphrase: str | None = None, *, replace: bool = False) -> dict:
-        """nsec, 64 hex characters, or ncryptsec (decrypted with passphrase). Stored like a generated key."""
-        sk, sec = self._parse_secret(secret, passphrase)
-        return self._store_new_identity(sk, passphrase, replace, key_security=sec)
+    def generate_identity(self, passphrase: str | None = None, *, replace: bool = False, expect: str | None = None) -> dict:
+        return self._store_new_identity(crypto.generate_secret_key(), passphrase, replace, key_security=1, expect=expect)
+
+    def import_identity(self, secret: str, passphrase: str | None = None, *, replace: bool = False, expect: str | None = None,
+                        much_memory: bool = False) -> dict:
+        """nsec, 64 hex characters, or ncryptsec (decrypted with passphrase; much_memory: crypto.nip49_decrypt). Stored like a
+        generated key. expect: see _store_new_identity."""
+        sk, sec = self._parse_secret(secret, passphrase, much_memory)
+        return self._store_new_identity(sk, passphrase, replace, key_security=sec, expect=expect)
 
     def unlock_identity(self, passphrase: str | None) -> dict:
         self._check_open()
         sk = self.store.load_identity(passphrase)
         if sk is None:
-            raise ValueError("no identity")
+            raise ForeignIdentity() if self.store.foreign_identity() else ValueError("no identity")
         self._emit_secret(sk)
         self._set_identity(sk)
         return self._identity_info()
@@ -1142,17 +1273,19 @@ class ChatService:
         if not isinstance(passphrase, str) or len(passphrase) < 8:
             raise ValueError("passphrase must be at least 8 characters")
         sk = self._require_sk()
-        sec_raw = self.store.get_meta("key_security", "1")
+        with self._state_lock:
+            late = self._late_security
+        sec_raw = late if late is not None else self.store.get_meta("key_security", "1")
         sec = int(sec_raw) if str(sec_raw) in ("0", "1", "2") else 1
         return {"ncryptsec": crypto.nip49_encrypt(sk, passphrase, key_security=sec), **self._identity_info()}
 
     # ------------------------------------------------------------------ outbound
-    def _publish(self, ev: dict) -> dict:
+    def _publish(self, ev: dict, before=None) -> dict:
         with self._state_lock:
             pool = self._pool
         if pool is None:
             return {}
-        res = pool.publish(ev, timeout=constants.PUBLISH_WAIT_SEC)
+        res = pool.publish(ev, timeout=constants.PUBLISH_WAIT_SEC, before=before)
         for url, st in res.items():
             if st["status"] != "pending":
                 try:
@@ -1161,14 +1294,19 @@ class ChatService:
                     pass
         return res
 
-    def update_profile(self, name: str) -> dict:
-        """Set the owner's display name. Local: nothing is published; the name rides inside each message sent."""
-        self._check_open()
+    @staticmethod
+    def check_name(name) -> str:
+        """A display name as it is saved; ValueError when it cannot be one."""
         if not isinstance(name, str):
             raise ValueError("name must be text")
         if len(name.strip()) > MAX_NAME_CHARS:
             raise ValueError(f"name up to {MAX_NAME_CHARS} characters")
-        clean = clean_profile_name(name)
+        return clean_profile_name(name)
+
+    def update_profile(self, name: str) -> dict:
+        """Set the owner's display name. Local: nothing is published; the name rides inside each message sent."""
+        self._check_open()
+        clean = self.check_name(name)
         self._require_sk()
         with self._state_lock:
             me = self._pubkey
@@ -1224,20 +1362,50 @@ class ChatService:
         return rk
 
     def send_room_message(self, content: str, reply_to: str | None = None, extra_tags=None, pow_bits: int = 0,
-                          mentions=None, *, room_id: str | None = None) -> dict:
+                          mentions=None, *, room_id: str | None = None, client_id: str | None = None,
+                          identity: str | None = None) -> dict:
         """Sign the inner kind 42 (carrying the owner's name), wrap it for the room (default: the global room) and
-        publish the wrap. -> {event (inner), outer, seq, relays}."""
+        publish the wrap. client_id, identity: see outbox.py; with a client_id a message written while no relay is
+        connected is kept as "waiting". -> {event (inner), outer, seq, relays, send: its state}."""
         self._check_open()
-        sk = self._require_sk()
+        sk, me = self._signer(identity)
         with self._state_lock:
             if self._pool is None:
                 raise ValueError("chat is not enabled")
         rk = self._sendable_room(room_id)
-        if not any(h["connected"] for h in self.relay_health()):
+        online = self._online()
+        if client_id is None and not online:
             raise ConnectionError("Disconnected from all relays")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("empty message")
-        self._post_pending_meta(rk)
+        content_digest = digest(content, reply_to, extra_tags, mentions)
+        with self._one_send(client_id):
+            what = (client_id, me, "room", rk.room_id, content_digest)
+            known = self._known_send(*what)
+            if known is not None:
+                return self._send_again(known)
+            if online:
+                self._post_pending_meta(rk)
+            while True:
+                ev, outer = self._build_room_message(sk, rk, content, reply_to, extra_tags, pow_bits, mentions)
+                try:
+                    seq = self._file_send(client_id, ev, outer, content_digest, [outer], scope="room", peer=rk.room_id,
+                                          reply_to=reply_to, outer_id=outer["id"], outer_pubkey=outer["pubkey"])
+                    break
+                except sqlite3.IntegrityError:      # another program on this folder was first
+                    got = self._other_was_first(*what)
+                    if got is not None:
+                        return got
+            self._remember(ev["id"], None)          # only the outer one is sent, so only that moves a relay's place
+            self._remember(outer["id"], outer["created_at"], outer["sig"])
+            self._notify()
+            acks = self._hand_out("room", rk.room_id, [outer]) if online else {}
+            self._record_acks(ev["id"], acks)
+            return {"event": ev, "outer": outer, "seq": seq, "relays": acks, "send": self.send_state(event_id=ev["id"])}
+
+    def _build_room_message(self, sk: bytes, rk: room.RoomKey, content: str, reply_to, extra_tags, pow_bits: int,
+                            mentions) -> tuple[dict, dict]:
+        """(signed inner event, its wrap) of a new room message; nothing is stored or sent."""
         try:
             size = len(content.encode("utf-8"))
         except UnicodeEncodeError:
@@ -1260,8 +1428,8 @@ class ChatService:
             reply_pubkey = target["pubkey"] if target else None
         tagged = [t[1] for t in tags if len(t) >= 2 and t[0] == "p"] + ([reply_pubkey] if reply_pubkey else [])
         tags += self._mention_tags(mentions, tagged) + self._name_tags()
-        ev = events.build_channel_message(sk, rk.room_id, content, reply_to=reply_to,
-                                          reply_pubkey=reply_pubkey, extra_tags=tags)
+        ev = fresh(lambda at: events.build_channel_message(sk, rk.room_id, content, reply_to=reply_to, reply_pubkey=reply_pubkey,
+                                                           extra_tags=tags, created_at=at), self.store.get_event)
         ok, why = events.validate_event(ev)
         if not ok:
             raise ValueError(f"message not sendable: {why}")
@@ -1269,14 +1437,7 @@ class ChatService:
             outer = room.wrap_room_event(rk, sk, ev, pow_bits=max(pow_bits, self._room_pow(rk)))
         except ValueError as e:
             raise ValueError(f"message not sendable: {e}") from None
-        self._remember(ev["id"], ev["created_at"])
-        self._remember(outer["id"], outer["created_at"])
-        seq = self.store.insert_event(ev, scope="room", peer=rk.room_id, reply_to=reply_to,
-                                      outer_id=outer["id"], outer_pubkey=outer["pubkey"])
-        self._notify()
-        acks = self._publish(outer)
-        self._record_acks(ev["id"], acks)
-        return {"event": ev, "outer": outer, "seq": seq, "relays": acks}
+        return ev, outer
 
     @staticmethod
     def _room_pow(rk: room.RoomKey) -> int:
@@ -1294,7 +1455,8 @@ class ChatService:
 
     def delete_message(self, event_id: str, reason: str = "", *, room_id: str | None = None) -> dict:
         """Delete one of the owner's room messages: a wrapped inner kind 5 in its room (the stored row's room, else
-        room_id, else the global room) plus a clear kind 5 of the wrap signed by the wrap's one-time key."""
+        room_id, else the global room) plus a clear kind 5 of the wrap signed by the wrap's one-time key. A message no
+        relay has is just forgotten here: nothing is sent, and the answer has no deletion event."""
         self._check_open()
         sk = self._require_sk()
         if not is_hex64(event_id):
@@ -1306,6 +1468,13 @@ class ChatService:
         row = self.store.get_event(event_id)
         if row is not None and row["pubkey"] != me:
             raise ValueError("only your own messages can be deleted")
+        sent = self.send_state(event_id=event_id)
+        if sent is not None and sent["can_take_back"]:
+            try:
+                self.take_back(sent["client_id"])
+                return {"event": {"id": ""}, "outer": None, "outer_delete": None, "relays": {}, "outer_relays": {}}
+            except NotTakenBack:
+                pass  # lt-allow: a relay got it meanwhile: it is deleted like any other message
         if row is not None and row["scope"] == "dm":
             return self.unsend_dm(event_id)
         if row is not None and row["scope"] == "room" and is_hex64(row["peer"]):
@@ -1326,7 +1495,7 @@ class ChatService:
         affected = self.store.mark_deleted(event_id, me)
         in_room = any(scope == "room" for scope, _ in affected)
         self._remember(ev["id"], None)
-        self._remember(outer["id"], None)
+        self._remember(outer["id"], None, outer["sig"])
         self.store.insert_event(ev, scope="room" if in_room else "deletion", peer=rk.room_id if in_room else "",
                                 outer_id=outer["id"], outer_pubkey=outer["pubkey"])
         self._notify()
@@ -1334,7 +1503,7 @@ class ChatService:
         self._record_acks(ev["id"], acks)
         outer_acks: dict = {}
         if outer_del is not None:
-            self._remember(outer_del["id"], None)
+            self._remember(outer_del["id"], None, outer_del["sig"])
             outer_acks = self._publish(outer_del)
         return {"event": ev, "outer": outer, "outer_delete": outer_del, "relays": acks, "outer_relays": outer_acks}
 
@@ -1353,7 +1522,7 @@ class ChatService:
             raise ValueError("relays must be a list")
         urls = list(dict.fromkeys(events.validate_relay_url(u) for u in relays))
         ev = events.build_dm_relays(sk, urls)
-        self._remember(ev["id"], None)
+        self._remember(ev["id"], None, ev["sig"])
         self._on_dm_relays(ev)
         return {"event": ev, "relays": self._publish(ev)}
 
@@ -1416,8 +1585,9 @@ class ChatService:
                 self._dm_relay_misses[peer_pubkey] = time.monotonic()
         return found
 
-    def _publish_to(self, ev: dict, urls: list[str]) -> dict:
+    def _publish_to(self, ev: dict, urls: list[str], before=None) -> dict:
         """Publish to the given relays: through the pool when connected there, else one short-lived connection each.
+        before: as in RelayPool.publish.
         -> {relay_url: {"status": "ok" | "rejected" | "pending", "message": str}}"""
         with self._state_lock:
             pool = self._pool
@@ -1426,9 +1596,9 @@ class ChatService:
         external = [u for u in urls if u not in in_pool]
         out: dict = {}
         if pooled:
-            out.update(pool.publish(ev, relay_urls=pooled, timeout=constants.PUBLISH_WAIT_SEC))
+            out.update(pool.publish(ev, relay_urls=pooled, timeout=constants.PUBLISH_WAIT_SEC, before=before))
         if external:
-            out.update(self._publish_external(ev, external))
+            out.update(self._publish_external(ev, external, before))
         for url, st in out.items():
             if st["status"] != "pending":
                 try:
@@ -1437,9 +1607,9 @@ class ChatService:
                     pass
         return out
 
-    def _publish_external(self, ev: dict, urls: list[str]) -> dict:
+    def _publish_external(self, ev: dict, urls: list[str], before=None) -> dict:
         results = {u: {"status": "pending", "message": ""} for u in urls}
-        threads = [threading.Thread(target=self._publish_once, args=(u, ev, results), name="chat-dm-publish",
+        threads = [threading.Thread(target=self._publish_once, args=(u, ev, results, before), name="chat-dm-publish",
                                     daemon=True) for u in urls]
         for t in threads:
             t.start()
@@ -1448,14 +1618,22 @@ class ChatService:
             t.join(max(0.0, deadline - time.monotonic()))
         return {u: dict(st) for u, st in results.items()}
 
-    def _publish_once(self, url: str, ev: dict, results: dict) -> None:
+    def _publish_once(self, url: str, ev: dict, results: dict, before=None) -> None:
         """EVENT on a fresh connection to a validated relay URL; answers a NIP-42 challenge once if refused."""
         orig_url = url
+
+        def answered(ok: bool, message: str) -> None:
+            ok = ok or message.lower().startswith("duplicate:")
+            self._on_answer(orig_url, ev["id"], ok, message)
+            results[orig_url] = {"status": "ok" if ok else "rejected", "message": message[:200]}
         try:
             url = events.validate_relay_url(url)
             local = (urlsplit(url).hostname or "") in ("127.0.0.1", "localhost")
             with connect(url, open_timeout=EXTERNAL_OPEN_TIMEOUT, close_timeout=EXTERNAL_CLOSE_TIMEOUT,
                          max_size=EXTERNAL_MAX_FRAME, proxy=None if local else True, user_agent_header=None) as ws:
+                if before is not None and not before(orig_url, ev["id"]):
+                    results[orig_url] = {"status": "pending", "message": "not sent: it could not be noted"}
+                    return
                 ws.send(json.dumps(["EVENT", ev], ensure_ascii=False, separators=(",", ":")))
                 deadline = time.monotonic() + constants.PUBLISH_WAIT_SEC
                 challenge, auth_id, retried = None, None, False
@@ -1482,7 +1660,7 @@ class ChatService:
                                 ws.send(json.dumps(["EVENT", ev], ensure_ascii=False, separators=(",", ":")))
                                 deadline = time.monotonic() + constants.PUBLISH_WAIT_SEC
                             else:
-                                results[orig_url] = {"status": "rejected", "message": message[:200]}
+                                answered(False, message)
                                 return
                         elif msg[1] == ev["id"]:
                             if (not msg[2] and is_auth_required(message) and not retried
@@ -1494,35 +1672,39 @@ class ChatService:
                                     ws.send(json.dumps(["AUTH", auth], ensure_ascii=False, separators=(",", ":")))
                                     deadline = time.monotonic() + constants.PUBLISH_WAIT_SEC
                                     continue
-                            results[orig_url] = {"status": "ok" if msg[2] else "rejected", "message": message[:200]}
+                            answered(msg[2], message)
                             return
         except Exception as exc:
             results[orig_url] = {"status": "pending", "message": type(exc).__name__}
 
     def send_dm(self, peer_pubkey: str, content: str, *, reply_to: str | None = None, extra_tags=None,
-                mentions=None) -> dict:
+                mentions=None, client_id: str | None = None, identity: str | None = None,
+                confirmed: bool | None = None, confirm_name: str | None = None) -> dict:
         """A private message (dm.py): the recipient's copy to their inbox relays, a self-copy to the owner's. The rumor
         carries the owner's name. Writing to someone moves their message request into the inbox. An edit or unsend
-        (extra tag ["lt-edit" | "lt-unsend", id]) must name one of the owner's messages in this thread."""
+        (extra tag ["lt-edit" | "lt-unsend", id]) must name one of the owner's messages in this thread. client_id,
+        identity: see outbox.py. confirmed: False asks about a name that reads like another's, True answers
+        (for confirm_name, or the last question; people.py); None neither asks nor answers."""
         self._check_open()
         if not is_hex64(peer_pubkey):
             raise ValueError("invalid peer pubkey")
-        sk = self._require_sk()
+        sk, me = self._signer(identity)
         with self._state_lock:
             if self._pool is None:
                 raise ValueError("chat is not enabled")
             if not self._settings["dms_open"]:
                 raise ValueError("direct messages are closed")
-            me = self._pubkey
-            own_inbox = list(self._settings["dm_relays"])
-            room_relays = list(self._settings["relays"])
-        if not any(h["connected"] for h in self.relay_health()):
+        online = self._online()
+        if client_id is None and not online:
             raise ConnectionError("Disconnected from all relays")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("empty message")
         if reply_to is not None and not is_hex64(reply_to):
             raise ValueError("invalid reply id")
         extra = [t for t in dm._clean_tags(extra_tags) if t[0] != "name"]
+        content_digest = digest(content, reply_to, extra, mentions)
+        if confirmed is not None:
+            self.confirm_person(peer_pubkey, confirmed, confirm_name)
         if mentions is not None:
             tagged = [peer_pubkey] + [t[1] for t in extra if len(t) >= 2 and t[0] == "p"]
             extra = extra + self._mention_tags(mentions, tagged)
@@ -1533,34 +1715,49 @@ class ChatService:
                     or target["kind"] != constants.KIND_DM or target["deleted"]):
                 raise ValueError("only your own messages in this thread can be edited or unsent")
         extra_tags = (extra + self._name_tags()) or None
-        rumor, to_peer, to_self = dm.wrap_dm_pair(sk, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags)
-        for w in (to_peer, to_self):
-            ok, why = events.validate_event(w)
-            if not ok:
-                raise ValueError(f"message not sendable: {why}")
-        peer_relays = self.discover_dm_relays(peer_pubkey) if peer_pubkey != me else (own_inbox or [])
-        self._remember(rumor["id"], None)
-        self._remember(to_peer["id"], None)
-        self._remember(to_self["id"], None)
-        with self._write_lock:
-            if ctl is not None:
-                seq = self.store.insert_event(rumor, scope="dmctl", peer=peer_pubkey)
-                self.store.apply_dm_control(ctl[0], ctl[1], me, peer_pubkey, content, rumor["created_at"])
-            else:
-                self.store.promote_request(peer_pubkey)
-                seq = self.store.insert_event(rumor, scope="dm", peer=peer_pubkey, reply_to=reply_to)
-        self._notify()
-        targets = peer_relays or room_relays
-        acks = self._publish_to(to_peer, targets)
-        self_acks = self._publish_to(to_self, own_inbox or room_relays)
-        for url, st in acks.items():
-            if st["status"] != "pending":
+        with self._one_send(client_id):
+            what = (client_id, me, "dm", peer_pubkey, content_digest)
+            known = self._known_send(*what)
+            if known is not None:
+                return self._send_again(known)
+            targets, own, has_inbox = self._dm_targets(peer_pubkey)
+            while True:
+                at = fresh(lambda t: dm.build_rumor(me, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags, created_at=t),
+                           self.store.get_event)["created_at"]
+                rumor, to_peer, to_self = dm.wrap_dm_pair(sk, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags, now=at)
+                for w in (to_peer, to_self):
+                    ok, why = events.validate_event(w)
+                    if not ok:
+                        raise ValueError(f"message not sendable: {why}")
                 try:
-                    self.store.record_ack(rumor["id"], url, st["status"] == "ok", st["message"])
-                except RuntimeError:
-                    pass
-        return {"id": rumor["id"], "event": rumor, "seq": seq, "relays": acks, "self_relays": self_acks,
-                "has_inbox": bool(peer_relays)}
+                    with self._write_lock:
+                        if ctl is None:
+                            self.store.promote_request(peer_pubkey)
+                        seq = self._file_send(client_id, rumor, to_peer, content_digest, [to_peer, to_self], peer=peer_pubkey,
+                                              **({"scope": "dmctl"} if ctl is not None else {"scope": "dm", "reply_to": reply_to}))
+                        if ctl is not None:
+                            self.store.apply_dm_control(ctl[0], ctl[1], me, peer_pubkey, content, rumor["created_at"])
+                    break
+                except sqlite3.IntegrityError:      # another program on this folder was first
+                    got = self._other_was_first(*what)
+                    if got is not None:
+                        return got
+            self._remember(rumor["id"], None)
+            self._remember(to_peer["id"], None, to_peer["sig"])
+            self._remember(to_self["id"], None, to_self["sig"])
+            self._notify()
+            acks = self._publish_to(to_peer, targets, before=self._ask) if online else {}
+            self_acks = self._publish_to(to_self, own) if online else {}
+            self._record_acks(rumor["id"], acks)
+            return {"id": rumor["id"], "event": rumor, "seq": seq, "relays": acks, "self_relays": self_acks,
+                    "has_inbox": has_inbox, "send": self.send_state(event_id=rumor["id"])}
+
+    def _dm_targets(self, peer: str) -> tuple[list[str], list[str], bool]:
+        """(relays for the recipient's copy, relays for the owner's own copy, the recipient has inbox relays)."""
+        with self._state_lock:
+            me, own, rooms = self._pubkey, list(self._settings["dm_relays"]), list(self._settings["relays"])
+        inbox = self.discover_dm_relays(peer) if peer != me else own
+        return inbox or rooms, own or rooms, bool(inbox)
 
     def _own_dm(self, event_id: str) -> dict:
         if not is_hex64(event_id):
@@ -1721,104 +1918,6 @@ class ChatService:
                 return []
             return st._db().execute(sql, args).fetchall()
 
-    def _read_seq(self, key: str) -> int:
-        try:
-            return max(0, int(self.store.get_meta(key, 0) or 0))
-        except (TypeError, ValueError):
-            return 0
-
-    def list_dm_threads(self) -> list[dict]:
-        """[{peer, npub, name, last_ts, unread, has_inbox}], newest first."""
-        with self._state_lock:
-            me = self._pubkey
-        rows = self._sql(
-            "SELECT e.peer AS peer, MAX(e.created_at) AS last_ts, SUM(CASE WHEN e.kind=? AND e.pubkey != ? AND "
-            "e.deleted=0 AND e.seq > COALESCE(CAST(m.value AS INTEGER), 0) THEN 1 ELSE 0 END) AS unread "
-            "FROM events e LEFT JOIN meta m ON m.key = 'read_seq:dm:' || e.peer "
-            "WHERE e.scope='dm' AND e.peer != '' GROUP BY e.peer ORDER BY last_ts DESC, e.peer LIMIT ?",
-            (constants.KIND_DM, me, constants.RETENTION_DM_THREADS))
-        peers = [r["peer"] for r in rows if is_hex64(r["peer"])]
-        profiles = self.store.get_profiles(peers) if peers else {}
-        contacts = self.store.get_contacts(peers) if peers else {}
-        out = []
-        for r in rows:
-            peer = r["peer"]
-            if not is_hex64(peer):
-                continue
-            last = self._sql("SELECT pubkey, content FROM events WHERE scope='dm' AND peer=? AND deleted=0 "
-                             "ORDER BY created_at DESC, seq DESC LIMIT 1", (peer,))
-            c = contacts.get(peer) or {}
-            out.append({"peer": peer, "npub": crypto.nip19_encode("npub", peer),
-                        "name": (profiles.get(peer) or {}).get("name", ""), "last_ts": int(r["last_ts"] or 0),
-                        "unread": int(r["unread"] or 0), "has_inbox": bool(self.get_peer_dm_relays(peer)),
-                        "nickname": c.get("nickname", ""), "contact": bool(c), "origin": c.get("origin", ""),
-                        "preview": (last[0]["content"] or "")[:120] if last else "",
-                        "last_mine": bool(last) and last[0]["pubkey"] == me})
-        return out
-
-    def _room_unread(self, room_id: str) -> int:
-        """Messages of others in one room after its read mark; deleted and muted ones excluded."""
-        with self._state_lock:
-            me = self._pubkey
-        args = (room_id, constants.KIND_CHANNEL_MESSAGE, me, self._read_seq(room_read_key(room_id)))
-        where = "WHERE scope='room' AND peer=? AND kind=? AND pubkey != ? AND deleted=0 AND seq > ?"
-        if self._mutes():
-            rows = self._sql(f"SELECT id, pubkey, content, scope FROM events {where}", args)
-            return len(self._visible([dict(r) for r in rows]))
-        rows = self._sql(f"SELECT COUNT(*) FROM events {where}", args)
-        return int(rows[0][0]) if rows else 0
-
-    def _room_mentions(self, room_id: str) -> int:
-        """Unread messages of others in one room that tag the owner's key (["p", me, ...]); deleted and muted ones
-        excluded."""
-        with self._state_lock:
-            me = self._pubkey
-        if not is_hex64(me):
-            return 0
-        rows = self._sql(
-            "SELECT id, pubkey, content, scope, tags_json FROM events WHERE scope='room' AND peer=? AND kind=? "
-            "AND pubkey != ? AND deleted=0 AND seq > ? AND tags_json LIKE ?",
-            (room_id, constants.KIND_CHANNEL_MESSAGE, me, self._read_seq(room_read_key(room_id)), f'%"{me}"%'))
-        hits = []
-        for r in rows:
-            try:
-                tags = json.loads(r["tags_json"])
-            except ValueError:
-                continue
-            if isinstance(tags, list) and any(isinstance(t, list) and len(t) >= 2 and t[0] == "p" and t[1] == me
-                                              for t in tags):
-                hits.append({"id": r["id"], "pubkey": r["pubkey"], "content": r["content"], "scope": r["scope"]})
-        return len(self._visible(hits))
-
-    def _room_counts(self, entry: dict, has_key: bool = True) -> tuple[int, int]:
-        """(unread, mentions) of one room entry: every unread message while open or closed with "all"; only mentions
-        while closed with "mentions"; nothing while closed with "none" or locked."""
-        if not has_key:
-            return 0, 0
-        notify = entry.get("notify_closed", "none")
-        try:
-            if entry["open"] or notify == "all":
-                return self._room_unread(entry["id"]), self._room_mentions(entry["id"])
-            if notify == "mentions":
-                m = self._room_mentions(entry["id"])
-                return m, m
-        except RuntimeError:
-            pass
-        return 0, 0
-
-    def _dm_unread(self) -> int:
-        with self._state_lock:
-            me = self._pubkey
-        where = ("WHERE e.scope='dm' AND e.peer != '' AND e.kind=? AND e.pubkey != ? AND e.deleted=0 "
-                 "AND e.seq > COALESCE(CAST(m.value AS INTEGER), 0)")
-        join = "FROM events e LEFT JOIN meta m ON m.key = 'read_seq:dm:' || e.peer "
-        if self._mutes():
-            rows = self._sql("SELECT e.id AS id, e.pubkey AS pubkey, e.content AS content, e.scope AS scope " + join
-                             + where, (constants.KIND_DM, me))
-            return len(self._visible([dict(r) for r in rows]))
-        rows = self._sql("SELECT COUNT(*) " + join + where, (constants.KIND_DM, me))
-        return int(rows[0][0]) if rows else 0
-
     def unread_counts(self) -> dict:
         """{"room": n, "dm": n}: unread messages of others over every room (as _room_counts counts them) and over every
         DM thread (while direct messages are open or closed with notifications); deleted and muted ones excluded."""
@@ -1912,34 +2011,6 @@ class ChatService:
                         "cards": [str(x) for x in labels if x]})
         return out
 
-    def mark_read(self, scope: str, peer: str = "", seq: int | None = None) -> dict:
-        """Move the read mark of a room (peer = room id, default the global room) or of one DM thread forward (to seq,
-        default the newest row)."""
-        self._check_open()
-        if scope == "room":
-            rid = peer or constants.GLOBAL_CHANNEL_ID
-            if not is_hex64(rid):
-                raise ValueError("room_id must be 64 lowercase hex characters")
-            if self._room_entry(rid) is None:
-                raise ValueError("unknown room")
-            peer = rid
-            key, where, args = room_read_key(rid), "scope='room' AND peer=?", (rid,)
-        elif scope == "dm":
-            if not is_hex64(peer):
-                raise ValueError("peer must be 64 lowercase hex characters")
-            key, where, args = f"read_seq:dm:{peer}", "scope='dm' AND peer=?", (peer,)
-        else:
-            raise ValueError("scope must be room or dm")
-        if seq is None:
-            rows = self._sql(f"SELECT MAX(seq) FROM events WHERE {where}", args)
-            seq = int(rows[0][0] or 0) if rows else 0
-        elif not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
-            raise ValueError("seq must be a non-negative integer")
-        new = max(self._read_seq(key), seq)
-        self.store.set_meta(key, new)
-        self._notify()
-        return {"scope": scope, "peer": peer, "seq": new}
-
     # ------------------------------------------------------------------ the chat list
     def _save_settings(self, new: dict) -> dict:
         """Save settings (caller holds _state_lock) and rebuild room keys. -> the saved copy."""
@@ -1962,6 +2033,7 @@ class ChatService:
             have = next((r for r in rooms if r["id"] == entry["id"]), None)
             if have is not None:
                 have["open"] = True
+                have.pop("joined_by", None)     # the user joins it here
             else:
                 if len(rooms) >= constants.MAX_ROOMS:
                     raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
@@ -1983,32 +2055,56 @@ class ChatService:
         self._sync_touch("room:" + rk.room_id)
         return out
 
+    def _saved_secrets(self) -> dict:
+        """The room secrets on disk, to change and save again (caller holds the folder): another window may have saved
+        some, or another identity, since they were loaded."""
+        try:
+            if self.store.identity_changed():
+                raise IdentityChanged()
+            saved = self.store.read_room_secrets(self._sk)
+        except OSError:
+            raise RoomFileBusy() from None
+        except IdentityChanged:
+            raise
+        except ValueError:
+            raise RoomSecretsUnreadable() from None
+        return saved if self.store.has_room_secrets() else dict(self._room_secrets)
+
     def _keep_secret(self, rk: room.RoomKey, secret: bytes, owner: str | None = None) -> None:
         """Seal a private room secret with the others (DPAPI, else under the unlocked identity). Holds the write lock,
         so an identity change that re-seals the secrets cannot drop this one."""
-        with self._write_lock, self._state_lock:
+        with self._write_lock, self.store.lock(), self._state_lock:
             sk = self._sk
             if self._secrets_state == "unreadable":
                 raise RoomSecretsUnreadable()
             if self._secrets_state == "locked" or (not self.store.seal_with_dpapi and sk is None):
                 raise ValueError("unlock the identity to keep private rooms")
-            if len(self._room_secrets) >= constants.MAX_ROOMS and rk.room_id not in self._room_secrets:
+            saved = self._saved_secrets()
+            if len(saved) >= constants.MAX_ROOMS and rk.room_id not in saved:
                 raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
-            secrets_now = {**self._room_secrets, rk.room_id: bytes(secret)}
+            secrets_now = {**saved, rk.room_id: bytes(secret)}
             self._emit_room_secret(secret, rk.name, owner)
             self.store.save_room_secrets(secrets_now, sk)
             self._room_secrets = secrets_now
+
+    def _retry_secrets(self) -> None:
+        """RoomSecretsUnreadable, unless the file opens now (it may only have been in use at the start)."""
+        with self._state_lock:
+            closed = self._secrets_state == "unreadable"
+        if closed:
+            self._load_room_secrets()
+            with self._state_lock:
+                if self._secrets_state == "unreadable":
+                    raise RoomSecretsUnreadable()
 
     def create_private_room(self, name: str = "") -> dict:
         """A new private room (32 random bytes); share it with invite_code(). -> its public view (never the secret)."""
         self._check_open()
         clean = room.clean_room_name(name) or PRIVATE_ROOM_DEFAULT_NAME
+        self._retry_secrets()
         with self._state_lock:
-            if self._secrets_state == "unreadable":
-                raise RoomSecretsUnreadable()
             if len(self._settings["rooms"]) >= constants.MAX_ROOMS:
                 raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
-        with self._state_lock:
             me = self._pubkey
         secret = room.new_room_secret()
         rk = room.derive_private_room(secret, clean)
@@ -2028,9 +2124,7 @@ class ChatService:
         self._check_open()
         info = room.decode_invite_info(code)
         secret, name = info["secret"], info["name"]
-        with self._state_lock:
-            if self._secrets_state == "unreadable":
-                raise RoomSecretsUnreadable()
+        self._retry_secrets()
         clean = name or PRIVATE_ROOM_DEFAULT_NAME
         rk = room.derive_private_room(secret, clean)
         entry = self._room_entry(rk.room_id)
@@ -2112,13 +2206,15 @@ class ChatService:
         deleted = 0
         with self._write_lock:                  # no row or cursor of the room is written while it is being left
             with self._state_lock:
+                sealed = room_id in self._room_secrets
+            with self.store.lock() if sealed else nullcontext(), self._state_lock:
                 entry = self._room_entry(room_id)
                 if entry is None:
                     raise ValueError("unknown room")
                 if entry["kind"] == "private" and room_id not in self._room_secrets and self._secrets_state == "locked":
                     raise ValueError("unlock the identity to change private rooms")
                 if room_id in self._room_secrets:
-                    rest = {k: v for k, v in self._room_secrets.items() if k != room_id}
+                    rest = {k: v for k, v in self._saved_secrets().items() if k != room_id}
                     if not self.store.seal_with_dpapi and rest and self._sk is None:
                         raise ValueError("unlock the identity to change private rooms")
                     self.store.save_room_secrets(rest, self._sk)
@@ -2201,7 +2297,7 @@ class ChatService:
             meta = room.build_room_meta(sk, rk.room_id)
             outer = room.wrap_room_event(rk, sk, meta)
             self._remember(meta["id"], None)
-            self._remember(outer["id"], outer["created_at"])
+            self._remember(outer["id"], outer["created_at"], outer["sig"])
             acks = self._publish(outer)
             if not any(st["status"] == "ok" for st in acks.values()):
                 raise ConnectionError
@@ -2367,7 +2463,7 @@ class ChatService:
                     return False
                 self._keep_secret(rk, info["secret"], owner)
                 self._add_room({"id": rk.room_id, "kind": "private", "name": name, "open": bool(entry["open"]),
-                                "notify_closed": entry["notify_closed"], "owner": owner, "owner_at": 0})
+                                "notify_closed": entry["notify_closed"], "owner": owner, "owner_at": 0, "joined_by": "moved"})
             self._update_room(old_id, moved_to=rk.room_id)
         except (ValueError, RuntimeError):
             return False
@@ -2509,7 +2605,7 @@ class ChatService:
         for chunk in sync.encode_chunks(entries, sync.self_conversation_key(sk)):
             rumor, wrap = sync.wrap_sync(sk, chunk, now=now)
             self._remember(rumor["id"], None)
-            self._remember(wrap["id"], None)
+            self._remember(wrap["id"], None, wrap["sig"])
             acks = self._publish_to(wrap, targets)
             self._sync_last["wraps"] += 1
             ok_all = ok_all and any(st["status"] == "ok" for st in acks.values())
@@ -2640,7 +2736,8 @@ class ChatService:
             return True
         if v["kind"] == "named":
             if entry is None:
-                self._add_room({"id": rest, "kind": "named", "name": v["name"], "open": True, "notify_closed": "none"})
+                self._add_room({"id": rest, "kind": "named", "name": v["name"], "open": True, "notify_closed": "none",
+                                "joined_by": "synced"})
             return True
         owner = (entry or {}).get("owner") or v["owner"]
         moved_to = (entry or {}).get("moved_to") or v["moved_to"]
@@ -2650,7 +2747,8 @@ class ChatService:
                     return False
             secret = bytes.fromhex(v["secret"])
             self._keep_secret(room.derive_private_room(secret, v["name"]), secret, owner)
-            new = {"id": rest, "kind": "private", "name": v["name"], "open": True, "notify_closed": "none"}
+            new = {"id": rest, "kind": "private", "name": v["name"], "open": True, "notify_closed": "none",
+                   "joined_by": "synced"}
             if owner:
                 new.update(owner=owner, owner_at=0)
             if moved_to:
