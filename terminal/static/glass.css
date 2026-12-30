@@ -9,7 +9,7 @@
 [data-style] .brand::before { content: ""; grid-row: 1 / 3; align-self: center; height: 25px; background: var(--accent);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 1 32 28'%3E%3Cpath d='M2 8 8 5v18h19l-3 6H2zm10 2 6-3v12h-6zm10-6 6-3v18h-6z'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 1 32 28'%3E%3Cpath d='M2 8 8 5v18h19l-3 6H2zm10 2 6-3v12h-6zm10-6 6-3v18h-6z'/%3E%3C/svg%3E") center / contain no-repeat; }
-[data-style] .brand-name { font-size: 15px; letter-spacing: -.3px; line-height: 19px; }
+[data-style] .brand-name { font-size: var(--t-title); letter-spacing: -.3px; line-height: 19px; }
 [data-style] .brand-credit { grid-column: 2 / 4; grid-row: 2; font-size: var(--t-cap); line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-style] .side-search { padding: 8px 12px; }
 [data-style] .dash-list { padding-inline: 8px; }
@@ -21,12 +21,12 @@
 :root:not([data-style]) .style-switch { display: none; }
 [data-style] .crumb { color: var(--text-2); }
 [data-style] input::placeholder, [data-style] textarea::placeholder { color: var(--muted); opacity: 1; }
-[data-style] .banner { background: var(--note-warn); color: #ffe6bd; border-color: var(--divider); }
-[data-style] .banner.info { background: var(--note-info); color: #d9efff; }
+[data-style] .banner { background: var(--note-warn); color: var(--note-warn-ink); border-color: var(--divider); }
+[data-style] .banner.info { background: var(--note-info); color: var(--note-info-ink); }
 /* cards: the grid leaves 6 px between them. Pro and Glass draw their own gutter inside that, so a saved layout never changes. */
 [data-style] #canvas-wrap { scroll-padding-top: var(--stack, 0px); }
 [data-style] .w-head, [data-style] .w-strip, [data-style] .w-params { background: var(--head); }
-[data-style] .w-title { font-size: var(--t-title); letter-spacing: -.1px; }
+[data-style] .w-title { font-size: var(--t-body); letter-spacing: -.1px; }
 [data-style] :is(.w-src .k, .w-src .dd) { color: var(--muted); }
 [data-style] .w-body iframe, [data-style] .w-body .frame-wait { background: var(--solid); }
 [data-style] .w-foot:hover { --muted: var(--text-2); }
@@ -36,9 +36,9 @@
 [data-style] .tv th.pin { background: var(--stick-head); }
 [data-style] .tv.sx .pin { box-shadow: var(--edge); }
 [data-style] .tv.sx tr:hover td.pin { box-shadow: inset 2px 0 var(--accent), var(--edge); }
-[data-style] .tv tr:nth-child(even):not(.tot, .hl, .pinrow, .sec, .node):not(:hover) td:not(.heat, .pin) { background-color: #ffffff05; }
+[data-style] .tv tr:nth-child(even):not(.tot, .hl, .pinrow, .sec, .node):not(:hover) td:not(.heat, .pin) { background-color: var(--zebra); }
 /* heat: a shade over the colour table.js sets, so white figures keep 4.5; excluded rows lose their heat */
-[data-style] .tv td.heat { background-image: linear-gradient(#00000024, #00000024) !important; }
+[data-style] .tv td.heat { background-image: linear-gradient(var(--heat-veil), var(--heat-veil)) !important; }
 [data-style] .tv tr.comp-excl td.heat { background: none !important; }
 /* a name that opens something is told from plain text at rest: 2:1 against it, in both looks */
 [data-style] .tv :is(td.click, td a) { color: var(--link); }
@@ -49,12 +49,12 @@
 [data-style] .tv tr.sec td, [data-style] .tv tr.sec:hover td { background: var(--stick-head); color: var(--text-2); font-weight: 600; }
 /* figures in the even-width face, so digits line up down a column; small cards keep the narrower one */
 [data-style] .w:not(.xs, .narrow) .tv tr:not(:has(svg, img, button, input)) td { vertical-align: baseline; }
-[data-style] .w:not(.xs, .narrow) .tv td.n { font-family: var(--mono); font-size: 12.5px; }
+[data-style] .w:not(.xs, .narrow) .tv td.n { font-family: var(--mono); font-size: var(--t-sm); }
 [data-style] .tv td:is(.pos, .neg):not(.heat) { font-weight: 600; }
 [data-style] .tv tr.sub td { border-top: 1px solid var(--border); }
 [data-style] .tv tr.rg-sec td { background: var(--stick-head); font-weight: 600; }
 /* company snapshot: the key figures as one block */
-[data-style] .md.snap h3 { margin: 10px 0 6px; font-size: 14px; letter-spacing: -.1px; }
+[data-style] .md.snap h3 { margin: 10px 0 6px; font-size: var(--t-title); letter-spacing: -.1px; }
 [data-style] .md.snap table:first-of-type { background: var(--head); }
 [data-style] .md.snap td:nth-child(odd) { color: var(--muted); }
 [data-style] .md.snap td:nth-child(even) { font-weight: 600; }
@@ -70,7 +70,7 @@
 [data-style] :is(.src-pop .opt.dim, .news-co.none, .chat-compose.off, .tv tr.comp-excl td) { opacity: 1; color: var(--empty); }
 [data-style] .tag { background: var(--surface-3); color: var(--text-2); }
 [data-style] .modal { border-radius: var(--r-sheet); box-shadow: var(--sheet); background: var(--surface-1); }
-[data-style] .pop { border-radius: calc(var(--radius) + 2px); box-shadow: var(--sheet); }
+[data-style] .pop { border-radius: var(--r-sheet); box-shadow: var(--sheet); }
 [data-style] .modal-bg { background: var(--scrim); }
 [data-style] #chat-drawer { box-shadow: var(--sheet); }
 /* Agent Workspace */
@@ -84,17 +84,17 @@
 [data-style] .ai-starter.landing { max-width: 660px; }
 [data-style] .ai-starter.landing::before { content: ""; width: 44px; height: 44px; background: linear-gradient(135deg, var(--text), var(--accent) 65%, var(--axis));
   clip-path: polygon(50% 0, 62% 36%, 100% 50%, 62% 63%, 50% 100%, 37% 63%, 0 50%, 37% 36%); }
-[data-style] .ai-starter.landing .ai-starter-title { font-size: 25px; letter-spacing: -.6px; }
+[data-style] .ai-starter.landing .ai-starter-title { font-size: var(--t-show); letter-spacing: -.6px; }
 [data-style] .ai-kpi-tile { background: linear-gradient(150deg, var(--head), transparent); gap: 3px; padding-inline: 14px; }
-[data-style] .ai-kpi-value { font-size: 21px; letter-spacing: -.5px; }
-[data-style] .ai-kpi-delta { border-radius: 5px; }
-[data-style] .ai-conn-banner { background: var(--note-warn); color: #ffe6bd; border-color: var(--divider); }
+[data-style] .ai-kpi-value { font-size: var(--t-show); letter-spacing: -.5px; }
+[data-style] .ai-kpi-delta { border-radius: var(--c-r); }
+[data-style] .ai-conn-banner { background: var(--note-warn); color: var(--note-warn-ink); border-color: var(--divider); }
 [data-style] .ai-input { padding: 10px 12px; border-radius: var(--radius); background: var(--field); border-color: var(--border-ctl); }
 
 /* ===== Pro (Spaced) ===== */
 /* 6 px from the grid + a clear 1 px edge on each side = 8 px; the visible edge is drawn on top, so nothing inside moves */
 [data-style=pro] #canvas { margin: 4px; }
-[data-style=pro] .w:not(.max) { border-color: transparent; background-clip: padding-box; border-radius: 7px; }
+[data-style=pro] .w:not(.max) { border-color: transparent; background-clip: padding-box; border-radius: var(--c-r); }
 [data-style=pro] .w:not(.max)::after { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--lift); }
 [data-style=pro] .w:not(.max):hover::after { border-color: var(--axis); }
 [data-style=pro] .w.ai-tagged::after { border-color: var(--accent); }
@@ -107,17 +107,13 @@
 /* inside the pane every fill is a tint of it; only what is lifted off is solid again */
 [data-style=glass] :is(#sidebar, #command-stack, #canvas-wrap, #ai-drawer, .ai-ws) {
   --page: var(--well); --surface-1: transparent; --head: var(--tint-0); --surface-2: var(--tint-2); --surface-3: var(--tint-3); --selected: var(--tint-on); --rail: transparent; }
-[data-style=glass] :is(#command-stack, .ai-ws-bar) { --accent: #d6edfd; --muted: #d6dfe6; --empty: #ccd6de; --surface-3: #dcefff1a; }     /* lighter ink where the sky is brightest */
-[data-style=glass] .w:not(.max) :is(.w-head, .w-strip, .w-params) { --accent: #d6edfd; --muted: #c6d1d9; --empty: #c2cdd5; }
-[data-style=glass] :is(.w.max, .w.dragging) {
-  --page: #13202b; --surface-1: #1a2733; --head: #20303e; --surface-2: #26394a; --surface-3: #34495b; --selected: #30465a; }
 /* one pane: regions and card columns are parted by space and light, never by a rule from top to bottom */
 [data-style=glass] :is(#sidebar, .ai-sb) { background: none; border-right: 0; }
 [data-style=glass] :is(#topbar, .ai-ws-bar) { background: none; }
 [data-style=glass] .tabs { background: none; padding-block: 4px; gap: 1px; }
 [data-style=glass] .tab { height: 28px; border: 0; border-radius: var(--c-r); }
 [data-style=glass] .tab:hover { background: var(--c-press); } [data-style=glass] .tab.active { background: var(--c-seg); }
-[data-style=glass] .tab-arrow { height: 28px; background: #2b4866; box-shadow: none; }
+[data-style=glass] .tab-arrow { height: 28px; background: var(--tab-fade); box-shadow: none; }
 /* cards slide under the bars. At rest the bars are clear; scrolled, they repaint the same sky at the same place */
 [data-style=glass] #canvas-wrap { margin-top: calc(-1 * var(--stack, 0px)); padding-top: var(--stack, 0px); }
 [data-style=glass] #canvas-wrap::-webkit-scrollbar-track { margin-top: var(--stack, 0px); }
@@ -127,8 +123,8 @@
 [data-style=glass] #command-stack.scrolled { -webkit-backdrop-filter: blur(10px); backdrop-filter: var(--lens, blur(2px)) blur(10px); }
 [data-style=glass] #command-stack.scrolled::before { opacity: .92; }
 /* a scrollbar at the edge of a card must not read as a rule either: quiet until the pointer is on its card */
-[data-style=glass] :is(.w, #sidebar) ::-webkit-scrollbar-thumb { background-color: #dcefff14; }
-[data-style=glass] :is(.w, #sidebar):hover ::-webkit-scrollbar-thumb { background-color: #dcefff4d; }
+[data-style=glass] :is(.w, #sidebar) ::-webkit-scrollbar-thumb { background-color: var(--tint-2); }
+[data-style=glass] :is(.w, #sidebar):hover ::-webkit-scrollbar-thumb { background-color: var(--c-line); }
 [data-style=glass] :is(.w, #sidebar) ::-webkit-scrollbar-thumb:hover { background-color: var(--axis); }
 /* a card is a stretch of the pane: space beside it, light at its head, a line below it that fades out at both ends */
 [data-style=glass] #canvas { margin: 2px 4px; }
@@ -139,17 +135,16 @@
 [data-style=glass] #canvas > .w.dragging { background: var(--surface-1); opacity: .97; box-shadow: var(--sheet); outline: 1px solid var(--accent); }
 [data-style=glass] .ai-card > .w { border: 0; border-radius: 0; background: none; }
 /* sticky cells are solid while anything passes under them, down or sideways (.sx / .sy from glass.js) */
-[data-style=glass] .tv:not(.sx, .sy) th, [data-style=glass] :not(.sy) > .ai-table th { background: #e4f5ff0d; }
+[data-style=glass] .tv:not(.sx, .sy) th, [data-style=glass] :not(.sy) > .ai-table th { background: var(--tint-0); }
 [data-style=glass] .tv:not(.sx) tr:not(.pin-one) td.pin { background: none; }
 [data-style=glass] .tv:not(.sx) tr:not(.pin-one):hover td.pin { background: var(--tint-2); }
 [data-style=glass] .tv:not(.sx) :is(th, td).pin:not(tr:hover *) { box-shadow: none; }
-[data-style=glass] .tv:not(.sx) tr:nth-child(even):not(.tot, .hl, .pinrow, .sec, .node):not(:hover) td.pin { background: #ffffff05; }
-[data-style=glass] .tv.sx { --hover-solid: #2a3d4e; }
+[data-style=glass] .tv:not(.sx) tr:nth-child(even):not(.tot, .hl, .pinrow, .sec, .node):not(:hover) td.pin { background: var(--zebra); }
 [data-style=glass] .tv:not(.sx) tr:hover td, [data-style=glass] .tv.sx tr:hover td:not(.pin) { background: var(--tint-2); }
 [data-style=glass] .tv:not(.sx) tr:is(.sec, .sec:hover, .rg-sec) td { background: var(--tint-1); }
 [data-style=glass] .tv:not(.sx) tr:is(.hl, .tot) :is(td, td.pin) { background: var(--tint-on); }
 [data-style=glass] .tv:not(.sx) tr.pinrow:not(.pin-one) td.pin { background: var(--tint-2); }
-[data-style=glass] .tv.sx tr:is(.hl, .tot, .pinrow) td.pin { background: #30465a; }
+[data-style=glass] .tv.sx tr:is(.hl, .tot, .pinrow) td.pin { background: var(--pin-hl); }
 [data-style=glass] .tv tr.pinrow.pin-one.pin-one td { background: var(--stick-head); }     /* a single summary row stays at the foot: rows always pass under it */
 /* news: the two columns stand apart by space; moves sit in a dark well, so red and green keep 4.5 on any strip of the sky */
 [data-style=glass] .news-sections { column-rule: 0; column-gap: 12px; }
@@ -168,18 +163,18 @@
 [data-style=glass] .ai-starter-btn { background: var(--tint-2); border-color: var(--divider); }
 [data-style=glass] .ai-msg.bot { background: none; border: 0; border-left: 2px solid var(--divider); border-radius: 0; }
 /* the docked AI drawer is one more region of the pane, a shade deeper */
-[data-style=glass] #ai-drawer { background: linear-gradient(90deg, transparent, #0c11154d 28px) border-box; border-left-color: transparent; }
+[data-style=glass] #ai-drawer { background: linear-gradient(90deg, transparent, var(--drawer-fill) 28px) border-box; border-left-color: transparent; }
 /* overlays: thicker glass */
-[data-style=glass] :is(.modal, .pop, #chat-drawer) { background: var(--shine), var(--sheet-fill); border: 1px solid #d2e8ff42; border-top-color: #e3f4ff80; box-shadow: var(--rim), var(--sheet); }
+[data-style=glass] :is(.modal, .pop, #chat-drawer) { background: var(--shine), var(--sheet-fill); border: 1px solid var(--c-line); border-top-color: var(--sheet-top); box-shadow: var(--rim), var(--sheet); }
 [data-style=glass] :is(.modal, .pop, #chat-drawer) { -webkit-backdrop-filter: blur(14px); backdrop-filter: var(--lens, blur(8px)) blur(6px); }
-@media (max-width: 680px) { [data-style=glass] #ai-drawer { background: #171e23; } }
+@media (max-width: 680px) { [data-style=glass] #ai-drawer { background: var(--solid); } }
 [data-style=glass] #ai-ws.sb-overlay .ai-sb { position: absolute; background: var(--shine), var(--sheet-fill); }
 
 /* ===== asked for less: no see-through, more contrast, no motion ===== */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   [data-style=glass] :is(#app, .ai-ws) { background: var(--page); }
-  [data-style=glass] #command-stack.scrolled::before { background: #13171a; opacity: 1; }
+  [data-style=glass] #command-stack.scrolled::before { background: var(--page); opacity: 1; }
   [data-style=glass] :is(#command-stack.scrolled, .modal, .pop, #chat-drawer) { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-style=glass] :is(.modal, .pop, #chat-drawer, #ai-ws.sb-overlay .ai-sb) { background: #191f24; }
+  [data-style=glass] :is(.modal, .pop, #chat-drawer, #ai-ws.sb-overlay .ai-sb) { background: var(--solid); }
 }
 @media (prefers-reduced-motion: reduce) { [data-style] *, [data-style] ::before, [data-style] ::after { transition: none !important; } }

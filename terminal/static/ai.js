@@ -1403,7 +1403,7 @@
       preview.textContent = "";
       var ws = A.ws, n = ws ? (ws.items || []).length : 0;
       preview.appendChild(connPill);
-      preview.appendChild(el("span", { class: "ai-preview-count" }, ws ? n + " item" + (n === 1 ? "" : "s") + " · " + cardsOf(ws) + " / " + limits().cards + " live cards" : "New desk"));
+      preview.appendChild(el("span", { class: "ai-preview-count" }, ws ? n + " item" + (n === 1 ? "" : "s") + " · " + cardsOf(ws) + " / " + limits().cards + " live cards" : ""));
       preview.appendChild(el("button", { class: "btn jump", type: "button", title: "Open this desk in the full Agent Workspace", icon: "expand", onclick: function () { openWorkspace(A.wsId); } }, "Agent Workspace"));
     }
     var grip = el("div", { class: "ai-grip-dock", title: "Drag to resize" });

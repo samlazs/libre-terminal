@@ -453,9 +453,11 @@ window.T.gotoCommands = function (page) {
     var el = T.el;
     function sec(title, rows) {          // r[1]: text, a node, or a list of text and nodes
       return el("div", { class: "help-sec" }, [el("h3", null, title)].concat(rows.map(function (r) {
-        return el("div", { class: "help-row" }, [el("span", { class: "help-k" }, r[0]), el("span", null, Array.isArray(r[1]) ? r[1] : [r[1]])]);
+        return el("div", { class: "help-row" }, [el("span", { class: "help-k" }, title === "Keyboard" ? keys(r[0]) : r[0]), el("span", null, Array.isArray(r[1]) ? r[1] : [r[1]])]);
       })));
     }
+    /** "/ or Ctrl+G": every key as a key cap, the words between them as words */
+    function keys(text) { return text.split(/( or |\+| +)/).filter(Boolean).map(function (p) { return /^( or |\+| +)$/.test(p) ? p : el("kbd", null, p); }); }
     function link(href, text) { return el("a", { class: "help-link", href: href, target: "_blank", rel: "noopener" }, text); }
     var box = el("div", { class: "modal help-box" }, [
       T.modalTitle((T.product || "Libre Terminal") + (T.version ? " v" + T.version : "") + ": quick guide", function () { m.close(); }),

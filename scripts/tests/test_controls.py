@@ -1,0 +1,132 @@
+"""One control system in the two looks (kit.css, tokens.css). Three checks: the style sheets hold no value outside tokens.css;
+every kind of button the scripts can make, put into every place of the page, takes a size, corner and weight of the system; and
+on the running page everything that can be pressed is 24 px or more and has a name."""
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from _browser import browser_error, find_browser
+from _common import ROOT, check, done, make_tmp_dir
+
+STATIC = ROOT / "terminal" / "static"
+SHEETS = ("app.css", "tokens.css", "glass.css", "kit.css")
+text = {name: re.sub(r"/\*.*?\*/", "", (STATIC / name).read_text(encoding="utf-8"), flags=re.S) for name in SHEETS}
+SIZES = {"cap": 11, "sm": 12, "body": 13, "title": 14, "page": 17, "show": 22}
+
+# ---- the values of the system stand in one place
+tokens = text["tokens.css"]
+check(dict((k, int(v)) for k, v in re.findall(r"--t-([\w-]+):\s*(\d+)px", tokens)) == SIZES, "six text sizes")
+check(sorted(set(re.findall(r"--(r-[\w-]+|c-r|radius):", tokens))) == ["c-r", "r-full", "r-s", "r-sheet", "radius"], "five corners: mark, control, card, dialog, round")
+for name in ("app.css", "glass.css", "kit.css"):
+    sheet = text[name]
+    odd = [v for v in re.findall(r"font-size:\s*([^;}]+)", sheet) if not re.fullmatch(r"var\(--(t-(?:%s)|c-f)\)|inherit" % "|".join(SIZES), v.strip())]
+    odd += [v for v in re.findall(r"[\s;{]font:\s*([^;}]+)", sheet) if not re.match(r"inherit|(\d{3} )?var\(--(t-|c-f)", v.strip())]
+    check(not odd, f"{name}: every text size is one of the six: {odd[:4]}")
+    odd = [v for v in re.findall(r"border-(?:[a-z]+-)*radius:\s*([^;}]+)", sheet) if re.sub(r"var\(--(r-s|c-r|radius|r-sheet|r-full)\)|\b0\b|\s", "", v)]
+    check(not odd, f"{name}: every corner is one of the five: {odd[:4]}")
+    plain = re.sub(r"\[[^\]]*\]|url\([^)]*\)", "", re.sub(r"([^{};]*)\{", lambda m: "{" if ":" not in m[1] or "#" in m[1] else m[0], sheet))
+    odd = re.findall(r":[^;{}]*?(#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?)\([^)]*\))", plain)
+    check(not odd, f"{name}: every colour has a name in tokens.css: {odd[:4]}")
+
+# ---- a control shows a word or an icon of the repository's own set, never a typed sign
+SIGN = "✕×⋯↻⚙⤢⤓✎▾▸▴‹›＋☰⧉★☆✓⌕🗑"
+kinds = {"", "btn", "icon-btn"}
+for file in sorted(STATIC.glob("*.js")):
+    code = file.read_text(encoding="utf-8")
+    odd = re.findall(r'(?:el\("button"[^\n]{0,400}?|\bbtn\()"([' + SIGN + r'][^"\n]*|[^"\n]* [' + SIGN + r'])"\s*[,)\]]', code)
+    check(not odd, f"{file.name}: no typed sign on a button: {odd[:4]}")
+    for found in re.findall(r'el\("button",\s*\{[^{}]*?class:\s*"([^"]*)"|el\("button",\s*"([^"]*)"|\bbtn\([^,()]*,\s*"([^"]*)"', code):
+        kinds.add("".join(found).replace("hidden", "").strip())
+check(len(kinds) > 90, f"the kinds of button were read from the scripts ({len(kinds)})")
+icons = set(re.findall(r'^\s*"?([\w-]+)"?:\s*[\'"]<', (STATIC / "md.js").read_text(encoding="utf-8"), flags=re.M))
+rows = re.search(r"button:where\(:not\(([^)]*)\)\)", text["kit.css"])
+content = [c.strip().lstrip(".") for c in rows[1].split(",")]        # content that can be pressed: a tile, a list line, a word in a sentence
+
+browser = find_browser()
+if not browser:
+    print("test_controls: skipped: Microsoft Edge / Chrome not found (set TERMINAL_TEST_BROWSER to run it)")
+    print("test_controls: 0 checks passed")
+    sys.exit(0)     # lt-allow: as in every browser suite, only outside strict runs; --strict fails when the browser is missing
+
+# ---- every kind of button in every place
+PLACES = {"card head": '<div class="w"><div class="w-head"><div class="w-tools">%s</div></div></div>', "card strip": '<div class="w"><div class="w-strip">%s</div></div>',
+          "card body": '<div class="w"><div class="w-body">%s</div></div>', "top bar": '<div id="topbar">%s</div>', "tabs": '<div id="tabs" class="tabs">%s</div>',
+          "sidebar": '<div id="sidebar">%s</div>', "dialog": '<div class="modal">%s</div>', "menu": '<div class="pop">%s</div>',
+          "AI drawer": '<div id="ai-drawer">%s</div>', "chat": '<div id="chat-drawer">%s</div>', "agent bar": '<div class="ai-ws"><div class="ai-ws-bar">%s</div></div>'}
+FIELDS = '<input type="text" value="Word"><input type="search" value="Word"><input type="number" value="1"><input type="date"><select><option>Word</option></select>'
+buttons = "".join(f'<button class="{kind}" data-kind="{kind}">Word</button><button class="{kind}" data-kind="{kind}" disabled>Word</button>' for kind in sorted(kinds))
+page = "".join(f'<section data-place="{name}">{place % (buttons + FIELDS)}</section>' for name, place in PLACES.items())
+script = """
+var out = [];
+["pro", "glass"].forEach(function (look) {
+  document.documentElement.dataset.style = look;
+  document.querySelectorAll("section").forEach(function (s) {
+    s.querySelectorAll("button, input, select").forEach(function (b) {
+      var c = getComputedStyle(b), r = b.getBoundingClientRect(), more = parseFloat(getComputedStyle(b, "::after").top) || 0;
+      if (c.display === "none") return;
+      out.push([look, s.dataset.place, b.dataset.kind == null ? "field " + b.type : b.dataset.kind, r.height, r.width, more < 0 ? -2 * more : 0, c.fontSize, c.borderTopLeftRadius, c.fontWeight, c.opacity, c.fontFamily.slice(0, 12), b.disabled]);
+    });
+  });
+});
+document.getElementById("out").textContent = JSON.stringify(out);
+"""
+css = "\n".join((STATIC / name).read_text(encoding="utf-8") for name in SHEETS)
+loose = "section * { visibility: visible !important; } .w, #sidebar, .modal, .pop, #ai-drawer, #chat-drawer, .ai-ws { position: static !important; width: 4000px !important; height: auto !important; max-height: none !important; }"
+tmp = make_tmp_dir("controls-")
+(tmp / "page.html").write_text(f"<!doctype html><html><head><meta charset='utf-8'><style>{css}\n{loose}</style></head><body>{page}<pre id='out'>none</pre><script>{script}</script></body></html>", encoding="utf-8")
+profile = tempfile.mkdtemp(prefix="terminal-edge-")
+cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", f"--user-data-dir={profile}", "--dump-dom", (tmp / "page.html").as_uri()]
+try:
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+finally:
+    shutil.rmtree(profile, ignore_errors=True)
+m = re.search(r"<pre id=\"out\">([^<]*)</pre>", r.stdout or "")
+check(m is not None and m.group(1) != "none", "the browser read the buttons: " + (m.group(1)[:80] if m else browser_error(r.stderr)))
+seen = json.loads(m.group(1))
+CORNERS = {"pro": {"0px", "4px", "5px", "6px", "999px"}, "glass": {"0px", "4px", "7px", "12px", "999px"}}
+for look in ("pro", "glass"):
+    for place in PLACES:
+        here = [s for s in seen if s[:2] == [look, place]]
+        check(len(here) > 150, f"{look}, {place}: the buttons were drawn ({len(here)})")
+        for what, wrong in (
+                ("text is one of the six sizes", [s for s in here if s[6] not in {f"{v}px" for v in SIZES.values()}]),
+                ("weight is 400, 500 or 600", [s for s in here if s[8] not in ("400", "500", "600")]),
+                ("corner is one of the five", [s for s in here if s[7] not in CORNERS[look]]),
+                ("height is 24, 26 or 28", [s for s in here if not set(s[2].split()) & set(content) and round(s[3], 2) not in (24, 26, 28)]),
+                ("24 px to press at least", [s for s in here if s[3] + s[5] < 24 and s[2] not in ("link-btn", "rg-btn", "comp-excl-btn", "chat-ticker", "news-n") and not s[2].startswith(("chat-inline-link", "chat-author"))]),
+                ("greyed by ink, not see-through", [s for s in here if s[11] and s[9] != "1"])):
+            check(not wrong, f"{look}, {place}: {what}: {[s[2:9] for s in wrong[:3]]}")
+
+# ---- the running page: everything that can be pressed has a name and room for a hand
+from _windows import run  # noqa: E402  (starts nothing by itself)
+
+CASES = r"""
+  const NAMELESS = b => !(b.getAttribute("aria-label") || b.textContent.trim() || b.title || (b.labels && b.labels.length) || b.getAttribute("aria-labelledby") || b.placeholder);
+  function sweep(t, where) {
+    const root = t.doc.querySelector("#pop-root .pop") || t.dialog() || t.doc.body;
+    const all = t.all('button, a[href], input, select, textarea, [role="button"], [tabindex="0"]', root).filter(b => { const r = b.getBoundingClientRect(); return r.width && r.height; });
+    assert(all.length > 1, where + ": only " + all.length);
+    const bad = all.filter(b => {
+      const r = b.getBoundingClientRect(), inText = b.matches("a[href], .link-btn, th *, td *, .tv *, [tabindex='0']:not(button)");
+      return NAMELESS(b) && !b.matches("[tabindex='0']:not(button, input, select)") || !inText && !b.matches("[type=checkbox], [type=radio]") && (r.width < 24 || r.height < 23.9);
+    });
+    assert(!bad.length, where + ": " + bad.slice(0, 4).map(b => b.outerHTML.slice(0, 120) + " " + Math.round(b.getBoundingClientRect().width) + "x" + Math.round(b.getBoundingClientRect().height)).join(" ; "));
+  }
+  for (const look of ["pro", "glass"]) await scenario("names and sizes, " + look, async () => {
+    const t = await page(); pages.push(t);
+    t.appearance.choose(look, false); await wait(30);
+    sweep(t, "page");
+    t.$("#btn-more").click(); await wait(20); sweep(t, "menu"); t.closePop();
+    t.$("#btn-add").click(); await wait(20); sweep(t, "Add widget"); t.press("Close", t.dialog());
+    t.$("#btn-help").click(); await wait(20); sweep(t, "Quick guide"); t.press("Close", t.dialog());
+    t.lists.editWatchlist("alpha"); await wait(20); sweep(t, "Watchlists"); t.press("Close", t.dialog());
+    t.$("#tabs .tab.active").dispatchEvent(new t.frame.contentWindow.MouseEvent("dblclick", {bubbles: true})); await wait(20); sweep(t, "Rename");
+  });
+"""
+report = run(CASES)
+check(report == "passed 2", "the running page in both looks: " + report[:900])
+done("test_controls")

@@ -1234,10 +1234,10 @@ window.T = window.T || {};
     var rb = el("div", "chat-replybar hidden");
     refs.replyLabel = el("span", "", "");
     rb.appendChild(refs.replyLabel);
-    rb.appendChild(btn("×", "icon-btn", function () {
+    rb.appendChild(T.setIcon(btn("", "icon-btn", function () {
       if (C.editing) { C.editing = ""; C.draft = ""; if (refs.input) refs.input.value = ""; }
       C.replyTo = ""; updateCompose();
-    }, "Cancel"));
+    }, "Cancel"), "close"));
     c.appendChild(rb);
     var menu = el("div", "chat-mention-menu hidden");
     menu.setAttribute("role", "listbox");
@@ -1708,7 +1708,7 @@ window.T = window.T || {};
     if (C.card) {
       var pill = el("span", "chat-attach");
       pill.appendChild(el("span", "chat-attach-label", C.card.label + (C.card.ticker ? " ($" + C.card.ticker + ")" : "")));
-      pill.appendChild(btn("×", "icon-btn chat-attach-x", function () { C.card = null; paintAttach(); }, "Remove the card"));
+      pill.appendChild(T.setIcon(btn("", "icon-btn chat-attach-x", function () { C.card = null; paintAttach(); }, "Remove the card"), "close"));
       box.appendChild(pill);
     }
     var sh = C.picking ? shareable() : null;

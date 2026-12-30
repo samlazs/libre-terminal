@@ -68,6 +68,7 @@ test_comps_stats 31 31 31
 test_congress_store 30 30 30
 test_congress_views 153 153 153
 test_contract 1453 1453 1453
+test_controls 193 193 193 browser browser
 test_cot_engine 131 131 131
 test_cot_semiweekly 86 86 86
 test_country_monitor 75 75 75
@@ -128,7 +129,7 @@ test_launcher_server 194 191 191
 test_legend_change 9 9 9 browser browser
 test_links 32 32 32
 test_logs 14 12 12
-test_look 369 369 369
+test_look 370 370 370
 test_look_tables 25 25 25 browser browser
 test_low 39 39 39
 test_manual_refresh 21 21 21

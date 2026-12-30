@@ -851,19 +851,19 @@
     function control(p, v) {
       var label = p.label || pretty(p.paramName);
       var wrap = el("div", { class: "p" + (p.optional === false ? " req" : ""), "data-param": p.paramName, title: p.description || label });
-      var lab = el("label", null, label);
+      var lab = el("label", { id: "p-" + item.uid + "-" + p.paramName }, label);
       var c;
       if (p.type === "tabs" && p.options) {
-        c = el("div", { class: "ptabs" });
+        c = el("div", { class: "ptabs", role: "group", "aria-label": label });
         p.options.forEach(function (o) {
-          c.appendChild(el("button", { type: "button", class: String(o.value) === String(v) ? "on" : "", onclick: function () { setParam(p, o.value); } }, o.label));
+          c.appendChild(el("button", { type: "button", class: String(o.value) === String(v) ? "on" : "", "aria-pressed": String(String(o.value) === String(v)), onclick: function () { setParam(p, o.value); } }, o.label));
         });
         wrap.appendChild(c);
         return wrap;
       }
       if (p.type === "boolean") {
         c = el("input", { type: "checkbox", onchange: function () { setParam(p, c.checked); } });
-        c.checked = v === true || v === "true";
+        c.checked = v === true || v === "true"; c.setAttribute("aria-labelledby", lab.id);
         wrap.appendChild(c); wrap.appendChild(lab);
         return wrap;
       }
@@ -909,11 +909,13 @@
           onchange: function () { setParam(p, c.value === "" ? null : c.value); },
           onkeydown: function (e) { if (e.key === "Enter") c.blur(); } });
       }
+      if (c.tagName === "BUTTON" && !c.id) c.id = lab.id + "-v";                // a dropdown says its label, then its value
+      c.setAttribute("aria-labelledby", lab.id + (c.id ? " " + c.id : ""));
       wrap.appendChild(c);
       return wrap;
     }
     var TF_LABELS = { level: "Level", yoy: "YoY %", index: "Indexed", seasonal: "Seasonal" };
-    function chip(label, on, fn, tip) { return el("button", { type: "button", class: on ? "on" : "", title: tip || label, onclick: fn }, label); }
+    function chip(label, on, fn, tip) { return el("button", { type: "button", class: on ? "on" : "", "aria-pressed": String(!!on), title: tip || label, onclick: fn }, label); }
     function drawStrip() {
       strip.textContent = "";
       if (research) {
@@ -1062,7 +1064,7 @@
       var chartShown = plotNode && ((def.type === "chart" && item.view !== "table") || item.view === "chart");
       if (chartShown) {
         out.push({ label: "Download chart (PNG)", onClick: function () { T.exportPNG(plotNode, name, T.fileName(name, "png"), srcLine, { attribution: attrOn }); } });
-        out.push({ label: (attrOn ? "✓ " : "") + "Include Libre Terminal footer", onClick: function () {
+        out.push({ label: "Include Libre Terminal footer", on: attrOn, onClick: function () {
           if (T.setPngAttribution) T.setPngAttribution(!attrOn);
           T.toast(!attrOn ? "Chart PNG footer enabled" : "Chart PNG footer hidden");
         } });

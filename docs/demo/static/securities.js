@@ -275,8 +275,9 @@
     } };
   }
   function dialog(title, parts, foot, onClose) {
-    var box = el("div", { class: "modal le", style: { width: "min(560px, 94vw)" } }, [el("div", { class: "modal-head" }, [title].concat(parts.head)), parts.body, el("div", { class: "le-foot" }, foot)]);
-    return T.modal(box, onClose);
+    var box = el("div", { class: "modal le", style: { width: "min(560px, 94vw)" } }, [T.modalTitle(title, function () { m.close(); }), el("div", { class: "modal-head" }, parts.head), parts.body, el("div", { class: "le-foot" }, foot)]);
+    var m = T.modal(box, onClose);
+    return m;
   }
   function ask(label, value, ok) {
     if (T.ask) return T.ask(label, value, ok);
@@ -330,7 +331,7 @@
       state.checkpoints[id] = { reviewed_at_utc: started, reviewed_symbols: symbols.filter(function (s) { return checked.has(s); }) };
       save(); modal.close();
     } }, "Mark reviewed");
-    var modal = dialog(el("b", null, "SEC 8-K review · " + list.name), {
+    var modal = dialog("SEC 8-K review · " + list.name, {
       head: [el("div", { class: "muted small" }, previous ? "Last reviewed " + previous.reviewed_at_utc : "No previous review")],
       body: body
     }, [status, mark, el("button", { class: "btn", type: "button", onclick: function () { modal.close(); } }, "Close")],
@@ -475,7 +476,7 @@
     }
     document.addEventListener("saved-work", again);
     paintBar();
-    m = dialog(el("b", null, "Watchlists"), { head: [pickBox, ed.input], body: ed.rows },
+    m = dialog("Watchlists", { head: [pickBox, ed.input], body: ed.rows },
       [el("span", { class: "muted small" }, "Click a name to chart it, a ticker to open it."), el("button", { class: "btn primary", type: "button", onclick: async function () {
         if (!ed.input.disabled && await T.writer.settled()) m.close();
       } }, "Done")],
@@ -503,7 +504,7 @@
       save(); dirty = true; paintNote();
     }, "No peers. Add some above.");
     paintNote();
-    m = dialog(el("b", null, "Peers of " + sym), { head: [note, ed.input], body: ed.rows },
+    m = dialog("Peers of " + sym, { head: [note, ed.input], body: ed.rows },
       [el("button", { class: "btn", type: "button", onclick: function () { if (st() !== owner) return T.toast(T.stateWords.stale); if (st().peers) delete st().peers[sym]; save(); dirty = true; paintNote(); ed.paint(); } }, "Reset to automatic"),
        el("button", { class: "btn primary", type: "button", onclick: function () { m.close(); } }, "Done")],
       function () { if (dirty) T.lists.changed(); if (onDone) onDone(); });

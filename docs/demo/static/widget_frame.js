@@ -376,6 +376,24 @@
     var rz = el("div", { class: "w-resize", title: "Resize" });
     var newsBar = def.type === "newsfeed" ? el("div", { class: "news-wl" }) : null;      // beside the body, so an empty or failed answer keeps it
     node.appendChild(head); node.appendChild(strip); node.appendChild(pbar); if (newsBar) node.appendChild(newsBar); node.appendChild(body); node.appendChild(foot); node.appendChild(rz);
+    /** The choices of a card stand beside its name where title, source, choices and tools fit in one row: both rows of them, or the first alone. */
+    function placeChoices() {
+      var at = document.activeElement;
+      var need = 40 + title.scrollWidth + tools.offsetWidth, f = tools.querySelector(".w-filter"), r = document.createRange();
+      if (f) need += Math.max(0, 104 - f.offsetWidth);                       // an opened row filter must not push the choices about
+      r.selectNodeContents(sub); need += r.getBoundingClientRect().width;
+      var fits = [strip, pbar].map(function (row) {
+        [].forEach.call(row.children, function (k) { need += k.offsetWidth ? k.offsetWidth + 8 : 0; });
+        return !card.narrowNow && need <= head.clientWidth;
+      });
+      if (fits[0] === (strip.parentNode === head) && fits[1] === (pbar.parentNode === head)) return;
+      var had = strip.contains(at) || pbar.contains(at) ? at : null;
+      if (had && had.matches("input[type=text], input:not([type])")) { had.addEventListener("blur", placeChoices, { once: true }); return; }      // not under a hand that types
+      [strip, pbar].forEach(function (row, i) { if (fits[i]) head.insertBefore(row, tools); else node.insertBefore(row, newsBar || body); });
+      if (had) had.focus({ preventScroll: true });
+    }
+    var seating = 0, seat = new ResizeObserver(function () { cancelAnimationFrame(seating); seating = requestAnimationFrame(placeChoices); });     // the next frame: it changes what is observed
+    [head, strip, pbar, title, tools].forEach(function (n) { seat.observe(n); });
 
     function message(kind, text, hint, reason) {
       clearBody();
@@ -472,10 +490,10 @@
     function fitTools() {
       moreItems = [];
       headButtons.forEach(function (b) { b.classList.remove("hidden"); });
-      var head = tools.parentNode;
+      var head = tools.parentNode, name = head && head.querySelector(".w-title");
       if (!card.narrowNow || !head) return;
       headButtons.forEach(function (b) {
-        if (head.scrollWidth <= head.clientWidth) return;
+        if (head.scrollWidth <= head.clientWidth && name.scrollWidth <= name.clientWidth) return;      // the name of a card is worth more than its second-rank tools
         b.classList.add("hidden");
         if (!b.classList.contains("w-ai-tag")) moreItems.push({ label: b.textContent || b.getAttribute("aria-label"), onClick: function () { b.click(); } });
       });
@@ -607,6 +625,7 @@
       }, false, "more");
       tools.appendChild(moreBtn);
       headButtons = [].filter.call(tools.querySelectorAll("button"), function (b) { return b !== moreBtn && b !== reloadBtn; });
+      headButtons.sort(function (a, b) { return !!a.textContent - !!b.textContent; });      // what every card has goes first, a tool with a word (Edit, Peers) last
       fitTools();
     }
 
