@@ -74,6 +74,7 @@ COUNTRY_ALIASES = {
 # Showcase targets: (pack_name, dash_id, tab_id, param_overrides_list)
 SHOWCASE_SPECS = [
     ("markets", "d:markets", "overview", [{}]),
+    ("markets", "d:markets", "chart", [{}]),
     ("company-aapl", "d:eq-company", "overview", [{"symbol": "AAPL"}]),
     ("company-aapl", "d:eq-company", "estimates", [{"symbol": "AAPL"}]),
     ("company-aapl", "d:eq-company", "price-peers", [{"symbol": "AAPL"}]),
@@ -458,8 +459,8 @@ def _demo_dashboards(raw_dashboards: dict) -> dict:
             _credit_showcase(d)
         for t in d.get("tabs") or []:
             tid = t.get("id")
-            in_showcase = (did, tid) in SHOWCASE_TABS
-            if in_showcase:
+            if (did, tid) in SHOWCASE_TABS:
+                t["demo"] = True
                 # Fill the news slot with its neighbour, preserving the rest of the grid.
                 for news in [it for it in t["items"] if it["widgetId"] == "x_news"]:
                     t["items"].remove(news)
@@ -469,6 +470,22 @@ def _demo_dashboards(raw_dashboards: dict) -> dict:
                     else:
                         below = next(it for it in t["items"] if it["x"] == news["x"] and it["y"] == news["y"] + news["h"])
                         below.update(y=news["y"], h=below["h"] + news["h"])
+            if (did, tid) == ("d:markets", "chart"):
+                # The price chart, watchlist and US board already have exact matches in Overview.
+                t["items"] = [it for it in t["items"] if it["widgetId"] in ("yfinance_tv_widget_obb", "x_watchlist")
+                              or (it["widgetId"] == "x_chart" and not it["params"].get("compare"))
+                              or it["params"].get("preset") == "us_equity"]
+                for it in t["items"]:
+                    if it["widgetId"] == "x_board":
+                        it.update(x=28, y=18, w=12, h=16)
+                    else:
+                        it["h"] = 18 if it["widgetId"] == "x_watchlist" else 34
+            if (did, tid) == ("d:eq-company", "price-peers"):
+                # The live asset iframe has no frozen response. Give price history its row.
+                t["items"] = [it for it in t["items"] if it["widgetId"] != "yfinance_asset_info_obb"]
+                for it in t["items"]:
+                    if it["widgetId"] == "equity_price_historical_yfinance_obb":
+                        it.update(x=0, w=40)
             for it in t.get("items") or []:
                 if it.get("widgetId") == "yfinance_tv_widget_obb":
                     it["widgetId"] = "x_chart"
@@ -780,6 +797,9 @@ def main(argv=None) -> int:
     sizes: dict[str, int] = {}
     sizes["config.json"] = _write_lf_json(DATA_DST / "config.json", demo_cfg)
     sizes["dashboards.json"] = _write_lf_json(DATA_DST / "dashboards.json", demo_dash)
+    # This desktop tooltip compares a Fed series to an index outside the preview.
+    if "x_credit_cycle" in wx:
+        wx["x_credit_cycle"].pop("description", None)
     sizes["widgets-x.json"] = _write_lf_json(DATA_DST / "widgets-x.json", wx)
     sizes["widgets-v5.json"] = _write_lf_json(DATA_DST / "widgets-v5.json", slim_v5)
 
