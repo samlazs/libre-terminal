@@ -359,14 +359,18 @@
     var msg = (j && j.error && j.error.message) || (j && typeof j.detail === "string" && j.detail) || ("HTTP " + r.status);
     var e = new Error(String(msg)); e.status = r.status; return e;
   }
+  /** The JSON of an answer, {} when it is not JSON; a body that timed out or broke off stays a failure. */
+  function bodyJSON(r) {
+    return r.json().catch(function (e) { if (r.ok && e && e.name !== "SyntaxError") throw e; return {}; });
+  }
   function getJSON(url) {
     return T.request(url, { timeout: 30000 }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw apiErr(r, j); return j || {}; });
+      return bodyJSON(r).then(function (j) { if (!r.ok) throw apiErr(r, j); return j || {}; });
     });
   }
   function postJSON(url, body, ms) {
     return T.request(url, { method: "POST", timeout: ms == null ? 30000 : ms, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
-      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw apiErr(r, j); return j || {}; }); });
+      .then(function (r) { return bodyJSON(r).then(function (j) { if (!r.ok) throw apiErr(r, j); return j || {}; }); });
   }
   function errText(e) { return String(e && e.message || e || "Something went wrong").slice(0, 300); }
 

@@ -28,6 +28,8 @@ if not browser:
 import server  # noqa: E402
 import local_paths  # noqa: E402
 
+server.start_state.SEED = local_paths.LOCAL / "no-bundled-set"        # the checks bring their own dashboards: the page starts without any
+
 local_paths.ensure()
 STATIC = ROOT / "terminal" / "static"
 CHECKS = (ROOT / "scripts" / "tests" / "frontend_checks.js").read_text(encoding="utf-8")

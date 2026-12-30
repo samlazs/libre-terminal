@@ -643,6 +643,8 @@ window.__fcPromise = (async function (T) {
     var own = T.classifyKind("upstream", "Yahoo Finance has no bid/ask quotes for SPX right now, so strategies cannot be priced.", { source: "Cboe", userMessage: true }, {});
     ok(own.cls === "message" && /no bid\/ask quotes/.test(own.text), "a view's own clean explanation is shown as is");
     ok(T.classifyKind("timeout", "V5 is slow to answer the first request for this dataset. It keeps loading in the background", {}, {}).cls === "slow", "slow first request keeps its auto-retry class");
+    var wait = T.classifyKind("timeout", "The data service is starting; this card keeps loading in the background.", { source: "Yahoo Finance", userMessage: true }, { userMessage: true });
+    ok(wait.cls === "slow" && wait.text === "The data service is starting." && !/Yahoo/.test(wait.text + wait.hint), "a card that waits for the data service names it, not the source, and asks again by itself");
     ok(T.cleanMessage("Traceback (most recent call last)") === null && T.cleanMessage("x (HTTPError 503)") === "x", "cleanMessage drops technical tails or refuses");
   })();
 

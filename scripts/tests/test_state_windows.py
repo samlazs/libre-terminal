@@ -26,9 +26,12 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   }
   const read = async () => (await fetch("/api/state")).json();
   const early = await page();
-  early.setPngAttribution(false);
-  assert(early.S.dashboardsShown === "earlier" && !await early.writer.flush() && (await read())._rev === 2,
-         "earlier page saved after service reported built");
+  assert(early.S.dashboardsShown === "earlier", "the first page got the set before");
+  early.S.cur.tabs[0].name = "Early name";
+  early.touch();
+  for (let i = 0; i < 300 && (early.S.dashboardsShown !== "built" || early.writer.pending()); ++i) await new Promise(r => setTimeout(r, 10));
+  assert(early.S.dashboardsShown === "built" && early.S.cur.tabs[0].name === "Early name" && (await read())._rev === 3 &&
+         JSON.stringify((await read()).dashboards["d:markets"]).includes("Early name"), "the built set is taken, then the change is saved");
   early.writer.close();
   document.querySelector("iframe").remove();
   const a = await page();
@@ -422,6 +425,7 @@ class Handler(server.Handler):
         return super().do_POST()
 
     def do_PUT(self):
+        self.server.sets.add(self.headers.get("X-Dashboards"))
         if self.headers.get("X-State-Action") == "import":
             self.rfile.read(int(self.headers["Content-Length"]))
             self.server.rejected += 1
@@ -461,6 +465,7 @@ server.STATE_FILE.write_text(json.dumps({
 srv = browser_server(server.ThreadingHTTPServer, Handler)
 srv.phase = "earlier"
 srv.rejected = 0
+srv.sets = set()
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 try:
     result = subprocess.run([find_browser(), "--headless=new", "--disable-gpu", "--disable-extensions",
@@ -473,6 +478,7 @@ finally:
     srv.server_close()
 title = re.search(r"<title>(.*?)</title>", result.stdout.decode(errors="replace"), re.S)
 check(title and title[1] == "passed", title[1] if title else "missing browser report")
+check("built" in srv.sets and "earlier" not in srv.sets, f"every save came from the built set ({srv.sets})")
 check(srv.rejected == 1, "one rejected import, never retried")
 print("CASE windows")
 done("test_state_windows")

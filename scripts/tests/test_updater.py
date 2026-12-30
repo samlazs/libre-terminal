@@ -907,7 +907,21 @@ try:
         launcher.updater.prompt_user_update = lambda *_a, **_kw: "disable"
         dis_calls: list[bool] = []
         launcher.updater.set_update_check_disabled = lambda val, *_a: dis_calls.append(val)
-        check(launcher._maybe_update_on_start(types.SimpleNamespace(no_update=False)) is None and dis_calls == [True],
+        asked_gh = threading.Event()
+        found = launcher.updater.check_for_update
+        launcher.updater.check_for_update = lambda **kw: (time.sleep(1.5), found(**kw), asked_gh.set())[1]
+        seen_file = launcher.RUN / launcher.UPDATE_SEEN
+        seen_file.unlink(missing_ok=True)
+        t_upd = time.monotonic()
+        check(launcher._maybe_update_on_start(types.SimpleNamespace(no_update=False)) is None and time.monotonic() - t_upd < 1 and dis_calls == [],
+              "a slow answer from GitHub does not hold the start back, and nothing is asked in the middle of it")
+        end_upd = time.monotonic() + 10
+        while time.monotonic() < end_upd and not (asked_gh.is_set() and seen_file.exists()):
+            time.sleep(0.05)
+        launcher.updater.check_for_update = lambda **_kw: net_calls.__setitem__(0, net_calls[0] + 1) or None
+        check(seen_file.exists() and launcher._update_seen("another version than it was found for") is None and not seen_file.exists(), "what was found is forgotten once another version is installed")
+        seen_file.write_text(json.dumps({"for": launcher.updater.installed_version(launcher.ROOT), "release": {"version": "9.9.9", "url": "", "body": "- Fix"}}), encoding="utf-8")
+        check(launcher._maybe_update_on_start(types.SimpleNamespace(no_update=False)) is None and dis_calls == [True] and net_calls[0] == 0,
               "choosing 'disable' at startup prompt persists disabled preference and launches")
 
     h_upd = subprocess.run([sys.executable, str(ROOT / "scripts" / "launcher.py"), "update", "--help"], capture_output=True, text=True, timeout=15)

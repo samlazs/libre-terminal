@@ -4,7 +4,6 @@
   var words = T.stateWords = {
     undo: "Undo: deleted ", away: "This was deleted in another window meanwhile.", discard: "Discard your changes to ", reset: "Reset", del: "Delete",
     remove: "Delete ", snapshots: "Restore saved work…", copy: " (restored copy)",
-    waiting: "Not saved. Reopen when dashboards are ready.",
     saving: "Saving", saved: "Saved", retry: "Not saved, retrying", failed: "Not saved", again: "Retry",
     undecided: "Both windows changed the same thing. Your edit is still here: choose which one to keep.",
     other: "This is another copy of the app. Reload.",
@@ -17,12 +16,31 @@
     blocked: " cannot be used: another program or its rights block it. Close that program or allow writing to the file.",
     unreachable: "The app is not answering. Try again.",
     removed: "Already removed.", last: "This is your only list, so it stays.",
+    early: "The dashboards are still being prepared. Nothing was changed. Try again in a minute.",
+    unready: "The dashboards could not be prepared, so this is not possible now. Nothing was changed. Press Restart, at the top or in the ⋯ menu, then try again.",
     stale: "Saved work changed. Review again.", finish: "Finish saving first.",
     unmatched: "The layout version, card or list could not be matched safely. Keep the original file."
   };
   var copy = function (x) { return JSON.parse(JSON.stringify(x)); };
   var record = function (x) { return x && typeof x === "object" && !Array.isArray(x); };
   var same = function (a, b) { return a === b || JSON.stringify(a) === JSON.stringify(b); };
+  /** What saved work says about cards by their id. Card ids are places in a set of dashboards (start_state.BY_ID on the service). */
+  T.CARD_KEYS = ["v", "uidrev", "dashboards", "cardview", "srcsel", "viewsel", "colsel", "libsel"];
+  /** Comparable text of it: the order of the keys says nothing, and an empty entry is none. */
+  T.cardText = function (doc) {
+    function bare(x) {
+      if (!record(x)) return x;
+      var out = {};
+      Object.keys(x).sort().forEach(function (k) {
+        var y = bare(x[k]);
+        if (!(y == null || (typeof y === "object" && !Object.keys(y).length))) out[k] = y;
+      });
+      return out;
+    }
+    var out = { pins: (doc.private || {}).wlsel };
+    T.CARD_KEYS.concat("x").forEach(function (k) { out[k] = doc[k]; });
+    return JSON.stringify(bare(out));
+  };
   T.newStateId = function () {
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, "0"); }).join("");
   };
@@ -80,18 +98,24 @@
     function status(key, detail) {
       why = detail || "";
       signal.textContent = words[key];
-      signal.className = /^(waiting|retry|failed)$/.test(key) ? "unsaved" : "muted small";
+      signal.className = /^(retry|failed)$/.test(key) ? "unsaved" : "muted small";
       if (api.problem) api.problem(detail);
       signal.setAttribute("role", "status");
       if (key === "retry" || key === "failed") {
         var button = document.createElement("button");
-        button.className = "btn"; button.textContent = words.again; button.onclick = retryAction || function () { T.askNow(); flush(); };
+        button.className = "btn"; button.textContent = words.again; button.onclick = retryAction || function () { T.askNow(); if (api.look) api.look(); flush(); };
         if (!paused && !S.stateBroken) signal.append(" ", button);
         var download = button.cloneNode();
         download.textContent = words.draft;
         download.onclick = function () { api.download(JSON.parse(api.serialize())); };
         signal.append(" ", download);
       }
+      if (key === "retry" || key === "failed" && waiting) draft(); else if (key === "saved" && api.store) api.store(null);
+    }
+    /** What is not saved yet, for a reload of this tab. */
+    function draft() {
+      if (!api.store) return;
+      try { api.store({ token: token, base: base, doc: JSON.parse(api.serialize()) }); } catch (e) { /* the save itself reports it */ }   // lt-allow: this copy only helps a reload
     }
     function accepted(st, tag) {
       base = copy(st); token = tag; attempt = 0;
@@ -100,10 +124,27 @@
       if (api.saved) api.saved(st);
     }
     function schedule(ms) { stopTimer(); timer = setTimeout(flush, ms); }
-    function provisional() {
-      if (S.dashboardsShown === "built") return false;
-      status("waiting");
-      return true;
+    // Until the dashboards built on this computer are on the page, what is changed on cards stays here, shown like a save
+    // that waits for its file. Everything else is saved.
+    var waiting = false;
+    function provisional() { return S.dashboardsShown !== "built"; }
+    function early() { return !api.why || api.why().retry ? words.early : words.unready; }
+    function cardsWait(doc) { return provisional() && (!api.waits || api.waits(base, doc)); }
+    function sendable(doc) {
+      var out = copy(doc), pins = (base.private || {}).wlsel;
+      T.CARD_KEYS.concat("last").forEach(function (k) { if (base[k] === undefined) delete out[k]; else out[k] = copy(base[k]); });
+      out.private = out.private || {};
+      if (pins === undefined) delete out.private.wlsel; else out.private.wlsel = copy(pins);
+      Object.keys(out.groups || {}).forEach(function (id) { if (/^user:/.test(id) && !(out.dashboards || {})[id]) delete out.groups[id]; });
+      return JSON.parse(changesSince(base, out)).changes.length ? out : null;
+    }
+    /** All that can be saved now is saved. True when nothing waits. */
+    function hold(doc) {
+      dirty = waiting = cardsWait(doc);
+      if (!waiting) { status("saved"); return true; }
+      var why = api.why ? api.why() : { retry: true };
+      status(why.retry ? "retry" : "failed", why.detail);
+      return false;
     }
     // A closing page delivers at most 64 KB, so a document that may exceed it never waits for more edits.
     var large = false, LARGE = 50000;
@@ -113,8 +154,7 @@
     function mark() {
       if (S.stateBroken || !base || owner !== S.state) return;
       serial++; dirty = true; retryAction = null;
-      if (provisional()) return;
-      status(paused ? "failed" : "saving");
+      if (!waiting || paused) status(paused ? "failed" : "saving");
       if (active || paused) return;
       if (atOnce()) flush(); else schedule(60);
     }
@@ -192,7 +232,16 @@
     async function attemptOnce(exit) {
       var job, result;
       try {
-        job = special || uncertain || { id: T.newStateId(), body: api.serialize(), seq: serial, kind: "save", what: keeping, keep: !!keeping };
+        job = special || uncertain;
+        if (!job) {
+          var body = api.serialize(), kept = !provisional() && keeping;
+          if (provisional()) {
+            var part = sendable(JSON.parse(body));
+            if (!part) return hold(JSON.parse(body));
+            body = JSON.stringify(part);
+          } else if (waiting) { waiting = false; status("saving"); }
+          job = { id: T.newStateId(), body: body, seq: serial, kind: "save", what: kept, keep: !!kept };
+        }
         var documentSent = JSON.parse(job.body);
         if (!special) uncertain = job;
         result = await send(job, exit, documentSent);
@@ -216,7 +265,7 @@
         }
         if (job.keep && job.what === keeping) keeping = null;
         documentSent._rev = result.rev;
-        dirty = serial !== job.seq;
+        dirty = serial !== job.seq || (!special && cardsWait(JSON.parse(api.serialize())));
         if (dirty && (special || result.state)) {
           if (!special) base = documentSent;
           special = null;
@@ -224,7 +273,8 @@
         }
         accepted(result.state ? unpack(result.state) : documentSent, result.token);
         if (special || result.state) { adopt(copy(base), !special ? "sync" : /^(delete|undo)$/.test(special.kind) ? "own" : ""); special = null; }
-        if (dirty) schedule(0); else status("saved");
+        if (dirty && provisional()) return undefined;
+        if (dirty) schedule(0); else { waiting = false; status("saved"); }
         return true;
       } catch (err) {
         if (special) {
@@ -265,7 +315,6 @@
     function flush(exit) {
       if (active) return active;
       if (paused || S.stateBroken || (!dirty && !special)) return Promise.resolve(!dirty && !special);
-      if (provisional()) return Promise.resolve(false);
       stopTimer();
       active = Promise.resolve().then(function () { return run(exit === true); });
       return active;
@@ -303,7 +352,8 @@
       if (active) await active;
       if (dirty) await settled();
       if (paused || S.stateBroken) return paused || words.unreadable;
-      if (dirty || active || provisional()) return why || words.finish;
+      if (provisional()) return early();
+      if (dirty || active) return why || words.finish;
       return !token || await refresh() === true ? "" : paused || why || words.finish;
     }
     /** A refused action was cancelled or is moot, and nothing is waiting to be saved. */
@@ -342,10 +392,14 @@
     return { close: close, start: start, current: current, settle: settle, settled: settled,
       /** The next save leaves a recovery copy of the work before it, named by what happened. */
       keep: function (what) { keeping = keeping || what; }, serial: function () { return serial; },
+      /** Why something was refused before it began. */
+      refusal: function () { return provisional() ? early() : words.finish; },
+      idle: async function () { while (active) await active; },
       mark: mark, flush: flush, refresh: refresh, pending: function () { return !!(dirty || special); },
       version: function () { return token; }, accepted: function () { return copy(base); },
       commit: function (candidate, expected, kind, review, what) {
-        if (provisional() || active || dirty || special || S.stateBroken || token !== expected) return Promise.resolve(false);
+        if (active || dirty || special || S.stateBroken || token !== expected) return Promise.resolve(false);
+        if (provisional() && T.cardText(candidate) !== T.cardText(base)) { if (api.notNow) api.notNow(early()); return Promise.resolve(false); }
         retryAction = null;
         special = { id: T.newStateId(), body: JSON.stringify(candidate), seq: serial, kind: kind, review: review, what: what };
         status("saving"); return flush();

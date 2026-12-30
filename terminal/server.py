@@ -36,8 +36,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import composite  # noqa: E402
 from composite.core import contract  # noqa: E402
 from composite.core.cache import REFRESH_SINCE  # noqa: E402
+from composite.core.http import FAILURES, cause_of  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
+import admission  # noqa: E402
+import start_state  # noqa: E402
 import state_store  # noqa: E402
 import xwidgets  # noqa: E402
 from redact import redact  # noqa: E402
@@ -55,6 +58,7 @@ X_SLOTS = int(os.environ.get("TERMINAL_X_SLOTS", "24") or 24)
 X_WAIT = 5.0
 X_RETRY_AFTER = 5
 _x_slots = threading.BoundedSemaphore(X_SLOTS)
+_x_watch = admission.Watch(_x_slots)     # gives the place of a view back when its browser leaves
 _nonfinite_logged: set = set()      # views whose answer had a NaN/Inf scrubbed at serialization (logged once each)
 
 # The product name shown in the browser title and the sidebar. Renaming the product is this one line
@@ -95,6 +99,8 @@ def config_for(host_header: str) -> dict:
     for b in out["backends"]:
         if b["url"]:
             b["url"] = b["url"].replace("127.0.0.1", name, 1)
+            if taken := start_state.port_taken(local_paths.RUN_DIR, b["id"]):          # known from the first look on: that port is not asked at all
+                b.update(service="blocked", serviceWhy=taken["why"], blocked=taken)
     return out
 
 
@@ -251,25 +257,7 @@ def load_state():
                           "could replace it. The file is left untouched and nothing is saved until it is repaired or removed.")
 
 
-class FileCache:
-    """Bytes of a file the page asks for often (dashboards.json is ~1 MB), re-read only when it changes on disk."""
-
-    def __init__(self):
-        self.key = None
-        self.value = None
-        self.lock = threading.Lock()
-
-    def get(self, path: Path, build):
-        st = path.stat()                                    # OSError when missing: the caller answers
-        key = (st.st_mtime_ns, st.st_size)
-        with self.lock:
-            if self.key != key:
-                self.value = build(path.read_bytes())
-                self.key = key
-            return self.value
-
-
-_dash_cache = FileCache()
+_dashboards = start_state.Dashboards(DASHBOARDS_FILE, lambda: start_state.made_for(VERSION, v4_active(), start_state.keys_set()), local_paths.RUN_DIR, lambda text: log(text))
 
 
 RESTART_SETTLE_S = 10.0          # after a restart, failures remembered for a few seconds still read as "restarting"
@@ -291,18 +279,29 @@ def v5_starting(err: str) -> bool:
     is written at every start) and its port does not answer yet. A card failing then says "starting" instead of the
     connection error. Cheap on purpose: one file stat and one local connect, only for a V5 error; a crash loop or a hung
     start shows its real cause once the window is over."""
-    if V5_LABEL not in err:
-        return False
+    return V5_LABEL in err and _started_lately("v5") and not _service_there("v5")
+
+
+def _service_there(name: str) -> bool:
+    """Does the port of this data service answer, and not for another program? One that is only busy is there."""
+    port = int(V5_PORT if name == "v5" else V4_PORT)
+    return _port_open(port) and start_state.who_answers(name, port, timeout=0.5) is not False
+
+
+_starts: dict = {}               # name -> (the time of its pid file, how old that was when first seen here, when that was)
+
+
+def _started_lately(name: str) -> bool:
+    """Its supervisor (re)started it less than V5_START_WINDOW_S ago. The clock of the computer is asked once for each start, so one that is set
+    meanwhile (after sleep, by the network) ends no start early."""
     try:
-        age = time.time() - (local_paths.RUN_DIR / "v5.json").stat().st_mtime
+        at = (local_paths.RUN_DIR / f"{name}.json").stat().st_mtime
     except OSError:
         return False
-    return age < V5_START_WINDOW_S and not _port_open(int(V5_PORT))
-
-
-def _dash_build(raw: bytes):
-    json.loads(raw.decode("utf-8"))                         # refuse a damaged file instead of serving it
-    return raw, '"' + hashlib.sha1(raw).hexdigest()[:20] + '"'
+    now, seen = time.monotonic(), _starts.get(name)
+    if seen is None or seen[0] != at:
+        seen = _starts[name] = (at, max(0.0, time.time() - at), now)
+    return seen[1] + now - seen[2] < V5_START_WINDOW_S
 
 
 _restart_lock = threading.Lock()
@@ -369,7 +368,8 @@ def _spawn_stop(ui_port: int) -> None:
 
 
 def service_status() -> dict:
-    """Per backend: running (its supervisor's pid file is there), stopped (the supervisor gave up: why), or not started."""
+    """Per backend: running (its supervisor's pid file is there), blocked (another program has its port: why, port, command), stopped (the supervisor gave up:
+    why), or not started; and the port this server looks for it on."""
     with _restart_lock:
         restart_snap = dict(_restart_state)
     out: dict = {}
@@ -383,8 +383,10 @@ def service_status() -> dict:
             continue
         stopped = local_paths.RUN_DIR / f"{name}.stopped.json"
         if (local_paths.RUN_DIR / f"{name}.json").exists():
-            port = int(V5_PORT if name == "v5" else V4_PORT)
-            out[name] = {"state": "running", "reachable": _port_open(port)}
+            up = _service_there(name)
+            out[name] = {"state": "running", "reachable": up, "starting": not up and _started_lately(name)}
+        elif taken := start_state.port_taken(local_paths.RUN_DIR, name):
+            out[name] = {"state": "blocked", **taken}
         elif stopped.exists():
             try:
                 out[name] = {"state": "stopped", "why": str(json.loads(stopped.read_text(encoding="utf-8")).get("why", ""))[:300]}
@@ -392,9 +394,12 @@ def service_status() -> dict:
                 out[name] = {"state": "stopped", "why": ""}
         else:
             out[name] = {"state": "not started"}
+    for name, port in (("v5", V5_PORT), ("v4", V4_PORT)):
+        out[name]["port"] = int(port)
     out["restart"] = restart_snap
+    out["dashboards"] = start_state.dashboards_status(_dashboards)
     out["ui_threads"] = threading.active_count()
-    out["x_slots"] = {"max": X_SLOTS, "free": getattr(_x_slots, "_value", None)}
+    out["x_slots"] = {"max": X_SLOTS, "free": getattr(_x_slots, "_value", None), "left": _x_watch.left()}
     return out
 
 
@@ -706,6 +711,8 @@ def _save_state(obj, headers):
             result["_savedRev"], result["_app"] = rev + 1, VERSION  # an older program keeps both and only moves _rev
             history = old.get("_ops")
             result["_ops"] = (history[-63:] if isinstance(history, list) else []) + [[op, rev + 1]]
+        if headers.get_all("X-Dashboards") != ["built"] and start_state.cards_changed(previous, result):
+            return 400, {"detail": "Changes to cards wait until the dashboards of this version are ready."}, base
         cleaned = bool(expected) and _drop_deleted_refs(result)
         if expected and action != "save":
             touched = old.get("_touched")
@@ -959,7 +966,9 @@ def _load_ai_api():
     global _ai_api
     with _ai_lock:
         if _ai_api is None:
+            import sec_pace  # noqa: PLC0415
             from ai import http_api  # noqa: PLC0415
+            sec_pace.cover("httpx")                         # the assistant reads filings with a client of its own
             _ai_api = http_api
         return _ai_api
 
@@ -1097,14 +1106,32 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype, cache, h)
 
     def _admit_view(self, name, params, *, private=False):
-        if not _x_slots.acquire(timeout=X_WAIT):
+        """Run a view in a user place. The wait for one is part of the view's time budget (contract.set_deadline keeps the
+        earlier deadline), and a browser that leaves gives the place back (admission.py)."""
+        own_time = private and name in ("filings", "exhibit")          # these bound their own calls and have no budget
+        budget = None if own_time else contract.set_deadline(contract.budget_for(name))
+        try:
+            return self._run_admitted(name, params, private)
+        finally:
+            if budget is not None:
+                contract._DEADLINE.reset(budget)
+
+    def _run_admitted(self, name, params, private):
+        got = _x_watch.wait(self.connection, X_WAIT)
+        if got is None:                                                 # nobody is there to read an answer
+            self.close_connection = True
+            return None
+        if not got:
             return self._json(503, contract.error_body(
                 "unavailable", "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
                 sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
+        place = _x_watch.enter(self.connection)
+        token = contract.PLACE.set(place)
         try:
             return self._run_view(name, params, private=private)
         finally:
-            _x_slots.release()
+            contract.PLACE.reset(token)
+            _x_watch.leave(place)
 
     def _list_view(self, name):
         """Only the symbols needed for quotes or comparisons, never list metadata or saved state."""
@@ -1138,6 +1165,7 @@ class Handler(BaseHTTPRequestHandler):
         review = private and name == "filings"
         forced = review or self.headers.get("X-Terminal-Refresh", "").strip() == "1"
         token = REFRESH_SINCE.set(time.monotonic_ns() if forced else None)
+        failures = FAILURES.set(set())
         try:
             if private and name == "exhibit":
                 from keydev import exhibit
@@ -1157,7 +1185,19 @@ class Handler(BaseHTTPRequestHandler):
             # written for the user (or carrying a source's own error). Classified once here (contract.kind_of); the
             # status follows the kind (400 input, 404 not covered, 429, 502 upstream, 504 timeout). The page renders by kind.
             kind = contract.kind_of(e)
-            restarting = kind in ("upstream", "timeout") and backends_restarting()
+            # a source of its own (FRED, the SEC) keeps its error, whatever the data service does meanwhile
+            cause = cause_of(e) or ("local" if re.search(r"OpenBB V\d backend", str(e)) else None)
+            restarting = kind in ("upstream", "timeout") and cause in ("refused", "local") and backends_restarting()
+            refused = not restarting and kind in ("upstream", "timeout", "not_covered") and cause == "refused"
+            if refused and not _started_lately("v5"):
+                return self._json(502, contract.error_body("upstream", "The data service is not running, and this card needs it.",
+                                                           sources=_safe_sources(name, params), user_message=True))
+            if refused and _started_lately("v5"):
+                # the data service was not there yet, whatever the view made of it ("Yahoo returned no prices"). The page asks
+                # again by itself for this kind and wording only, and shows these words (widgets.js T.classifyKind "slow")
+                return self._json(504, contract.error_body(
+                    "timeout", "The data service is starting; this card keeps loading in the background.", retry_after=X_RETRY_AFTER,
+                    sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
             if restarting or (kind in ("upstream", "timeout") and v5_starting(str(e))):
                 # the data service is being restarted on purpose, or is still starting: say so, and let the card retry,
                 # instead of a source or connection error
@@ -1178,6 +1218,7 @@ class Handler(BaseHTTPRequestHandler):
                                                        sources=_safe_sources(name, params), ref=ref))
         finally:
             REFRESH_SINCE.reset(token)
+            FAILURES.reset(failures)
         if isinstance(result, dict) and ("_frame" in result or "_message" in result):
             return self._frame_answer(result)
         return self._json(200, result, view=None if private else name)
@@ -1342,9 +1383,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/config":
             return self._json(200, config_for(self.headers.get("Host", "")))
         if path == "/api/services":
-            info = service_status()
-            info.setdefault("dashboards", {"shown": "built" if DASHBOARDS_FILE.is_file() else "missing"})
-            return self._json(200, info)
+            return self._json(200, service_status())
         if path == "/api/warm":
             return self._json(200, composite.warm_status())
         if path == "/widgets.json":
@@ -1352,15 +1391,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, xwidgets.widgets())
         if path == "/api/dashboards":
             try:
-                raw, etag = _dash_cache.get(DASHBOARDS_FILE, _dash_build)
+                raw, etag, source = _dashboards.get()
             except FileNotFoundError:
                 return self._json(503, {"detail": "The dashboards are not built yet (local/dashboards.json is missing). Start the terminal "
                                         "with Start.cmd (or start.sh), which builds them once the data backends answer.", "sections": [], "dashboards": []})
-            except (OSError, ValueError, UnicodeDecodeError) as e:
-                log(f"local/dashboards.json unreadable: {type(e).__name__}: {e}")
+            except (OSError, ValueError):
                 return self._json(503, {"detail": "The built-in dashboards (local/dashboards.json) could not be read. Restart the terminal "
                                         "to rebuild them (Start.cmd or start.sh).", "sections": [], "dashboards": []})
-            return self._cached_json(raw, etag, {"X-Dashboards": "built"})
+            return self._cached_json(raw, etag, {"X-Dashboards": source})         # built, bundled or earlier: which set this is
         if path.startswith("/x/"):
             if not self._may_read():
                 return self._json(403, {"detail": "cross-origin request refused"})
@@ -1666,7 +1704,7 @@ def main():
     print(f"  dashboards saved in {STATE_FILE}")
     if PLOTLY_JS is None:
         print("  WARNING: plotly.min.js not found; charts will not render", file=sys.stderr)
-    composite.warm()
+    composite.warm(when_up=True)
     _, prune_stop = start_prune_timer()
     try:
         httpd.serve_forever()

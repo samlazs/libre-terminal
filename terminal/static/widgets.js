@@ -219,6 +219,7 @@
     if (kind === "demo_unavailable") return { cls: "demo", kind: "info", text: clean || "Not included in this frozen preview.", hint: "Download Libre Terminal locally for live data across all 28 dashboards and any global ticker." };
     if (kind === "rate_limited") return { cls: "ratelimit", kind: "info", text: src + " is limiting how often it can be asked right now.", hint: "Try again in about " + waitText(info.retryAfter, /OECD/i.test(String(msg) + src) ? 10 : 2) + " (press ↻)." };
     if (kind === "timeout") {
+      if (/^The data service is starting/.test(clean)) return { cls: "slow", kind: "info", text: "The data service is starting.", hint: "This card loads by itself as soon as it is ready." };
       if (/keeps loading in the background/i.test(String(msg))) return { cls: "slow", kind: "info", text: src + " is slow to answer the first request for this dataset.", hint: "It keeps loading in the background; press ↻ in a minute." };
       return { cls: "upstream", kind: "info", text: src + " did not answer in time.", hint: atSource };
     }
@@ -853,8 +854,9 @@
     // Where the data comes from: the answer's own "sources" (terminal views), else the widget definition. Before the first
     // answer a terminal view shows the hint the dashboard stored for it (item.src), never a list of every possible source.
     var answerSources = null;
-    function sources() {
-      if (answerSources && answerSources.length) return answerSources;
+    function sources() { return answerSources && answerSources.length ? answerSources : expectedSources(); }
+    /** The sources of this card before it has an answer. */
+    function expectedSources() {
       if (ctx.backend.id !== "x") return T.defSources(def, ctx.backend);
       if (item.src && item.src.length) return item.src.map(function (n) { return { name: n, detail: "", url: "" }; });
       return def.dynamicSource ? [] : (Array.isArray(def.source) ? def.source : [def.source]).filter(Boolean).map(function (n) { return { name: n, detail: "", url: "" }; });
@@ -2124,12 +2126,13 @@
           message("load", "Loading…");
           loadTimer = setTimeout(function () {
             if (!alive || my !== seq) return;
-            var sp = body.querySelector(".msg span");
-            if (sp) sp.textContent = "Still loading — first build fetches from upstream…";
+            // Which of several sources is the slow one is not known here, so all that the card reads are named.
+            var sp = body.querySelector(".msg span"), from = T.sourceLabel(expectedSources()) || "the source";
+            if (sp) sp.textContent = "Waiting for " + from + "…";
             loadTimer = setTimeout(function () {
               if (!alive || my !== seq) return;
               var sp2 = body.querySelector(".msg span");
-              if (sp2) sp2.textContent = "Building in the background — slow datasets take a bit longer on first launch.";
+              if (sp2) sp2.textContent = "Still waiting for " + from + ". The card fills by itself when the answer is there.";
             }, 10000);
           }, 5000);
         }
@@ -2430,12 +2433,16 @@
     var name = item.title || item.name || String(item.widgetId || "Card").replace(/_(obb|custom_obb)$/, "").replace(/_/g, " ").replace(/^\w/, function (c) { return c.toUpperCase(); });
     var node = el("div", { class: "w" });
     if (item.uid) node.dataset.uid = String(item.uid);
-    var head = el("div", { class: "w-head" }, [el("span", { class: "w-title", title: name }, name), el("span", { class: "w-sub" }, down ? "waiting for the data backend" : ""),
+    var apart = down && (backend.service === "blocked" || backend.service === "moved");         // the banner says what to do
+    var head = el("div", { class: "w-head" }, [el("span", { class: "w-title", title: name }, name), el("span", { class: "w-sub" }, down && !apart ? "waiting for the data backend" : ""),
       el("div", { class: "w-tools" }, el("button", { class: "icon-btn", type: "button", title: "Remove from dashboard", onclick: onRemove }, "✕"))]);
     node.appendChild(head);
     var stopped = down && (backend.service === "stopped" || backend.service === "not started");
     var msg = (!backend && item.backend === "v4")
       ? el("div", { class: "msg center" }, [el("span", null, "This card uses the optional legacy V4 backend."), el("div", { class: "hint" }, "Start with Start.cmd --with-v4 (after Install.cmd --with-v4), or remove the card with ✕.")])
+      : apart
+      ? el("div", { class: "msg center" }, [el("span", null, backend.service === "moved" ? backend.name + " is on another port now." : backend.name + " cannot start: " + backend.serviceWhy + "."),
+        el("div", { class: "hint" }, backend.service === "moved" ? "Reload this page to use it." : "The message at the top of the page says what to do.")])
       : stopped
       ? el("div", { class: "msg center" }, [el("span", null, backend.name + (backend.service === "stopped" ? " has stopped (it crashed repeatedly)." : " is not running.")), el("div", { class: "hint" }, "Start the terminal again with Start.cmd (or start.sh), then reload this page.")])
       : down
