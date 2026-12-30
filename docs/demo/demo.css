@@ -88,6 +88,8 @@
 }
 
 .msg[data-error-kind="demo_unavailable"] b { color: var(--text); }
+.msg.demo-guide { min-height: 42vh; gap: 14px; }
+.demo-guide strong { color: var(--text); font-size: 16px; }
 
 @media (max-width: 1100px) {
   #demo-bar { flex-wrap: wrap; row-gap: 6px; padding: 6px 10px; }

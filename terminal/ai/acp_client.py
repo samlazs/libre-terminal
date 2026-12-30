@@ -133,7 +133,11 @@ def cleanup_workdir(folder: Path | None = None) -> None:
     if folder is not None:
         try:
             if folder.resolve() != base.resolve() and _inside(folder, base):
-                shutil.rmtree(folder, ignore_errors=True)
+                for _ in range(20):                      # Windows holds the folder for a moment after its program ended
+                    shutil.rmtree(folder, ignore_errors=True)
+                    if not folder.exists():
+                        break
+                    time.sleep(0.1)
         except OSError:
             pass
     try:
