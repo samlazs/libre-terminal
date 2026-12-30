@@ -155,7 +155,7 @@ test_release_assets 45 45 45
 test_returns 38 38 38
 test_revisions 55 55 55
 test_risk 90 90 90
-test_search 372 372 372 browser
+test_search 440 440 440 browser
 test_sec_events 137 137 137
 test_sec_growth 16 16 16
 test_sec_quarters 20 20 20

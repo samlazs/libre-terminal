@@ -46,6 +46,9 @@
   var SUBJECT = new Set(), TOPIC = new Set();
   W.topics.forEach(function (t) { t[1].split("|").forEach(function (w) { TOPIC.add(w); }); });
   W.topics.map(function (t) { return t[1]; }).concat(Object.keys(W.means).map(function (k) { return W.means[k]; })).forEach(function (l) { split(l).forEach(function (w) { if (w.indexOf(" ") < 0) SUBJECT.add(w); }); });
+  /* what can be asked about a company, in one word */
+  var ASKED = new Set();
+  W.company.forEach(function (a) { split(a[0]).forEach(function (w) { ASKED.add(w); }); });
 
   // ---------- companies ----------
   var loading = null;
@@ -86,6 +89,7 @@
   function age(C, now) { return C.day ? ((now == null ? Date.now() : now) - Date.parse(C.day)) / 864e5 : 0; }
   /** Order between two companies that match equally well: the SEC list is by size; the hand-kept ones rank with the large ones. */
   function rank(C, i) { return C.cik[i] ? i : 300 + (i - C.us) / 10; }
+  S.rank = rank; S.BIG = BIG;
   /** One company under two listings (Shell in New York and in London): the same name once the legal form is dropped. */
   function bare(C, i) { return formless(C.text[i]); }
   function formless(name) { return name.split(" ").filter(function (w) { return w && !/^(adr|inc|corp|co|plc|ltd|sa|ag|se|nv|group|holding|class|[a-c]|preferred|common|pn|on)$/.test(w); }).join(" "); }
@@ -298,7 +302,7 @@
           if (at === 0 || (at > 0 && !short)) {
             good = d.n.charAt(at + start.length) === " ";
             s = (at ? 430 : 450) + (good ? 5 : 0);
-            if (one || (at && common)) good = false;                                                       // one word of a longer title is not its name ("supply" of "Supply & Demand")
+            if (one || (at && common && toks.length < 3)) good = false;                                                       // one word of a longer title is not its name ("supply" of "Supply & Demand")
           } else if (!short) {
             var inLabel = 0, inPath = 0, inText = 0;
             for (k = 0; k < needles.length; k++) {
@@ -689,7 +693,7 @@
       else if (!named && ordinary(ix, stem(phrase))) {
         var good = rows.filter(function (r) { return !r.weak && !r.open.symbol; });
         if (good.length) t.score = Math.min(t.score, best(good) - 0.5);
-        else if (q !== q.toUpperCase() || PLAIN.has(phrase) || TERMS.has(phrase) || SUBJECT.has(phrase)) { t.score = 399; t.choose = "“" + q + "” is also an ordinary word. Pick the row to open " + t.label + "."; }
+        else if (q !== q.toUpperCase() || PLAIN.has(phrase) || TERMS.has(phrase) || SUBJECT.has(phrase) || ASKED.has(phrase)) { t.score = 399; t.choose = "“" + q + "” is also an ordinary word. Pick the row to open " + t.label + "."; }
       }
     }
     rows.forEach(function (r) { if (r.weak && r.score > 300) r.score = 300 + (r.score - 300) * 0.3; });

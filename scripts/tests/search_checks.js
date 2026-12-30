@@ -28,6 +28,15 @@
       out.table.push({ id: c.id, q: c.q, ok: !bad, bad: bad, want: c.first, key: res.first, text: show(res.first && top) || res.hint });
     });
 
+    // ---------- the other groups: what Enter opens is right, or it opens nothing ----------
+    out.groups = {};
+    D.more.forEach(function (c) {
+      var r = find(c.q), g = out.groups[c.set] = out.groups[c.set] || { right: 0, waits: 0, wrong: 0, miss: 0 };
+      var how = c.ok === null ? (r.first ? "wrong" : "right") : r.first ? (c.ok.indexOf(r.first) >= 0 ? "right" : "wrong") : r.rows.some(function (x) { return c.ok.indexOf(x.key) >= 0; }) ? "waits" : "miss";
+      g[how]++;
+      if (how === "wrong") check(false, "“" + c.q + "” opens " + r.first + ", not " + (c.ok || "nothing"));
+    });
+
     // ---------- time ----------
     var times = [], stroke = [];
     D.queries.forEach(function (c) { if (c.q.length < 60) for (var n = 1; n <= c.q.length; n++) stroke.push(c.q.slice(0, n)); });
@@ -57,18 +66,91 @@
     same(again.join("\n") === keys.join("\n"), true, "keys are the same when the index is built again");
 
     // ---------- network ----------
-    var asked = 0, request = T.request, xhr = window.XMLHttpRequest.prototype.send, beacon = navigator.sendBeacon;
+    var asked = 0, request = T.request, xhr = window.XMLHttpRequest.prototype.send, beacon = navigator.sendBeacon, fetched = window.fetch, socket = window.WebSocket, source = window.EventSource;
+    window.fetch = function () { asked++; return fetched.apply(this, arguments); };
+    window.WebSocket = window.EventSource = function () { asked++; };
     T.request = function () { asked++; return request.apply(this, arguments); };
     window.XMLHttpRequest.prototype.send = function () { asked++; return xhr.apply(this, arguments); };
     navigator.sendBeacon = function () { asked++; return true; };
     D.queries.forEach(function (c) { find(c.q); });
     ["Contoso Holdings", "XYZQ", "7203 JP"].forEach(function (q) { find(q); });
+    // typed key by key into the box, arrows and pointer included: identifiers and names nobody knows as well
+    var typing = S.choice({ find: function (q) { return find(q); } }), strokes = 0;
+    D.queries.concat(D.more).map(function (c) { return c.q; }).concat(["US0378331005", "037833100", "Contoso Holdings"]).forEach(function (q) {
+      for (var n = 1; n <= Math.min(q.length, 60); n++) { typing.type(q.slice(0, n)); strokes++; }
+      typing.move(1); typing.refresh(); typing.hide(); typing.show(); typing.clear();
+    });
+    check(strokes > 2500, "the words were typed key by key (" + strokes + ")");
+    window.fetch = fetched; window.WebSocket = socket; window.EventSource = source;
     T.request = request; window.XMLHttpRequest.prototype.send = xhr; navigator.sendBeacon = beacon;
     same(asked, 0, "looking up asks nobody: no request at all");
+    ["US0378331005", "037833100"].forEach(function (q) { var x = find(q).rows[0]; check(x.open.lookup === q && /online/.test(x.where) && /Yahoo Finance/.test(x.where), "the row for " + q + " says that Enter asks Yahoo Finance (" + x.where + ")"); });
     var offer = find("toyota").ask;
     check(offer && offer.key === "ask:wide" && /Yahoo Finance/.test(offer.where), "a worldwide lookup is offered and says where the words go");
     check(find("toyota").rows.every(function (r) { return !r.open.wide; }) && find("toyota").first !== "ask:wide", "the offer is never among the matches or preselected");
     check(!find("private research project x1").first && find("private research project x1").ask, "an unknown phrase leaves nothing for Enter, and the offer");
+
+    // ---------- only a good match is opened ----------
+    function size(sym) { return S.rank(C, C.at.get(sym)); }
+    function opens(q, more) { var f = find(q, more).first; return f && f.indexOf("sym:") === 0 ? f.slice(4) : null; }
+    function list1(text) { return text.split("|").map(function (w) { return w.trim(); }).filter(function (w) { return /^[a-z]{2,}$/.test(w); }); }
+    var declared = [], bad = [];
+    W.topics.forEach(function (t) { declared = declared.concat(list1(t[1])); });
+    Object.keys(W.means).forEach(function (k) { declared = declared.concat(list1(W.means[k])); });
+    var asks = []; W.actions.forEach(function (a) { asks = asks.concat(list1(a[3])); }); W.company.forEach(function (a) { asks = asks.concat(list1(a[0])); });
+    declared.concat(asks).forEach(function (w) { [w, w.toUpperCase()].forEach(function (q) { var s = opens(q); if (s && size(s) >= 1000) bad.push(q + " " + s); }); });
+    check(!bad.length, "no word of the word lists opens a smaller company: " + bad.slice(0, 12).join(", "));
+    check(declared.length > 150 && asks.length > 80, "the word lists were read (" + declared.length + ", " + asks.length + ")");
+    bad = [];
+    declared.forEach(function (w) { var t = w.toUpperCase(); if (C.at.has(t) && size(t) >= 1000) { var r = find(w); if (!r.rows.slice(0, 7).some(function (x) { return x.key === "sym:" + t; })) bad.push(w); } });
+    check(!bad.length, "the ticker behind such a word stays on show: " + bad.join(", "));
+    bad = [];
+    W.terms.concat(W.plain, W.common).forEach(function (w) { if (/^[a-z]{2,}$/.test(w)) { var s = opens(w); if (s && size(s) >= S.BIG) bad.push(w + " " + s); } });
+    check(!bad.length, "no everyday or finance word opens a small company: " + bad.slice(0, 12).join(", "));
+    ["help", "quit", "pmi"].forEach(function (w) { var x = opens("$" + w); same(x, w.toUpperCase(), "$" + w + " is the ticker"); });
+    ["pmi", "beta", "rain"].forEach(function (w) { var t = w.toUpperCase(); same([opens(w, { lists: [t] }), opens(w, { recent: [t] })], [t, t], w + ": a ticker on the reader's list or opened before is meant"); });
+    // the start of a word is no match: at every key of every query, a company that Enter would open is there by ticker, by a name people use, or by whole words
+    bad = [];
+    var seen = {};
+    stroke.concat(C.name.slice(0, 400).map(function (n) { return n.slice(0, 5); })).forEach(function (q) {
+      if (seen[q]) return; seen[q] = 1;
+      var r = find(q), s = r.first && r.first.indexOf("sym:") === 0 && r.first.slice(4), i = s ? C.at.get(s) : null;
+      if (r.rows[0] && r.rows[0].weak && r.first) bad.push(q + " (weak)");
+      if (i == null || r.hint || /[^A-Za-z ]/.test(q)) return;
+      var w = " " + S.words(q).join(" ") + " ";
+      if (s !== q.toUpperCase() && s.split(".")[0] !== q.toUpperCase() && s.replace("-", "") !== q.toUpperCase().replace(" ", "").replace("-", "") && s.split(/[.-]/)[0] !== q.toUpperCase().split(" ")[0] && C.text[i].indexOf(w) < 0 && !C.aka.some(function (a) { return a[1] === i && (a[0] === w || a[0].indexOf(w) >= 0); }) && !C.aka.some(function (a) { return a[0] === w; })) bad.push(q + " " + s);
+    });
+    check(!bad.length, "the start of a word opens no company: " + bad.slice(0, 12).join(", "));
+    var card = { key: 1 };
+    ["dividend stocks", "supply", "in", "no"].forEach(function (q) { var r = find(q), t = r.rows[0]; check(!r.first || !t.open.dash || t.score >= 400 || t.said, "“" + q + "”: a description, or one word of a title, is not opened (" + r.first + ")"); });
+    r = find("coke");
+    same([r.first, r.rows[0].key, r.rows[1].key], [null, "sym:KO", "sym:COKE"], "a name people use and another company's ticker: both on top, neither taken");
+    check(/Pick one/.test(r.hint), "and it says why (" + r.hint + ")");
+    r = find("lng"); check(r.first === null && r.rows[1].key === "sym:LNG" && r.rows[0].open.dash, "a topic and a large company's ticker: the same");
+    // a topic word inside a phrase is not a ticker
+    bad = [];
+    declared.forEach(function (w) { if (C.at.has(w.toUpperCase())) ["figures this", "ism", "bdc"].forEach(function (o) { if (o !== w) [w + " " + o, o + " " + w].forEach(function (q) { var x = find(q).rows.filter(function (y) { return y.key === "sym:" + w.toUpperCase() || y.key.indexOf("ask:" + w.toUpperCase() + "/") === 0; }); if (x.length) bad.push(q); }); }); });
+    check(!bad.length, "a topic word in a phrase is never read as a ticker: " + bad.slice(0, 8).join(", "));
+    same(find("ism pmi").first, "tab:d:macro-us/business-surveys", "two words of one topic name it");
+    same(find("PMI FA").first, "cmd:PMI FA", "a command in capitals still takes its ticker");
+    // the figure before its forecast
+    r = find("fed funds rate"); check(/effr_federal_reserve/.test(r.rows[0].key) && !/forecast/.test(r.first), "the rate comes before its projections (" + r.first + ")");
+    check(/forecast/.test(find("fed funds rate projections").rows[0].key), "unless they are asked for (" + find("fed funds rate projections").rows[0].key + ")");
+    bad = [];
+    places.docs.forEach(function (d) { if (d.ahead && d.type === 0 && !d.k.length && /projection|forecast|outlook|nowcast/i.test(d.label)) { var q = d.label.replace(/\(.*?\)/g, " ").split(/projection|forecast|outlook|nowcast/i)[0].trim(); if (q.split(" ").length > 1 && q !== d.label) { var x = find(q); if (x.first === d.key && !/minus|versus| vs/i.test(q)) bad.push(q); } } });
+    check(!bad.length, "no forecast is opened for the words of the figure alone: " + bad.slice(0, 6).join(", "));
+
+    // ---------- the company list ----------
+    check(size("TSM") < 100 && size("TSM") < size("2330.TW"), "a foreign company listed in New York ranks by its size (TSM " + size("TSM") + ")");
+    same([size("GOOG") - size("GOOGL"), size("BRK-A") - size("BRK-B")], [1, 1], "a share class ranks with its company");
+    same([find("tsmc").first, find("taiwan semiconductor").first], ["sym:TSM", "sym:TSM"], "TSMC is the line listed in New York");
+    check(/ETN/.test(C.name[C.at.get("VXX")]) && C.kind[C.at.get("VXX")] === "e", "an exchange-traded note goes by its own name (" + C.name[C.at.get("VXX")] + ")");
+    check(/^\d{4}-\d\d-\d\d$/.test(C.day), "the list says the day it was made (" + C.day + ")");
+    var stated = S.about(C); check(/20\d\d/.test(stated) && /companies/.test(stated), "and the page can say so: " + stated);
+    check(/20\d\d/.test(find("ZZZQ.DE").rows[0].name), "a ticker that is not in it is said with its date (" + find("ZZZQ.DE").rows[0].name + ")");
+    var later = find("AAPL", { now: Date.parse(C.day) + 400 * 864e5 }), sooner = find("AAPL", { now: Date.parse(C.day) + 300 * 864e5 });
+    check(later.rows.filter(function (x) { return /changed hands/.test(x.name); }).length === 1 && /changed hands/.test(later.rows[0].name), "a list older than a year says once that a ticker may have changed hands (" + later.rows[0].name + ")");
+    check(!sooner.rows.some(function (x) { return /changed hands/.test(x.name); }) && later.rows[0].open.name === "Apple Inc.", "a younger one does not, and the name that opens stays clean");
 
     // ---------- a company and a request ----------
     function first(q, more) { var r = find(q, more); return r.first; }
@@ -245,6 +327,36 @@
     m.type("oils"); check(m.key !== null && m.key === find("oils").first, "a changed text starts with its own first match");
     m = choice(); m.type("oil"); m.point("sym:NOPE"); check(m.key === find("oil").first, "pointing at a row that is not there changes nothing");
     m.point(names(m)[2]); check(m.enter(KEY).key === find("oil").rows[2].key, "a row pointed at is the one that opens");
+
+    // hidden and shown again: the row chosen by hand is still the one
+    m = choice(); m.type("oil"); m.move(1); kept = m.key; m.hide(); check(m.key === null && m.enter(KEY) === null, "nothing opens while the list is hidden");
+    m.show(); same(m.key, kept, "a row chosen with the arrows is still chosen after hide and show");
+    m = choice(); m.type("oil"); m.clear(); m.show(); check(!m.open && !m.rows.length, "show does not bring back a list that was closed");
+    var bag = [{ key: "a", label: "a", open: {} }, { key: "b", label: "b", open: {} }, { key: "c", label: "c", open: {} }], tick = 1000;
+    function changing() { return S.choice({ clock: function () { return tick; }, find: function () { return { rows: bag.slice(), first: bag[0] ? bag[0].key : null, hint: "", ask: { key: "ask:wide", open: { wide: "x" } } }; } }); }
+    m = changing(); m.type("x"); m.move(1); m.hide(); bag = [bag[0], bag[2]]; m.show(); check(m.key === null && m.enter(KEY) === null, "one that is gone is not replaced by another");
+    // one search, one answer
+    m = choice(); m.type("toyota"); m.point("ask:wide"); check(m.enter(KEY).open.wide === "toyota", "Enter on the worldwide row starts a search");
+    tk = m.ask(); check(m.enter(KEY) === null && m.ask() === null, "a second Enter while it runs does nothing");
+    check(m.answer(tk, S.found([{ symbol: "DUP1", name: "a" }, { symbol: "DUP1", name: "b" }, { symbol: "TM", name: "t" }])) === true, "its answer is taken");
+    same(m.more.map(function (x) { return x.key; }), ["sym:DUP1"], "a symbol that comes twice is one row");
+    same([m.answer(tk, S.found(REMOTE.early)), m.more.length], [false, 1], "the same token does not answer twice");
+    m = choice(); m.type("toyota"); tk = m.ask(); m.answer(tk, null); m.point("ask:wide"); check(m.enter(KEY), "after a failure it can be tried again");
+    var guessed = choice(); guessed.type("ZZZQ.DE"); var before = guessed.rows[0]; guessed.answer(guessed.ask(), S.found([{ symbol: "ZZZQ.DE", name: "Zeta Q AG" }])); check(before !== guessed.rows[0] && /typed/.test(before.name), "a row that gets its name is a new row, so a page that compares rows sees it");
+    // rows that arrive late: the company list was still loading
+    var A = { key: "a", label: "a", open: {} }, B = { key: "b", label: "b", open: {} }, N = { key: "n", label: "n", open: {} }, X = { key: "x", label: "x", open: {} };
+    bag = [A, B]; m = changing(); m.type("x"); m.move(1); bag = [N, X, B, A]; m.refresh();
+    same([names(m).slice(0, 2), m.key, names(m).length], [["a", "b"], "b", 5], "the chosen row and those above it stay in place, new ones come after");
+    bag = [A, B]; m = changing(); m.type("x"); m.press("b"); bag = [N, A]; m.refresh(); same(names(m).slice(0, 2), ["a", "b"], "so does the row under a finger, also when it no longer matches");
+    check(m.tap("b", KEY).key === "b", "and the tap opens that row");
+    bag = [A, B]; m = changing(); m.type("x"); m.press("b"); m.leave(); bag = [N, A, B]; m.refresh(); same(names(m)[0], "n", "without a finger or a choice the best row comes first");
+    bag = [A]; m = changing(); m.type("x"); bag = [N, A]; m.refresh();
+    check(m.tap("a", KEY) === null && m.open && m.key === "a", "a row that slid under the finger a moment ago is marked, not opened");
+    check(m.tap("a", KEY).key === "a", "the next tap opens it");
+    bag = [A]; m = changing(); m.type("x"); bag = [N, A]; m.refresh(); tick += 1000; check(m.tap("n", KEY).key === "n", "and so does one after a moment");
+    bag = []; m = changing(); m.type("x"); check(m.key === null, "nothing to choose before the list is read"); bag = [A]; m.refresh(); check(m.key === "a" && m.enter(KEY).key === "a", "then the first good row is chosen");
+    bag = [A]; m = changing(); m.type("x"); bag = [N]; m.refresh(); check(m.key === null, "a chosen row that is gone is not swapped for another");
+    m = choice(); m.type("dividend stocks"); check(m.enter(KEY) === null && /arrow/.test(m.hint), "Enter without a chosen row says what to do (" + m.hint + ")");
 
     // Japanese, Chinese, Korean input: the Enter that commits the text is not an Enter
     m = choice(); m.type("NVDA"); m.compose(true); m.type("NVDAに");

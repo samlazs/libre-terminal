@@ -1,4 +1,5 @@
-"""Search: the 150 queries of fixtures/search/queries.json and the rules of the choice (search_checks.js), in headless
+"""Search: the 150 queries of fixtures/search/queries.json, the groups of more.json (a wrong opening fails; `ok` null means that
+nothing should open, `ok` [] that the right card does not exist or is not found) and the rules of the choice (search_checks.js), in headless
 Microsoft Edge / Chrome on the real page, with the built-in dashboards of this checkout and no data backend.
 
 fixtures/search/cards.json is what search reads of the V5 widget list (names, descriptions, sources, parameter names), so
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections import Counter
 
 from _browser import CAPTURE, find_browser
 from _common import ROOT, browser_server, check, done
@@ -36,6 +38,10 @@ local_paths.ensure()
 HERE = ROOT / "scripts" / "tests"
 STATIC = ROOT / "terminal" / "static"
 QUERIES = json.loads((HERE / "fixtures" / "search" / "queries.json").read_text(encoding="utf-8"))
+
+MORE = json.loads((HERE / "fixtures" / "search" / "more.json").read_text(encoding="utf-8"))
+# fewer right answers than this in a group is a loss
+RIGHT = {"review": 76, "fresh": 32, "second": 36}
 
 
 def cards():
@@ -64,7 +70,7 @@ if "--try" in sys.argv:
     with open(sys.argv[sys.argv.index("--try") + 1], encoding="utf-8") as f:
         tries = [ln.rstrip("\r\n") for ln in f if ln.strip()]
 
-DATA = {**layouts(), "queries": QUERIES, "tries": tries}
+DATA = {**layouts(), "queries": QUERIES, "more": MORE, "tries": tries}
 CHECKS = (HERE / "search_checks.js").read_text(encoding="utf-8")
 page = (STATIC / "index.html").read_text(encoding="utf-8").replace(
     "</body>", '<script src="/__capture.js"></script><script src="/__data.js"></script><script src="/__checks.js"></script>\n</body>')
@@ -131,6 +137,10 @@ for r in answer["table"]:
 s = answer["stats"]
 print(f"  search: {len(QUERIES) - len(failed)} of {len(QUERIES)} queries lead where they should; {s['places']} pages and cards, {s['companies']} securities; list read in {s['load']} ms, index built in "
       f"{s['places_ms']} + {s['companies_ms']} ms; keystroke median {s['median']} ms, 95% {s['p95']} ms, slowest {s['max']} ms ({s['slowest']}) over {s['keystrokes']}")
+for name, g in answer["groups"].items():
+    print(f"  {name}: {sum(g.values())} queries, {g['right']} right, {g['waits']} wait for a choice, {g['miss']} miss, {g['wrong']} open something wrong")
+    check(g["right"] >= RIGHT[name], f"{name}: {g['right']} right, at least {RIGHT[name]}")
+check(s["median"] < 5, f"a keystroke takes under 5 ms ({s['median']})")
 check(len(answer["table"]) == 150, "all 150 queries were looked up")
 check(not failed, "every query leads where it should: " + ", ".join(failed))
 for what, ok in answer["checks"]:
@@ -144,6 +154,35 @@ check(len(answer["checks"]) >= 100, f"all browser checks ran ({len(answer['check
 text = (STATIC / "symbols.tsv").read_text(encoding="utf-8")
 check(build_symbols.problems(text) == [], "the company list is sound: " + str(build_symbols.problems(text))[:300])
 print(f"  company list: {len(text.encode('utf-8')):,} bytes, {len(gzip.compress(text.encode('utf-8'), 9)):,} compressed")
+lines = [ln.split("\t") for ln in text.splitlines()[1:]]
+issuers = Counter((r[1], r[2]) for r in lines if r[2])
+check(max(issuers.values()) <= 3, f"no name stands for a row of securities: {issuers.most_common(3)}")
+notes = [r[0] for r in lines if build_symbols.PREFERRED.search(r[0]) and r[2]]
+check(not notes, f"no preferred, warrant or unit goes by its company's name: {notes[:8]}")
+check(not {"SOJC", "DTB", "STRK", "FNGA"} & {r[0] for r in lines}, "notes and baby bonds without a name of their own are left out")
+
+# how the list is made, on a small example
+SEC = [("BIG", 1, "BIG BANK CORP"), ("SPY", 2, "SPDR TRUST"), ("BIG-PC", 1, "BIG BANK CORP"), ("BIGN", 1, "BIG BANK CORP"), ("VOLX", 1, "BIG BANK CORP"), ("BIGB", 1, "BIG BANK CORP"), ("FARX", 3, "FAR AWAY CO"),
+       ("SMAL", 4, "SMALL CO"), ("SCEP", 5, "POWER EDISON CO"), ("AAA", 6, "PRO TRUST II"), ("BBB", 6, "PRO TRUST II"), ("ABCDY", 7, "FOREIGN AG"), ("ABCDF", 7, "FOREIGN AG")]
+LISTED = """ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol
+BIG|Big Bank Corporation Class A Common Stock|N|BIG|N|100|N|BIG
+BIG$C|Big Bank Corporation Depositary Shares, each representing 1/1000 of a share|N|BIGpC|N|100|N|BIG-C
+BIGN|Big Bank Corporation 5.25% Junior Subordinated Notes due 2077|N|BIGN|N|100|N|BIGN
+VOLX|Series B Volatility ETN|N|VOLX|N|100|N|VOLX
+BIGB|Big Bank Corporation Class B Common Stock|N|BIGB|N|100|N|BIGB
+SPY|SPDR Trust|P|SPY|Y|100|N|SPY
+FARX|Far Away Company American Depositary Shares each representing four Preferred Shares|N|FARX|N|100|N|FARX
+SMAL|Small Company Common Stock|N|SMAL|N|100|N|SMAL
+SCEP|Power Edison Company 6.5% Cumulative Preferred Stock|N|SCEP|N|100|N|SCEP
+AAA|Pro Ultra Oil|P|AAA|Y|100|N|AAA
+BBB|Pro Ultra Gas|P|BBB|Y|100|N|BBB
+File Creation Time: 1229202622:00|||||||"""
+rows, unsized = build_symbols.merge([{"ticker": t, "cik_str": c, "title": n} for t, c, n in SEC],
+                                    build_symbols.read_extra("VOLX|e|Volatility ETN|\nFARX|q|||BIG\nBBB|e|Pro Ultra Gas|"), build_symbols.read_listed([LISTED]), lambda n: n.title())
+check([(r[0], r[1]) for r in rows] == [("BIG", "Big Bank Corp Class A"), ("BIGB", "Big Bank Corp Class B"), ("FARX", "Far Away Co"), ("SPY", "Spdr Trust"), ("SMAL", "Small Co"), ("BBB", "Pro Ultra Gas"),
+      ("ABCDY", "Foreign Ag"), ("VOLX", "Volatility ETN")], f"shares stay, notes and preferreds go or keep their own name, a large company takes its place: {[(r[0], r[1]) for r in rows]}")
+check(unsized == ["SMAL"], f"a listed company of unknown size is named to the maintainer: {unsized}")
+check(any("first line" in p for p in build_symbols.problems(text.split("\n", 1)[1])), "a list without its date is refused")
 extra = build_symbols.read_extra(build_symbols.EXTRA.read_text(encoding="utf-8"))
 missing = [r[0] for r in extra if f"\n{r[0]}\t" not in "\n" + text]
 check(not missing, f"every hand-kept security is in the list: {missing}")
