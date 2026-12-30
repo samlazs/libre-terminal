@@ -471,8 +471,11 @@ def _open_copy(scope, key):
 
 
 def _snapshot_list(key):
-    with state_store.locked(STATE_DIR, _state_lock) as identity:
-        pass  # Read the profile identity under lock. Copies are immutable once published.
+    # Manifests are published last and immutable. Listing must also work on read-only media.
+    try:
+        identity = state_store.profile((STATE_DIR.parent / ".state-lock").read_bytes())
+    except FileNotFoundError:
+        identity = None
     if not key:
         return [{k: doc[k] for k in ("id", "created", "rev", "kind", "earlier", "damaged") if k in doc}
                 for doc in state_store.snapshots(STATE_DIR, identity)]
@@ -510,13 +513,17 @@ def _drop_deleted_refs(doc):
     if private.get("watchlist") and private["watchlist"] not in lists:
         del private["watchlist"]
         changed = True
-    for key, value in list(private.get("wlsel", {}).items()):
-        if gone(key.rpartition(":")[0]) or (value and value not in lists):
-            del private["wlsel"][key]
-            changed = True
-    for key in list(private.get("checkpoints", {})):
-        if key not in lists:
-            del private["checkpoints"][key]
+    for name in ("wlsel", "checkpoints"):
+        kept = {}
+        for key, value in private.get(name, {}).items():
+            if name == "checkpoints":
+                valid = key in lists
+            else:
+                valid = not gone(key.rpartition(":")[0]) and (not value or value in lists)
+            if valid:
+                kept[key] = value
+        if len(kept) != len(private.get(name, {})):
+            private[name] = kept
             changed = True
     return changed
 
@@ -625,15 +632,11 @@ def _save_state(obj, headers):
                         for k, default in (("addr", True), ("history", None)))):
                 return 400, {"detail": "Layout contains private changes."}, base
             if action != "restore":
-                result["private"] = previous["private"]
+                result["private"] = dict(previous["private"])
             portable = ("collapsed", "pngAttribution")
             result["ui"] = {**{k: v for k, v in prior_ui.items() if k not in portable or action == "import"},
                             **{k: v for k, v in supplied.items() if k in portable}}
             result["last"] = old.get("last")
-            if action == "layout":
-                for key in LAYOUT_SHAPE:
-                    if key != "ui" and key not in incoming:
-                        result.pop(key, None)
         elif action == "private":
             result = {**previous, "private": incoming["private"], "_rev": rev + 1}
         if "addr" in old.get("ui", {}) and "addr" not in result.get("ui", {}):
@@ -663,7 +666,7 @@ def _save_state(obj, headers):
         if STATE_FILE.exists():
             bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
             if not bak.exists():
-                atomic_write(bak, json.dumps(old, ensure_ascii=False, allow_nan=False), durable=bool(expected))
+                atomic_write(bak, json.dumps(_state_json(raw), ensure_ascii=False, allow_nan=False), durable=bool(expected))
         atomic_write(STATE_FILE, text, durable=bool(expected))
         if STATE_FILE.read_bytes() != encoded:
             raise OSError("saved work could not be verified")

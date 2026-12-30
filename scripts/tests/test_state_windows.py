@@ -182,6 +182,26 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   };
   assert(await t.deleteOwned("w4", true) && t.S.state.private.notes.intervening &&
     !t.S.state.private.watchlists.some(l => l.id === "w4"), "lost delete receipt after another save");
+  async function undo() {
+    const menu = t.menu;
+    let item;
+    t.menu = (anchor, items) => { item = items.find(x => x.label === t.stateWords.undo); };
+    frame.contentDocument.getElementById("btn-more").click();
+    t.menu = menu;
+    assert(item, "undo offered");
+    await item.onClick();
+  }
+  await undo();
+  state = await read();
+  assert(state.private.notes.intervening && state.private.watchlists.some(l => l.id === "w4"),
+    "undo after lost receipt preserves intervening writer");
+  t.S.state.private.wlsel = {"d:markets:c1":"w4"};
+  t.S.state.dashboards["d:markets"] = {id:"d:markets",mode:"overrides",overrides:{overview:{name:"Edited"}}};
+  t.saveState(); await save(t);
+  assert(await t.deleteOwned("d:markets") && (await read()).private.wlsel["d:markets:c1"] === "w4",
+    "reset keeps list pins");
+  await undo();
+  assert((await read()).dashboards["d:markets"].overrides.overview.name === "Edited", "undo reset");
   const savedPrompts = prompts.length;
   held.remove(); await stale.writer.refresh(); staleDoc.body.appendChild(held);
   t.sec.remember("ALPHA"); await save(t);
@@ -204,6 +224,8 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   puts = 0; fault = "busy";
   assert(await t.deleteOwned("busy", true) && puts === 2 && !(await read()).private.watchlists.some(l => l.id === "busy"),
     "busy special action waits and retries");
+  puts = 0; fault = "busy"; await undo();
+  assert(puts === 2 && (await read()).private.watchlists.some(l => l.id === "busy"), "busy undo retries");
   for (const [cause, phrase] of [["denied",/read.only/i],["full",/space/i],["large",/5 MB/i]]) {
     fault = cause;
     t.S.state.private.notes.problem = cause; t.saveState();
@@ -218,6 +240,16 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   state = await read();
   assert(lastPut.keepalive && lastPut.body.length < 60000 && state.private.notes.small === "last edit" &&
     state.private.notes.big.length === 90000, "large workspace close saves changed part");
+  const damaged = await page();
+  const damagedDoc = Array.from(document.querySelectorAll("iframe")).at(-1).contentDocument;
+  const realRequest = damaged.request;
+  damaged.request = (url, opts) => {
+    if (opts && opts.method === "PUT") opts.headers["X-Test-Fault"] = "damaged";
+    return realRequest(url, opts);
+  };
+  damaged.S.state.private.notes.problem = "damaged"; damaged.saveState();
+  assert(!await damaged.writer.flush() && damaged.S.stateBroken &&
+    /damaged/i.test(damagedDoc.getElementById("banner").textContent), "damaged during save explains recovery");
   fault = "missing";
   t.S.state.private.notes.problem = "missing"; t.saveState();
   assert(!await t.writer.flush() && t.S.stateBroken && /missing/i.test(banner.textContent) &&
@@ -269,6 +301,8 @@ def faulted_save(obj, headers):
         return 413, {"detail": "state too large"}, None
     if fault == "missing":
         server.STATE_FILE.unlink()
+    if fault == "damaged":
+        server.STATE_FILE.write_bytes(b"{")
     return save_state(obj, headers)
 
 

@@ -10,7 +10,6 @@
     earlier: "from an earlier folder", damaged: "Damaged copies", copy: " (restored copy)",
     layouts: " Layouts", personal: " Notes, lists, pins and reviews", missing: "Add what is missing",
     choose: "Choose what to restore", replaceAll: "Replace", replaceHint: "Current layout changes will be replaced.",
-    restore: "Replace this layout? Lists, reviews and privacy settings stay here. Some pins may lose their cards.",
     waiting: "Not saved. Reopen when dashboards are ready.",
     saving: "Saving", saved: "Saved", retry: "Not saved, retrying", failed: "Not saved", again: "Retry",
     changed: "Changed in another window: ", review: ". Use your edits here? Cancel keeps the saved version.",
@@ -24,7 +23,7 @@
     unmatched: "The layout version, card or list could not be matched safely. Keep the original file.",
     both: " Keep both copies of matching lists and personal dashboards. Clear to replace.",
     private: "Restore private data? Matching entries, pins and reviews will change.", layout: "Import these layout changes?",
-    apply: "Apply", reviewAgain: "Import not confirmed. Review and try again?"
+    apply: "Apply"
   };
   var copy = function (x) { return JSON.parse(JSON.stringify(x)); };
   var record = function (x) { return x && typeof x === "object" && !Array.isArray(x); };
@@ -44,7 +43,7 @@
       if (path === "private.recent" || path === "ui.history") {
         if (!Array.isArray(b) || !Array.isArray(c)) return b;
         var keyOf = function (r) { return path === "private.recent" ? r.s : JSON.stringify(r); };
-        var prior = new Set((a || []).map(keyOf)), seen = new Set();
+        var prior = new Set((Array.isArray(a) ? a : []).map(keyOf)), seen = new Set();
         var newest = b.filter(function (r, i) { return !i || !prior.has(keyOf(r)); });
         return newest.concat(c, b).filter(function (r) {
           var k = keyOf(r);
@@ -191,7 +190,9 @@
       var headers = { "Content-Type": "application/json", "X-State-Op": job.id, "X-State-Action": job.kind };
       if (token) headers["X-State-Base"] = token;
       var body = job.body;
-      large = new Blob([body]).size >= 60000;
+      var bytes = new Blob([body]).size;
+      if (bytes > 5 * 1024 * 1024) return { failed: true, detail: words.large };
+      large = bytes >= 60000;
       if (large && token && job.kind === "save") {
         var delta = changesSince(base, documentSent);
         if (delta.length < body.length) { body = delta; headers["X-State-Delta"] = "1"; }
@@ -220,6 +221,7 @@
           if (special) {
             special = null;
             if (scope(token) !== scope(result.token)) { paused = true; api.notice(words.root); status("failed"); return false; }
+            if (dirty) { await reconcile(result.changed, result.token); return false; }
             token = result.token; base = copy(unpack(result.changed)); adopt(copy(base), true);
             retryAction = job.review;
             status("failed"); return false;
@@ -252,6 +254,11 @@
           try {
             var check = await T.request("/api/state", { cache: "no-store" }), latest = await check.json();
             if (check.ok && received(latest, job, check.headers.get("X-State-Base"))) {
+              if (dirty) {
+                special = null;
+                await reconcile(latest, check.headers.get("X-State-Base"));
+                return true;
+              }
               accepted(unpack(latest), check.headers.get("X-State-Base"));
               special = null; adopt(copy(base)); status("saved"); return true;
             }
