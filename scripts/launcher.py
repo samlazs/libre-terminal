@@ -81,6 +81,7 @@ PAGE_PROBE = "/api/config"
 START_TIMEOUT = 300                     # seconds; the very first start builds OpenBB's command index
 START_WAIT_S = 10.0                     # how long a start waits for another start or a stop of this folder
 PAGE_BACK_S = 10.0                      # a page that stops answering just before it is opened: how long it may take to be back
+OPENED_S = 5.0                          # a start this soon after the browser was opened belongs to the same wish for a window
 STOPPED_CODE = 3                        # `start` was ended by a Stop (Start.cmd: neither a fault nor a terminal that runs)
 WARM_WAIT_TIMEOUT = 90                  # seconds to wait for initial landing data and charts before opening the browser
 
@@ -412,6 +413,31 @@ class Going:
         while not self.lock.closed and time.monotonic() < end and not all(pidfile(s).exists() for s in self.begun):
             time.sleep(0.05)
         self.lock.close()
+
+
+OPENING = "opening"                      # local/run: the start that opens the browser holds opening.lock; opening.json says where
+
+
+def claim_opening(url: str, going: Going) -> tuple:
+    """(the lock that makes this start the one that opens the browser, "") or (None, the address that another start is about to open). One that a Stop
+    has ended does not count: it gives the lock back in a moment."""
+    file, number = RUN / f"{OPENING}.json", going.seen.split()[:1]
+    end = time.monotonic() + START_WAIT_S
+    while True:
+        lock = hold(OPENING)
+        if lock:
+            with contextlib.suppress(OSError):
+                _write_atomic(file, json.dumps({"url": url, "stop": number}))
+            return lock, ""
+        try:
+            said = json.loads(file.read_text(encoding="utf-8"))
+            if said["stop"] == number:
+                return None, said["url"]
+        except (OSError, ValueError, KeyError, TypeError):
+            said = {}                   # it took the lock this moment and has not written yet
+        if time.monotonic() > end:
+            return None, said.get("url") or url
+        time.sleep(0.05)
 
 
 def pidfile(name: str) -> Path:
@@ -1044,12 +1070,23 @@ def cmd_start(a):
         fail("The terminal is not installed yet.", "Run Install.cmd (Windows, double-click) or sh install.sh (experimental on macOS/Linux) first.")
     if (rc_upd := _maybe_update_on_start(a)) is not None:
         return rc_upd
-    going = Going()
+    going, opening, url = Going(), None, f"http://{HOST}:{p['ui']}"
+    if not a.no_browser:
+        opening, where = claim_opening(url, going)
+        if opening is None:
+            say(f"Libre Terminal is already starting in another window, at {where}")
+            say("That start opens your browser. If nothing opens, copy the address into your browser.")
+            return 0
+    with opening or contextlib.nullcontext():
+        return _start_alone(a, p, going, url, opening)
+
+
+def _start_alone(a, p: dict, going: Going, url: str, opening) -> int:
+    """cmd_start as the one that opens the browser (opening: the lock that says so; None with --no-browser)."""
     # one start or stop at a time, up to the moment the page answers: two at once would each start everything
     lock = hold("start", wait=START_WAIT_S)
     if lock is None:
         say("The terminal is already being started or stopped in another window.")
-        url = f"http://{HOST}:{p['ui']}"
         if last_stop().endswith(("asked", "stopping")) or probe("ui", p["ui"], connect=0.3) != "up":
             say("Wait for that window to finish. If nothing happens there, close it and start again.")
             return 1
@@ -1059,7 +1096,7 @@ def cmd_start(a):
         return 0
     try:
         going.take(lock)
-        return _start(a, p, going)
+        return _start(a, p, going, opening)
     except Stopped:
         going.let_go()
         say("\nStopped before the start was finished. Start it again whenever you want to use it.")
@@ -1068,7 +1105,7 @@ def cmd_start(a):
         lock.close()
 
 
-def _start(a, p: dict, going: Going) -> int:
+def _start(a, p: dict, going: Going, opening=None) -> int:
     """cmd_start while it holds the lock; gives it back once the page answers and everything started has its pid file."""
     services, use_v4 = _start_services(a)
     if use_v4:
@@ -1129,6 +1166,10 @@ def _start(a, p: dict, going: Going) -> int:
         if not a.no_browser:
             say("Your browser should open it now. If it does not, copy that address into your browser.")
             webbrowser.open(url)
+            if opening:                         # this start may go on for a minute; one that comes later opens a window of its own
+                later = threading.Timer(OPENED_S, opening.close)
+                later.daemon = True
+                later.start()
 
     if not getattr(a, "wait", False):
         # the page first: it opens on the dashboards of the last start (terminal/start_state.py) and fills as the data service comes up

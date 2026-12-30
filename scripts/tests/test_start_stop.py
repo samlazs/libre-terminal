@@ -207,10 +207,44 @@ def start_stop_start():
         check(code2 == 0 and a.up() and a.opened() == [a.url] and "Everything is running" in text2, f"the second one opens the page, once ({a.opened()}, {text2})")
 
 
+# ---------------------------------------------------------------- two starts, one window
+def two_starts(fits):
+    with App(f"two-{fits}", fits=fits) as a:
+        first = a.start()
+        time.sleep(0.2)
+        code2, text2 = out(a.start())
+        code, text = out(first)
+        check(a.opened() == [a.url] and code == 0 and "Everything is running" in text, f"two starts open one window (a set to open on: {fits}, {a.opened()})")
+        check(code2 == 0 and "already starting" in text2 and a.url in text2 and "is open" not in text2, f"the second says that it is starting, and where ({text2})")
+        code3, text3 = out(a.start())
+        check(code3 == 0 and a.opened() == [a.url] * 2 and "is open" in text3, f"a start later on opens a window again ({a.opened()}, {text3})")
+
+
+def start_beside_a_waiting_one():
+    with App("later", v5=9) as a:                               # the page is open, its data service needs a while
+        first = a.start()
+        until(a.opened, "the page opens")
+        time.sleep(launcher.OPENED_S + 0.3)
+        second = a.start()
+        until(lambda: len(a.opened()) == 2, "a start after that opens a window, though the first still waits")
+        check(first.poll() is None, "the first start is still waiting")
+        (code, text), (code2, text2) = out(first), out(second)
+        check(code == code2 == 0 and "Everything is running" in text and "Everything is running" in text2 and a.opened() == [a.url] * 2, f"both end well ({text2})")
+
+
+def start_behind_one_without_browser():
+    with App("quiet", v5=0.2) as a:
+        first = a.start("--no-browser")
+        time.sleep(0.2)
+        code, text = out(a.start())
+        check(out(first)[0] == 0 and code == 0 and a.opened() == [a.url] and "already starting" not in text, f"a start that opens no browser keeps no other from it ({a.opened()}, {text})")
+
+
 SCENARIOS = [
     (stopped_while_waiting, "stop-v5", {"v5": 60}, lambda a: a.up()),
     (stopped_while_waiting, "stop-build", {"v5": 0.2, "build": 60}, lambda a: a.job() == "building"),
     (stopped_after_opening,), (stopped_with_wait,), (page_gone,), (start_during_stop,), (start_stop_start,),
+    (two_starts, True), (two_starts, False), (start_beside_a_waiting_one,), (start_behind_one_without_browser,),
 ]
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:         # each in a folder and on ports of its own
     for f in [ex.submit(*s) for s in SCENARIOS]:
