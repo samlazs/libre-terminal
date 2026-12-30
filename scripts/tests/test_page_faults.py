@@ -88,6 +88,32 @@ CASES = r"""
     const t = await scripted(); all(t, down); t.go(); await until(() => banner(t), "the line");
     usual(t); t.go("d:semis", "other"); await wait(700); assert(!banner(t), "gone with its cards: " + banner(t));
   });
+  await scenario("a company typed while the data service starts, hangs or fails is found on this computer", async () => {
+    const t = await scripted(); usual(t); t.go(); await drawn(t, "s1");
+    const box = t.$("#goto"), service = t.S.backends[0], was = {up: service.up, starting: service.starting, service: service.service};
+    const type = async q => { box.focus(); box.value = q; box.dispatchEvent(new t.win.Event("input")); const from = performance.now(); await until(() => found()[0] || /Not in the list/.test(list()), "an answer to " + q); return performance.now() - from; };
+    const found = () => t.all(".goto-list .opt .tag.sec").map(x => x.parentNode.querySelector(".gl").textContent), list = () => (t.$("#pop-root") || {}).textContent || "";
+    const asked = () => t.asked.filter(a => a.path === "/x/search").length;
+    const yahoo = {json: {results: [{symbol: "APC.DE", name: "Apple Inc.", type: "equity", type_label: "Equity"}]}};
+    t.answer["/x/search"] = () => new Promise(() => {});
+    Object.assign(service, {up: false, starting: true, service: "running"});
+    await type("apple");
+    assert(found()[0] === "AAPL" && asked() === 0 && /list on this computer/.test(list()), "starting: found here, and nobody waits for the service: " + found() + " " + asked() + " " + list());
+    await type("qqzzv nothing");
+    assert(!found().length && /follows as soon as/.test(list()), "not in the list: says what follows: " + list());
+    t.answer["/x/search"] = () => ({json: {results: [{symbol: "QQZ.DE", name: "Qqzzv", type: "equity", type_label: "Equity"}]}});
+    Object.assign(service, was, {up: true, starting: false});
+    await until(() => found()[0] === "QQZ.DE", "asked worldwide by itself once the service is there");
+    t.answer["/x/search"] = () => new Promise(() => {});
+    const took = await type("siemens");
+    assert(/^SIE/.test(found()[0]) && took < 3000, "no answer in time: found here: " + found() + " after " + took);
+    t.answer["/x/search"] = () => refusal(502, "upstream", "Yahoo Finance did not answer");
+    await type("microsoft");
+    assert(found()[0] === "MSFT", "refused: found here: " + found());
+    t.answer["/x/search"] = () => yahoo;
+    await type("apple");
+    assert(found()[0] === "APC.DE" && !/list on this computer/.test(list()), "answered: the worldwide rows: " + found());
+  });
   await scenario("a card that reads many filings says that, not one name", async () => {
     const t = await scripted(); usual(t); t.answer["/x/two"] = () => new Promise(() => {}); t.go();
     await wait(6000); assert(/Several company filings are being read…/.test(t.card("s2").body()), "after five seconds: " + t.card("s2").body());
