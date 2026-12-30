@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from unittest.mock import patch
 
 from _browser import CAPTURE, REPORT, browser_error, find_browser
 from _common import ROOT, browser_server, check, done
@@ -97,7 +98,7 @@ check(bool(re.match(r"^\d{4}-\d{2}-\d{2}$", snap_date)), f"manifest snapshot_dat
 routes = manifest.get("routes") or {}
 check(isinstance(routes, dict) and len(routes) >= 100, f"manifest has showcase routes ({len(routes)})")
 check(manifest.get("fallback_routes") == {}, f"manifest has no silent fallback_routes ({manifest.get('fallback_routes')})")
-check(isinstance(manifest.get("default_groups"), dict) and "d:credit" in manifest["default_groups"], "manifest has default_groups for Credit")
+check(manifest["default_groups"].get("d:credit") == {"Issuer": "AAPL"}, "Credit starts with the SEC issuer only")
 search_syms = {str(r.get("symbol") or "").upper() for r in (manifest.get("search_index") or []) if isinstance(r, dict)}
 check({"AAPL", "JPM", "SPY"}.issubset(search_syms), f"manifest search_index includes showcase tickers ({len(search_syms)} total)")
 
@@ -125,6 +126,8 @@ for r_key, p_fname in routes.items():
             if not rel_frm.is_file():
                 missing_frames.append(frm)
 check(missing_keys == 0, f"all manifest routes resolve inside their packs ({missing_keys} missing)")
+check({key: name for name, pack in pack_cache.items() for key in pack["entries"]} == routes,
+      "no unlisted recordings in demo packs")
 check(not missing_frames, f"all earnings release frames exist ({missing_frames})")
 check((FRAMES / "sec-8k-aapl.html").is_file() and (FRAMES / "sec-8k-jpm.html").is_file(), "AAPL and JPM SEC 8-K frames exist")
 
@@ -132,7 +135,8 @@ user = getpass.getuser()
 user_rx = re.compile(rf"(?i)(?:\\|/){re.escape(user)}(?:\\|/|$)") if user and len(user) >= 3 else None
 secrets = redact._key_values()
 hygiene_errors: list[str] = []
-scan_files = [index_path, demo_js_path, demo_css_path] + sorted(p for p in DEMO.rglob("*") if p.is_file())
+scan_files = [index_path] + sorted(p for p in DEMO.rglob("*") if p.is_file())
+restricted = []
 for f in scan_files:
     rel = f.relative_to(ROOT).as_posix()
     raw = f.read_bytes()
@@ -141,6 +145,8 @@ for f in scan_files:
     if b"\r\n" in raw:
         hygiene_errors.append(f"{rel}: CRLF")
     txt = raw.decode("utf-8", errors="strict")
+    for issue in bd._redistribution_issues(txt):
+        restricted.append(f"{rel}: {issue}")
     if f.suffix == ".json":
         json.loads(txt)
     if pc._PATH_RX.search(txt) or (user_rx and user_rx.search(txt)):
@@ -150,6 +156,34 @@ for f in scan_files:
     if any(sec in txt for sec in secrets):
         hygiene_errors.append(f"{rel}: secret leak")
 check(not hygiene_errors, f"demo privacy & hygiene scan clean ({hygiene_errors[:3]})")
+check(not restricted, f"no restricted content in any demo file ({restricted})")
+dashboards = json.loads((DATA / "dashboards.json").read_bytes())
+check({(d["id"], t["id"]) for d in dashboards["dashboards"] for t in d["tabs"] if t.get("demo")} == bd.SHOWCASE_TABS,
+      "preview tabs match the recorder")
+check(bd._demo_dashboards(dashboards) == dashboards, "demo transformation is stable on the frozen layouts")
+for route in (
+    "/api/v1/fixedincome/bond_indices?provider=fred", "/api/v1/fixedincome/mortgage_indices",
+    "/api/v1/finra/fixedincome/bond_historical", "/api/v1/fixedincome/corporate/bond_prices",
+    "/other?provider=FINRA", "/other?series_id=BAMLH0A0HYM2", "/other?series_id=OBMMIC30YF",
+    "/x/bond_lookup", "/x/bond_curve", "/x/bond_pricer", "/x/news", "/x/news?feeds=all",
+    "/api/v1/yfinance/tv_widget/view",
+    *("/x/macro_chart?preset=" + preset for preset in ("credit_spreads", "credit_regions", "hy_by_rating", "ig_by_rating")),
+):
+    check(bd._refused_route(route) and bd._redistribution_issues(json.dumps({"GET " + route: {}})),
+          f"refused before capture and in recorded routes: {route}")
+for value in ('BAMLC0A0CM', 'OBMMIC30YF', 'ICE BofA', 'Optimal Blue', '037833CJ7', 'US037833CJ77',
+              '"moodys_rating":"Aaa"', '"sp_rating_date":null', '"rating":"AA+"', '"excerpt":"story"',
+              '"source":"Reuters"', 'yfinance_tv_widget_obb'):
+    check(bd._redistribution_issues(value), f"restricted content detected outside route keys: {value}")
+check(not bd._refused_route("/api/v1/fixedincome/corporate/hqm?provider=fred")
+      and not bd._refused_route("/x/debt_maturity_wall?company=AAPL"), "Treasury and SEC routes remain recordable")
+with patch("urllib.request.urlopen", side_effect=AssertionError("refused request reached the network")):
+    try:
+        bd._http_json("http://127.0.0.1/x/news?feeds=all", "http://127.0.0.1")
+    except ValueError as exc:
+        check("public recording" in str(exc), "refused before making an HTTP request")
+    else:
+        raise AssertionError("recorder accepted publisher feeds")
 
 
 # 2. Headless Edge subpath checks (/libre-terminal/)
@@ -242,10 +276,15 @@ __HELPERS__
   await revealAndWait();
   var st = tabStats();
   ok(st.errs.length === 0 && st.spins === 0, "Markets Overview no errors/spinners: " + JSON.stringify(st.errs));
+  ok(!st.demos.length, "Markets Overview has no unrecorded cards");
   ok(st.plots >= 2 && st.rows >= 50, "Markets Overview rendered charts (" + st.plots + ") and table rows (" + st.rows + ")");
   var sortTh = document.querySelector("#canvas table thead th");
   if (sortTh) { sortTh.click(); await settle(40); }
   ok(document.querySelectorAll("#canvas table tbody tr").length >= 10, "Markets table sortable click kept rows intact");
+  ok(T.openDashboard("d:markets", "chart"), "open Markets Chart");
+  await revealAndWait();
+  st = tabStats();
+  ok(!st.errs.length && !st.spins && !st.demos.length && st.plots && st.rows, "Markets Chart uses recorded data");
 
   // 2. Company (AAPL & JPM + SEC 8-K + ZZZZ unavailable)
   var compTabs = [
@@ -259,7 +298,7 @@ __HELPERS__
     ok(T.openDashboard("d:eq-company", ct.tab), "open Company > " + ct.tab);
     await revealAndWait();
     st = tabStats();
-    ok(st.errs.length === 0 && st.spins === 0, "Company " + ct.tab + " AAPL clean: " + JSON.stringify(st.errs));
+    ok(st.errs.length === 0 && st.spins === 0 && !st.demos.length, "Company " + ct.tab + " AAPL clean: " + JSON.stringify(st));
     ok(st.plots >= ct.minPlots && st.rows >= ct.minRows, "Company " + ct.tab + " AAPL plots=" + st.plots + " rows=" + st.rows);
     if (ct.frameEnd) {
       ok(st.frames.some(function (s) { return s.indexOf(ct.frameEnd) >= 0; }), "Company Estimates AAPL iframe loaded " + ct.frameEnd + " got " + JSON.stringify(st.frames));
@@ -288,15 +327,15 @@ __HELPERS__
   ok(st.demos.some(function (txt) { return txt.indexOf("Not included in this frozen preview.") >= 0; }), "Uncaptured ticker ZZZZ shows clean demo notice");
   T.setGroup(symG, "AAPL");
 
-  // 3. Credit > Bond Lookup (TRACE) & Spreads
-  ok(T.openDashboard("d:credit", "bond-lookup-trace"), "open Credit > Bond Lookup");
+  // 3. The original Credit deep link now opens SEC maturities and Treasury yields.
+  ok(T.openDashboard("d:credit", "bond-lookup-trace"), "open Credit > Debt & Yields");
   await revealAndWait();
   st = tabStats();
-  ok(st.errs.length === 0 && st.spins === 0 && st.plots >= 2 && st.rows >= 5, "Credit Bond Lookup rendered plots=" + st.plots + " rows=" + st.rows);
+  ok(st.errs.length === 0 && st.spins === 0 && !st.demos.length && st.cards === 3 && st.plots >= 2 && st.rows >= 5, "Credit Debt & Yields " + JSON.stringify(st));
   ok(T.openDashboard("d:credit", "spreads"), "open Credit > Spreads");
   await revealAndWait();
   st = tabStats();
-  ok(st.errs.length === 0 && st.spins === 0 && st.plots >= 1, "Credit Spreads rendered plots=" + st.plots);
+  ok(st.errs.length === 0 && st.spins === 0 && !st.demos.length && st.cards === 5 && st.plots >= 2 && st.rows >= 5, "Credit Spreads " + JSON.stringify(st));
 
   // 4. Rates & Curves > Policy Expectations & By Country (US -> germany)
   ok(T.openDashboard("d:rates", "policy-expectations"), "open Rates > Policy Expectations");
@@ -341,11 +380,16 @@ __HELPERS__
   st = tabStats();
   ok(st.errs.length === 0 && st.spins === 0, "Uncaptured dashboard clean (no err/spinner)");
   ok(st.demos.some(function (txt) { return txt.indexOf("Not included in this frozen preview.") >= 0; }), "Uncaptured dashboard shows clean demo notice");
+  ok(!st.cards && st.demos.length === 1, "one notice instead of a grid of unavailable cards");
+  document.querySelector("#canvas .demo-guide a").click();
+  await settle(100);
+  await revealAndWait();
+  ok(T.S.cur.id === "d:markets" && tabStats().plots >= 2, "notice leads back to the recorded overview");
   var tpMiss = await T.request("https://demo.libre-terminal.local/api/v1/federal_reserve/sf/term_premium?maturity=10&provider=federal_reserve&start_date=2022-01-01");
   var tpBody = await tpMiss.json();
   ok(tpMiss.status === 404 && tpBody && tpBody.error && tpBody.error.kind === "demo_unavailable", "Changed start_date returns demo_unavailable instead of 2015 data");
 
-  window.__fcNotes = ["desktop demo checks passed across all 6 showcase suites + uncaptured fallbacks"];
+  window.__fcNotes = ["desktop demo checks passed across all 7 showcase dashboards + uncaptured fallbacks"];
   console.log("frontend checks: " + n + " passed");
 })(window.T);
 """

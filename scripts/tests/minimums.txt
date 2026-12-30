@@ -10,7 +10,7 @@ test_ai_datasets 173 173 173
 test_ai_engine 354 354 354
 test_ai_eval 171 171 171
 test_ai_security 249 249 249
-test_ai_tools 225 199 199
+test_ai_tools 226 200 200
 test_ai_workspaces_data 43 43 43
 test_asof 37 37 37
 test_asof_equity 57 57 57
@@ -116,6 +116,8 @@ test_launcher_server 194 191 191
 test_legend_change 9 9 9 browser browser
 test_links 32 32 32
 test_logs 14 12 12
+test_look 369 369 369
+test_look_tables 25 25 25 browser browser
 test_low 39 39 39
 test_manual_refresh 21 21 21
 test_market_scatter 50 50 50
@@ -162,6 +164,7 @@ test_release_assets 45 45 45
 test_returns 38 38 38
 test_revisions 55 55 55
 test_risk 90 90 90
+test_search 440 440 440 browser
 test_sec_events 137 137 137
 test_sec_growth 16 16 16
 test_sec_quarters 20 20 20
