@@ -65,11 +65,15 @@
 [data-style] .tv th { background: var(--stick-head); }
 [data-style] .tv td.pin { background: var(--stick); }
 [data-style] .tv th.pin { background: var(--stick-head); }
+[data-style] .tv.sx .pin, [data-style] .tv.sx tr:hover td.pin { box-shadow: var(--edge); clip-path: inset(0 -16px 0 0); }
 [data-style] .tv tr:nth-child(even):not(.tot, .hl, .pinrow, .sec, .node):not(:hover) td:not(.heat, .pin) { background-color: #ffffff05; }
 /* heat: a shade over the colour table.js sets, so white figures keep 4.5; excluded rows lose their heat */
 [data-style] .tv td.heat { background-image: linear-gradient(#00000024, #00000024) !important; }
 [data-style] .tv tr.comp-excl td.heat { background: none !important; }
+/* a name that opens something is told from plain text at rest: 2:1 against it, in both looks */
+[data-style] .tv :is(td.click, td a) { color: var(--link); }
 [data-style] .tv td.null { color: var(--empty); }
+[data-style] .tv tr:is(.hl, .tot, .pinrow) td.null { color: var(--text-2); }
 [data-style] .tv td.ind { color: var(--text-2); }
 [data-style] .tv tr:is(.hl, .tot) td, [data-style] .tv tr:is(.hl, .tot) td.pin { background: var(--selected); }
 [data-style] .tv tr.sec td, [data-style] .tv tr.sec:hover td { background: var(--stick-head); color: var(--text-2); font-weight: 600; }
@@ -151,9 +155,8 @@
 [data-style=glass] .w:not(.max) :is(.w-head, .w-strip, .w-params) { --accent: #d6edfd; --muted: #c6d1d9; --empty: #c2cdd5; }
 [data-style=glass] :is(.w.max, .w.dragging) {
   --page: #13171a; --surface-1: #191f24; --head: #21292f; --surface-2: #262e34; --surface-3: #353f47; --selected: #34414b; }
-/* regions are parted by hairlines alone; the sidebar's fades out where the light crosses it */
-[data-style=glass] :is(#sidebar, .ai-sb) { background: none; border-right: 0; position: relative; }
-[data-style=glass] :is(#sidebar, .ai-sb)::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 1px; pointer-events: none; background: linear-gradient(transparent, var(--divider) 130px); }
+/* one pane: regions and card columns are parted by space and light, never by a rule from top to bottom */
+[data-style=glass] :is(#sidebar, .ai-sb) { background: none; border-right: 0; }
 [data-style=glass] :is(#topbar, .ai-ws-bar) { background: none; }
 [data-style=glass] .dash-item:hover:not(.active) { background: #dcefff14; }
 [data-style=glass] :is(.dash-item.active, .ai-desk.on, .tab.active, .ws-tab.on, .style-switch [aria-pressed=true]) { background: var(--pill); color: #fff; box-shadow: var(--pill-edge); }
@@ -175,25 +178,32 @@
   background: var(--sky) calc(-1 * var(--sb)) 0 / 100vw 100vh no-repeat; border-bottom: 1px solid var(--divider); }
 [data-style=glass] #command-stack.scrolled { -webkit-backdrop-filter: blur(10px); backdrop-filter: var(--lens, blur(2px)) blur(10px); }
 [data-style=glass] #command-stack.scrolled::before { opacity: .92; }
-/* no gutter: each card gives back the 3 px a side the grid took, and owns one hairline right and below. The outer one is cut off. */
-[data-style=glass] #canvas { margin: 0; overflow: clip; }
-[data-style=glass] #canvas > .w:not(.max) { --bleed: -3px; box-sizing: content-box; margin: -3px; padding: 3px; border: solid var(--divider); border-width: 0 1px 1px 0; border-radius: 0; background: none; }
-[data-style=glass] .w > :not(.w-resize) { margin-inline: var(--bleed, 0); }
-[data-style=glass] .w > .w-head { margin-top: var(--bleed, 0); }
-[data-style=glass] .w > .w-foot { margin-bottom: var(--bleed, 0); }
+/* a scrollbar at the edge of a card must not read as a rule either: quiet until the pointer is on its card */
+[data-style=glass] :is(.w, #sidebar) ::-webkit-scrollbar-thumb { background-color: #dcefff14; }
+[data-style=glass] :is(.w, #sidebar):hover ::-webkit-scrollbar-thumb { background-color: #dcefff4d; }
+[data-style=glass] :is(.w, #sidebar) ::-webkit-scrollbar-thumb:hover { background-color: var(--axis); }
+/* a card is a stretch of the pane: space beside it, light at its head, a line below it that fades out at both ends */
+[data-style=glass] #canvas { margin: 2px 4px; }
+[data-style=glass] #canvas > .w:not(.max) { --side: 5px; padding-inline: var(--side); border: 0; border-radius: 0; background: linear-gradient(90deg, transparent, var(--divider) 7%, var(--divider) 93%, transparent) bottom / 100% 1px no-repeat; }
+[data-style=glass] #canvas > .w:not(.max, .dragging) > :is(.w-head, .w-strip, .w-params) { background: none; }
+@media (max-width: 1280px) { [data-style=glass] #canvas { margin: 2px 0; } [data-style=glass] #canvas > .w:not(.max) { --side: 0px; } }     /* no column loses a figure to the space */
 [data-style=glass] .w > .w-foot:empty { display: block; padding: 0; border: 0; }
 [data-style=glass] #canvas > .w.dragging { background: var(--surface-1); opacity: .97; box-shadow: var(--sheet); outline: 1px solid var(--accent); }
 [data-style=glass] .ai-card > .w { border: 0; border-radius: 0; background: none; }
-/* sticky cells are solid only while something passes under them (.sx / .sy from glass.js) */
-[data-style=glass] .tv:not(.sy) th, [data-style=glass] :not(.sy) > .ai-table th { background: #e4f5ff0d; }
+/* sticky cells are solid while anything passes under them, down or sideways (.sx / .sy from glass.js) */
+[data-style=glass] .tv:not(.sx, .sy) th, [data-style=glass] :not(.sy) > .ai-table th { background: #e4f5ff0d; }
 [data-style=glass] .tv:not(.sx) :is(td, tr:hover td).pin { background: none; }
-[data-style=glass] .tv.sx { --hover-solid: #2b363f; }
+[data-style=glass] .tv:not(.sx) :is(th, td).pin:not(tr:hover *) { box-shadow: none; }
+[data-style=glass] .tv:not(.sx) tr:nth-child(even):not(.tot, .hl, .pinrow, .sec, .node):not(:hover) td.pin { background: #ffffff05; }
+[data-style=glass] .tv.sx { --hover-solid: #2a3d4e; }
 [data-style=glass] .tv:not(.sx) tr:hover td, [data-style=glass] .tv.sx tr:hover td:not(.pin) { background: var(--tint-2); }
 [data-style=glass] .tv:not(.sx) tr:is(.sec, .sec:hover, .rg-sec) td { background: var(--tint-1); }
 [data-style=glass] .tv:not(.sx) tr:is(.hl, .tot) td { background: var(--tint-on); }
-[data-style=glass] .tv.sx tr:is(.hl, .tot) td.pin { background: #34414b; }
+[data-style=glass] .tv.sx tr:is(.hl, .tot, .pinrow) td.pin { background: #30465a; }
 [data-style=glass] .tv tr.pinrow.pin-one td { background: var(--stick-head); }
-[data-style=glass] .tv td.click:not(:hover) { color: #d2e6f5; }
+/* news: the two columns stand apart by space; moves sit in a dark well, so red and green keep 4.5 on any strip of the sky */
+[data-style=glass] .news-sections { column-rule: 0; column-gap: 12px; }
+[data-style=glass] .news-co { background: var(--well); }
 [data-style=glass] .own { gap: 0; }
 [data-style=glass] .own-t { background: none; border-width: 0 0 0 2px; border-radius: 0; }
 [data-style=glass] :is(.fold-note, .ai-blocks) { background: var(--tint-0); margin: 0; border: 0; border-bottom: 1px solid var(--divider); border-radius: 0; }

@@ -4,7 +4,7 @@
 :root[data-style] {
   /* chart colours, the same in both looks and in every PNG; glass.js reads them from here */
   --chart-1: #5aa2ff; --chart-2: #ddd82d; --chart-3: #ea6294; --chart-4: #56ebe6;
-  --chart-5: #576ae2; --chart-6: #827729; --chart-7: #c9faac; --chart-8: #d8a330;
+  --chart-5: #827729; --chart-6: #765cfa; --chart-7: #faaa8c; --chart-8: #a0aa00;
   --chart-up: #3ecf8e; --chart-down: #ff6257; --chart-warn: #ffca76;
   --heat-up: #18774c; --heat-mid: #2a2a2a; --heat-down: #b5382f;
   /* type */
@@ -14,13 +14,14 @@
   /* space and frame */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
   --sb-w: clamp(226px, 10vw, 248px); --sb: var(--sb-w); --bar-h: 46px;
+  --edge: 9px 0 9px -7px #000c;     /* more columns lie under the pinned one */
   --accent-ink: #061427; --warn: #ffca76; --crit: #ff6b6b; --up: #3ecf8e;
 }
 :root[data-style="pro"] {
   --page: #101010; --rail: #161616; --surface-1: #1c1c1c; --head: #212121; --surface-2: #292929; --surface-3: #343434; --selected: #343434;
   --hair: #303030; --divider: #303030; --border: #3a3a3a; --border-ctl: #707070; --axis: #606060;
   --text: #f6f6f6; --text-2: #d8d8d8; --muted: #a2a2a2; --empty: #9d9d9d;
-  --accent: #5aa2ff; --down: #ff6f65; --down-hi: #ff8a81;
+  --accent: #5aa2ff; --link: #5aa2ff; --down: #ff6f65; --down-hi: #ff8a81;
   --field: #101010; --stick: #1c1c1c; --stick-head: #242424; --solid: #1c1c1c; --note-warn: #3a2d0a; --note-info: #13253a;
   --gutter: 8px; --radius: 6px; --r-pill: 6px; --r-sheet: 10px;
   --lift: inset 0 1px #ffffff0a; --sheet: 0 20px 65px #000b, inset 0 1px #ffffff0d; --scrim: #000a;
@@ -30,8 +31,8 @@
   --page: #13171a; --rail: #191e22; --surface-1: #191f24; --head: #21292f; --surface-2: #262e34; --surface-3: #353f47; --selected: #34414b;
   --hair: rgba(210,226,238,.11); --divider: #d1e5f331; --border: #d2e8ff2e; --border-ctl: #8fa3b3; --axis: #7f909c;
   --text: #f5f8fa; --text-2: #dbe3e9; --muted: #bbc6cf; --empty: #afbbc5;
-  --accent: #a5d9fa; --down: #ff857c; --down-hi: #ffa49c;
-  --field: #090f166b; --stick: #1a2127; --stick-head: #212a31; --solid: #191f24; --note-warn: #ffca7624; --note-info: #a5d9fa1f;
+  --accent: #a5d9fa; --link: #74bdf5; --down: #ff8f86; --down-hi: #ffaaa3;
+  --field: #090f166b; --stick: #1a2733; --stick-head: #20303e; --solid: #191f24; --note-warn: #ffca7624; --note-info: #a5d9fa1f;
   --gutter: 0px; --radius: 12px; --r-pill: 30px; --r-sheet: 16px;
   --lift: inset 0 1px #ffffff18, 0 3px 9px #03081236; --sheet: 0 20px 65px #000b, inset 0 1px #ffffff0d; --scrim: #0008;
   --plot-ground: #191f24; --plot-hover: #262e34;
@@ -42,7 +43,8 @@
   /* the sky: painted once per window, always the size of the window */
   --sky: radial-gradient(ellipse 44vw 190px at 50vw 0, #3267a5 0, #2a588d99 46%, transparent 100%),
     radial-gradient(ellipse 92vw 46vh at 34vw 0, #2b5686b0, #22405f66 48%, transparent 100%),
-    linear-gradient(178deg, #20292f, #181e23 48%, #14191d);
+    radial-gradient(ellipse 80vw 80vh at 76vw 80vh, #28547c57, #22486933 50%, transparent 100%),
+    linear-gradient(176deg, #1f2d39, #1a2935 46%, #1c344b);
   /* overlays: sheets of thicker glass */
   --sheet-fill: #171e23eb;
   --shine: radial-gradient(ellipse at 12% -25%, #f0f9ff26, transparent 43%), linear-gradient(114deg, #ffffff14, #ffffff04 27%, transparent 58%, #b8dfff10);
