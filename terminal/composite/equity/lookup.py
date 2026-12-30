@@ -94,6 +94,16 @@ def search(query="", **_):
     return {"results": C.cached(("search", q.lower()), 900, run)}
 
 
+def etf_search(query="SPY"):
+    """International listings in Yahoo's symbol search. Preserve exchange suffixes on selection."""
+    hits = [r for r in search(query)["results"] if r["type"] == "etf"]
+    if not hits:
+        raise C.CompositeError("No matching ETFs found in Yahoo Finance worldwide search.", kind="not_covered")
+    meta = C._meta([r["symbol"] for r in hits])
+    return {"results": [dict(symbol=r["symbol"], name=r["name"], currency=(meta.get(r["symbol"]) or {}).get("currency"),
+                             exchange="TSX" if r["exchange"] == "TOR" else r["exchange"]) for r in hits]}
+
+
 META_TTL = 24 * 3600
 
 

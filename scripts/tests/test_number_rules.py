@@ -169,4 +169,12 @@ for kind in ("shorts.interest", "company.filings"):
     check(members[0][3]["mk"] == ["us"], f"{kind}: AAPL stays US")
 check("CIRO" in CONCEPTS["shorts.interest"]["hint"], "Canadian position report named")
 
+
+
+for ticker, exchange, ccy in [("SPY", "NYSE ARCA", "USD"), ("XIU.TO", "TOR", "CAD")]:
+    matches = [{"symbol": ticker, "asset_type": "ETF", "exchange": exchange}, {"symbol": "ZZ", "asset_type": "equity"}]
+    with patch.object(C, "api", return_value=matches), patch.object(C, "_meta", return_value={ticker: {"currency": ccy}}):
+        found = C.dispatch("etf_search", {"query": ticker.split(".")[0]})
+        check([(r["symbol"], r["currency"]) for r in found["results"]] == [(ticker, ccy)], "world ETF listing with currency")
+
 done("number_rules")

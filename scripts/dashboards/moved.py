@@ -447,6 +447,8 @@ MOVED_UIDS = {
         },
     },
     "1.9.2": {
+        # Same slot, different query and columns. Do not apply TSX-only filters to global results.
+        "d:etfs": {"etf-search-movers-2": None},
         # Company > Financials -> Segments (own first-screen tab) and Ownership & Insiders
         "d:eq-company": {
             "financials-3": "segments-0",

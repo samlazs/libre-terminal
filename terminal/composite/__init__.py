@@ -87,7 +87,7 @@ from .macro.views import (  # noqa: F401
 from .macro.eurostat import SOURCES as EUROSTAT_SOURCES, latest as _eurostat_latest  # noqa: F401
 from .geo.gpr import _gpr, GPR_NAMES, gpr_table  # noqa: F401
 from .geo.shipping import PORTWATCH_FIELDS, _chokepoints, CHOKEPOINT_ORDER, chokepoint_monitor  # noqa: F401
-from .equity.lookup import TYPE_NAMES, MINOR_UNITS, _syms, non_us_listing, us_only, search, META_TTL, _meta, _first, snapshot  # noqa: F401
+from .equity.lookup import TYPE_NAMES, MINOR_UNITS, _syms, non_us_listing, us_only, search, etf_search, META_TTL, _meta, _first, snapshot  # noqa: F401
 from .equity.comps import (  # noqa: F401
     _slug, _norm_name, _profiles, _yahoo_recs, _peers, COMP_FIELDS, _METRICS, _ev_parts, _ev_figures, comps, is_bank, BANK_NA,
 )
@@ -209,8 +209,8 @@ def static_sources(name, params=None):
         return [src("Yahoo Finance", "consensus estimates, reported EPS and revenue, prices", YAHOO_URL)] + \
             ([src("Nasdaq", "report timing and fiscal quarter (earnings calendar)", "https://www.nasdaq.com/market-activity/earnings"),
               src("SEC", "earnings release: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")] if name == "earnings" else [])
-    if name in ("comps", "snapshot", "search"):
-        return [src("Yahoo Finance", "company profile, quote, valuation and consensus" if name != "search" else "symbol search", YAHOO_URL)]
+    if name in ("comps", "snapshot", "search", "etf_search"):
+        return [src("Yahoo Finance", "company profile, quote, valuation and consensus" if name not in ("search", "etf_search") else "symbol search", YAHOO_URL)]
     if name == "series_search":
         return [src("FRED", "series search", "https://fred.stlouisfed.org/")]
     if name == "chart":
@@ -431,7 +431,7 @@ ROUTES = {
     'policy_rates': policy_rates, 'policy_rate_history': policy_rate_history,
     'rates_by_country': rates_by_country, 'rate_history': rate_history, 'macro_chart': macro_chart,
     'compare': compare, 'chokepoint_monitor': chokepoint_monitor, 'gpr_table': gpr_table,
-    'search': search, 'watchlist': watchlist, 'chart': chart, 'comps': comps, 'snapshot': snapshot,
+    'search': search, 'etf_search': etf_search, 'watchlist': watchlist, 'chart': chart, 'comps': comps, 'snapshot': snapshot,
     'earnings': earnings, 'earnings_history': earnings_history, 'consensus': consensus,
     'earnings_reports': earnings_reports, 'earnings_release': earnings_release,
     'country_monitor': country_monitor, 'cpi_history': cpi_history, 'fx_matrix': fx_matrix, 'fx_moves': fx_moves, 'fx_trend': fx_trend,
