@@ -26,8 +26,9 @@ def to_here():
     socket.getaddrinfo = lambda _host, *a, **kw: real("127.0.0.1", *a, **kw)
 
 
-def obey(ask):
-    """Commands of the test, a line each: "busy <seconds>" asks from twelve threads for so long; "ask" once, with 3 s to wait. Says what came of it."""
+def obey(ask, moment=lambda: None):
+    """Commands of the test, a line each: "busy <seconds>" asks from twelve threads for so long; "ask" once, with 3 s to wait, at the
+    moment given. Says what came of it."""
     print("ready", flush=True)
     for line in sys.stdin:
         what, _, seconds = line.strip().partition(" ")
@@ -43,6 +44,8 @@ def obey(ask):
             print("done", flush=True)
         else:
             try:
+                moment()
+                began = time.monotonic()
                 ask(3)
                 print(f"{time.monotonic() - began:.3f}", flush=True)
             except Exception as e:  # noqa: BLE001
@@ -61,7 +64,7 @@ def page_server(sec, ui):
 
 
 def data_service(sec):
-    """Ten requests of other apps wait here all the time; "ask" and "busy" are the page's own."""
+    """Ten requests of other apps come here at once, again and again; "ask" and "busy" are the page's own."""
     spec = importlib.util.spec_from_file_location("rb", ROOT / "scripts" / "run_backend.py")
     rb = importlib.util.module_from_spec(spec)
     sys.argv = ["run_backend.py", "v5"]
@@ -69,14 +72,23 @@ def data_service(sec):
     rb.install_sec_pace([])
     from openbb_sec.utils import ratelimit
 
+    came = threading.Event()
+    together = threading.Barrier(10, action=came.set)
+
     def others():
         rb.CALLER_POOL.set("outside")
         while True:
+            together.wait()
             with contextlib.suppress(Exception):
                 ratelimit.sec_make_request(f"http://www.sec.gov:{sec}/o", timeout=20)
     for _ in range(10):
         threading.Thread(target=others, daemon=True).start()
-    obey(lambda wait: ratelimit.sec_make_request(f"http://www.sec.gov:{sec}/v", timeout=wait))
+
+    def right_after_them():
+        came.clear()
+        came.wait(10)
+        time.sleep(0.1)
+    obey(lambda wait: ratelimit.sec_make_request(f"http://www.sec.gov:{sec}/v", timeout=wait), right_after_them)
 
 
 def other_app(sec, ui):
