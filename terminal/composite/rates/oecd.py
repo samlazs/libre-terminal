@@ -8,7 +8,7 @@ import re
 import composite as C
 from composite.core import contract as K
 
-from .curve_sources import CURVE_FEEDS
+from .curve_sources import CURVE_FEEDS, monthly_name
 from .sovereign import COUNTRY_KEYS, TENORS, load_yield
 
 
@@ -277,7 +277,7 @@ def _monthly(keys, duration, start, source):
         for key, (sid, pts) in C._fred_mei(need_fred, duration, start).items():
             pts = [p for p in pts if p[0] >= start]
             if pts:
-                found[key] = (C.COUNTRIES[key][0] if key in C.COUNTRIES else key.replace("_", " ").title(), pts, "fred")
+                found[key] = (monthly_name(key), pts, "fred")
                 fred_ids.append((key, sid))
     return found, [k for k in keys if k not in found], fred_ids, oecd_err, newest
 
@@ -344,7 +344,7 @@ def rates_by_country(source="auto", **_):
     def from_fred():
         start = f"{dt.date.today().year - 2}-01-01"
         got = {d: C._fred_mei(list(FRED_MEI), d, start) for d in ("immediate", "short", "long")}
-        names = {k: C.COUNTRIES[k][0] if k in C.COUNTRIES else k.replace("_", " ").title() for k in FRED_MEI}
+        names = {k: monthly_name(k) for k in FRED_MEI}
         return [{names[k]: pts for k, (sid, pts) in got[d].items()} for d in ("immediate", "short", "long")], \
             [C.src("FRED", f"OECD interest-rate series republished by FRED ({FRED_MEI_PREFIX[d]}xxM156N), {DURATIONS[d]}", "https://fred.stlouisfed.org/tags/series?t=interest+rate%3Boecd")
              for d in ("immediate", "short", "long") if got[d]]

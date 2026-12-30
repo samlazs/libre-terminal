@@ -658,7 +658,7 @@ def test_reconnect_and_resume():
         check(wait_until(lambda: svc.store.get_cursor(r.url, "room") == NOW - 58), "cursor = newest after EOSE")
         conns = r.connection_count()
         r.drop_clients()
-        check(wait_until(lambda: r.client_count() == 0), "relay dropped the client")
+        check(wait_until(lambda: r.client_count() == 0 or r.connection_count() > conns), "relay dropped the client")   # it may be back already
         while_down = msg(SK_B, "while down", created_at=NOW - 30)
         r.add_event(w(while_down))
         check(wait_until(lambda: r.connection_count() > conns and len(r.reqs) >= 2), "client reconnected")
