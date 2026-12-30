@@ -80,6 +80,8 @@ NAMES = {"v5": "Data service (OpenBB Platform 5)", "v4": "Legacy data service (O
 PAGE_PROBE = "/api/config"
 START_TIMEOUT = 300                     # seconds; the very first start builds OpenBB's command index
 START_WAIT_S = 10.0                     # how long a start waits for another start or a stop of this folder
+PAGE_BACK_S = 10.0                      # a page that stops answering just before it is opened: how long it may take to be back
+STOPPED_CODE = 3                        # `start` was ended by a Stop (Start.cmd: neither a fault nor a terminal that runs)
 WARM_WAIT_TIMEOUT = 90                  # seconds to wait for initial landing data and charts before opening the browser
 
 FREE_KEYS = [
@@ -368,6 +370,50 @@ def hold(name: str, wait: float = 0.0):
         time.sleep(0.05)
 
 
+STOP_FILE = "stop.txt"                   # local/run: the last Stop, "<its own number> asked|stopping|stopped"
+
+
+def last_stop() -> str:
+    """What the last Stop of this folder wrote, "" without one."""
+    for _ in range(20):
+        try:
+            return (RUN / STOP_FILE).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ""
+        except OSError:
+            time.sleep(0.02)                    # being replaced this moment
+    return ""
+
+
+class Stopped(Exception):
+    """This start was ended by a Stop."""
+
+
+class Going:
+    """One run of `start`, for as long as no Stop has ended it. A Stop asked for since it began ends it; one that was at work already does not: this start
+    waits for the lock until that is done. After that every further word of a Stop is one that takes away what this start has started."""
+
+    def __init__(self):
+        self.seen, self.lock, self.begun = last_stop(), None, []
+
+    def take(self, lock):
+        self.lock, now = lock, last_stop()
+        if now.split()[:1] != self.seen.split()[:1]:
+            raise Stopped
+        self.seen = now
+
+    def check(self):
+        if last_stop() != self.seen:
+            raise Stopped
+
+    def let_go(self):
+        """The lock is free again once everything begun has its pid file, by which a Stop finds it."""
+        end = time.monotonic() + 5
+        while not self.lock.closed and time.monotonic() < end and not all(pidfile(s).exists() for s in self.begun):
+            time.sleep(0.05)
+        self.lock.close()
+
+
 def pidfile(name: str) -> Path:
     return RUN / f"{name}.json"
 
@@ -579,8 +625,10 @@ def _build_dashboards(p: dict, with_v4: bool | None = None) -> tuple[list[str], 
     return r.stdout.strip().splitlines(), ""
 
 
-def rebuild_dashboards(p: dict, quiet=False, with_v4: bool | None = None) -> bool:
+def rebuild_dashboards(p: dict, quiet=False, with_v4: bool | None = None, going=None) -> bool:
     lines, why = _build_dashboards(p, with_v4)
+    if going:
+        going.check()                       # a Stop during the build: that is why it failed
     if why:
         warn(f"dashboards: could not rebuild ({why}); using the previous set")
         return False
@@ -729,8 +777,8 @@ def apply_keys_if_changed(running: bool) -> None:
         warn("API keys changed while the data backends were running: stop and start the terminal to use them.")
 
 
-def wait_for_warm(port: int, timeout: float = WARM_WAIT_TIMEOUT, poll: float = 1.0) -> dict | None:
-    """Wait for phase-1 landing caches & charts before opening the browser, printing live progress."""
+def wait_for_warm(port: int, timeout: float = WARM_WAIT_TIMEOUT, poll: float = 1.0, going=None) -> dict | None:
+    """Wait for phase-1 landing caches & charts before opening the browser, printing live progress. going: see _until_up."""
     url = f"http://{HOST}:{port}/api/warm"
     started = time.monotonic()
     deadline = started + timeout
@@ -757,6 +805,8 @@ def wait_for_warm(port: int, timeout: float = WARM_WAIT_TIMEOUT, poll: float = 1
         return progressed
 
     while True:
+        if going:
+            going.check()
         data = None
         try:
             opener = _LOCAL_OPENER.open if urllib.request.urlopen is _ORIG_URLOPEN else urllib.request.urlopen
@@ -943,25 +993,26 @@ def _maybe_update_on_start(a) -> int | None:
     return subprocess.run(cmd, cwd=ROOT).returncode
 
 
-def _until_up(s: str, p: dict, deadline: float, poll: float = 2.0) -> bool:
-    """Wait for a service: True once it answers, False past the deadline or when its supervisor is gone."""
+def _until_up(s: str, p: dict, deadline: float, poll: float = 2.0, going=None) -> bool:
+    """Wait for a service: True once it answers, False past the deadline or when its supervisor is gone. going: the start that waits; raises Stopped when a
+    Stop has ended it (which says so before it takes anything away, so what is gone by a Stop is never taken for a fault)."""
     grace = time.monotonic() + 15              # the supervisor needs a moment to write its pid file
     named = False
     while True:
-        if probe(s, p[s], connect=min(2.0, max(0.1, poll))) == "up":
-            return True
+        up = probe(s, p[s], connect=min(2.0, max(0.1, poll))) == "up"
         named, was = pidfile(s).exists(), named
-        if was and not named and not supervisor_alive(s):
-            return False                  # `stop` took it away meanwhile
-        if (RUN / f"{s}.stopped.json").exists() and not supervisor_alive(s):
-            return False
-        if time.monotonic() > deadline or (time.monotonic() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"):
-            return False
+        gone = not up and ((was and not named and not supervisor_alive(s))              # `stop` took it away meanwhile
+                           or ((RUN / f"{s}.stopped.json").exists() and not supervisor_alive(s))
+                           or time.monotonic() > deadline or (time.monotonic() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"))
+        if going:
+            going.check()
+        if up or gone:
+            return up
         time.sleep(poll)
 
 
-def _report_dashboards(timeout: float = 120.0) -> None:
-    """Say how the background build of the dashboards went."""
+def _report_dashboards(timeout: float = 120.0, going=None) -> None:
+    """Say how the background build of the dashboards went. going: see _until_up."""
     end, seen = time.monotonic() + timeout, False
     grace = time.monotonic() + 15
     while time.monotonic() < end:
@@ -970,6 +1021,9 @@ def _report_dashboards(timeout: float = 120.0) -> None:
             seen = True
         except (OSError, ValueError):
             st = {}
+        if going:
+            going.check()
+        if not st:
             if (seen or time.monotonic() > grace) and not pidfile(DASHBOARDS_JOB).exists():
                 warn("dashboards: the build was stopped; the page keeps the previous set")
                 return
@@ -990,12 +1044,13 @@ def cmd_start(a):
         fail("The terminal is not installed yet.", "Run Install.cmd (Windows, double-click) or sh install.sh (experimental on macOS/Linux) first.")
     if (rc_upd := _maybe_update_on_start(a)) is not None:
         return rc_upd
+    going = Going()
     # one start or stop at a time, up to the moment the page answers: two at once would each start everything
     lock = hold("start", wait=START_WAIT_S)
     if lock is None:
         say("The terminal is already being started or stopped in another window.")
         url = f"http://{HOST}:{p['ui']}"
-        if probe("ui", p["ui"], connect=0.3) != "up":
+        if last_stop().endswith(("asked", "stopping")) or probe("ui", p["ui"], connect=0.3) != "up":
             say("Wait for that window to finish. If nothing happens there, close it and start again.")
             return 1
         say(f"Libre Terminal is open at {url}")
@@ -1003,13 +1058,18 @@ def cmd_start(a):
             webbrowser.open(url)
         return 0
     try:
-        return _start(a, p, lock)
+        going.take(lock)
+        return _start(a, p, going)
+    except Stopped:
+        going.let_go()
+        say("\nStopped before the start was finished. Start it again whenever you want to use it.")
+        return STOPPED_CODE
     finally:
         lock.close()
 
 
-def _start(a, p: dict, lock) -> int:
-    """cmd_start while it holds the lock; closes it once the page answers and everything started has its pid file."""
+def _start(a, p: dict, going: Going) -> int:
+    """cmd_start while it holds the lock; gives it back once the page answers and everything started has its pid file."""
     services, use_v4 = _start_services(a)
     if use_v4:
         os.environ["TERMINAL_WITH_V4"] = "1"            # the page's server knows from its first answer on, before the service has a pid file
@@ -1024,9 +1084,10 @@ def _start(a, p: dict, lock) -> int:
     _write_atomic(PORTS_FILE, json.dumps(p))
     port_msg = "" if p == DEFAULT_PORTS else f" on ports UI {p['ui']}, V5 {p['v5']}" + (f", V4 {p['v4']}" if use_v4 else "")
     say(f"Starting the terminal{port_msg} ...")
-    blocked, begun = [], []
+    blocked = []
 
     def launch(s, state=None):
+        going.check()
         state = state or probe(s, p[s])
         if state == "up":
             say(f"  {NAMES[s]} already running on :{p[s]}")
@@ -1037,13 +1098,7 @@ def _start(a, p: dict, lock) -> int:
             say(f"     {'Start.cmd' if WIN else 'sh start.sh'} --{s}-port {p[s] + 100}")
         elif state == "down" and not supervisor_alive(s):
             spawn(s, p)
-            begun.append(s)
-
-    def let_go():
-        end = time.monotonic() + 5
-        while time.monotonic() < end and not all(pidfile(s).exists() for s in begun):
-            time.sleep(0.05)
-        lock.close()
+            going.begun.append(s)
 
     deadline = time.monotonic() + START_TIMEOUT
     up = {}
@@ -1052,7 +1107,7 @@ def _start(a, p: dict, lock) -> int:
         if s in blocked:
             up[s] = False
             return
-        up[s] = _until_up(s, p, deadline, poll)
+        up[s] = _until_up(s, p, deadline, poll, going)
         url = f"http://{HOST}:{p[s]}"
         if up[s]:
             ok(f"{NAMES[s]:<34} {url}")
@@ -1062,13 +1117,20 @@ def _start(a, p: dict, lock) -> int:
 
     backends = [s for s in services if s != "ui"]
     url = f"http://{HOST}:{p['ui']}"
-    if not getattr(a, "wait", False):
-        def show():
-            say(f"\nLibre Terminal is open at {url}")
-            if not a.no_browser:
-                say("Your browser should open it now. If it does not, copy that address into your browser.")
-                webbrowser.open(url)
 
+    def show(word="open"):
+        """Open the page, if this start still counts and the page answers this moment: minutes may have passed since it did."""
+        if not _until_up("ui", p, time.monotonic() + PAGE_BACK_S, 0.2, going):
+            up["ui"] = False
+            warn(f"The page at {url} does not answer any more, so it is not opened. Last lines of {LOGS / 'ui.log'}:")
+            say("       " + tail(LOGS / "ui.log").replace("\n", "\n       "))
+            return
+        say(f"\nLibre Terminal is {word} at {url}")
+        if not a.no_browser:
+            say("Your browser should open it now. If it does not, copy that address into your browser.")
+            webbrowser.open(url)
+
+    if not getattr(a, "wait", False):
         # the page first: it opens on the dashboards of the last start (terminal/start_state.py) and fills as the data service comes up
         launch("ui", found["ui"])
         if "ui" in blocked:
@@ -1078,19 +1140,20 @@ def _start(a, p: dict, lock) -> int:
         if "v5" not in blocked and not supervisor_alive(DASHBOARDS_JOB):
             pidfile(DASHBOARDS_JOB).unlink(missing_ok=True)
             _detached(["dashboards", "--when-ready", *(["--with-v4"] if use_v4 else [])], p)
+            going.begun.append(DASHBOARDS_JOB)
         # only on a set that is what this computer builds: another one would put saved changes on the wrong cards
         ready = start_state.Dashboards(local_paths.DASHBOARDS_FILE, lambda: start_state.made_for(VERSION, use_v4, start_state.keys_set()), RUN).fits()
         wait_for("ui", poll=0.1)
-        let_go()
         if up["ui"] and ready:
             show()
+        going.let_go()
         say("The data service is starting: about a minute the first time, longer on a slow computer. Cards fill in by themselves when it answers.")
         if up["ui"] and not ready:
             say("The dashboards are built for this version, its keys and services first; the page opens then. This happens once after a change.")
         for s in backends:
             wait_for(s, poll=1.0)
         if "v5" not in blocked and (up.get("v5") or not ready):
-            _report_dashboards()
+            _report_dashboards(going=going)
         if up["ui"] and not ready:
             show()
         if all(up.values()):
@@ -1107,24 +1170,23 @@ def _start(a, p: dict, lock) -> int:
     pidfile(DASHBOARDS_JOB).unlink(missing_ok=True)     # of an earlier start
     for s in backends:
         launch(s)
-    let_go()
+    going.let_go()
     say("Starting the data service. The first start takes about a minute, longer on a slow computer.")
     for s in backends:
         wait_for(s)
     # The UI pre-loads its boards from the backends as soon as it starts, so it starts once they answer.
+    going.lock = hold("start", wait=START_WAIT_S) or going.lock        # again: a Stop waits until this one can be found, too
     launch("ui")
     wait_for("ui")
+    going.let_go()
     # Keeps the asset-class dashboards in step with the backends and with keys added since the last start.
     # Without V4 (default, or down this time) build anyway when there is no previous set to fall back on.
     if up.get("v5") and (up.get("v4") or "v4" not in services or not local_paths.DASHBOARDS_FILE.exists()):
-        rebuild_dashboards(p, quiet=True, with_v4=bool(up.get("v4")))
+        rebuild_dashboards(p, quiet=True, with_v4=bool(up.get("v4")), going=going)
     if up.get("ui") and up.get("v5") and not getattr(a, "no_wait", False):
-        wait_for_warm(p["ui"])
+        wait_for_warm(p["ui"], going=going)
     if up.get("ui"):
-        say(f"\nLibre Terminal is running at {url}")
-        if not a.no_browser:
-            say("Your browser should open it now. If it does not, copy that address into your browser.")
-            webbrowser.open(url)
+        show("running")
     else:
         say(f"\nTerminal: {url}")
     return 0 if all(up.values()) else 1
@@ -1276,12 +1338,22 @@ def stop_detached(a) -> int:
 def cmd_stop(a):
     if getattr(a, "detach", False):
         return stop_detached(a)
-    lock = hold("start", wait=5.0)      # a start under way has then named what it started; after that, `stop` goes on whatever the other does
+    ends = getattr(a, "service", "all") in (None, "", "all", "ui") and not getattr(a, "again", False)       # without its page, a start has nothing to open
+    number = os.urandom(8).hex()
+
+    def tell(how):
+        with contextlib.suppress(OSError):
+            if ends:
+                _write_atomic(RUN / STOP_FILE, f"{number} {how}")
+    tell("asked")                       # a start that is waiting ends now
+    lock = hold("start", wait=8.0)      # a start under way has then named what it started; after that, `stop` goes on whatever the other does
     try:
+        tell("stopping")
         if getattr(a, "delayed", False):
             time.sleep(1.5)             # the page's request has its answer and the detaching parent has exited
         return _stop(a)
     finally:
+        tell("stopped")
         if lock:
             lock.close()
 
@@ -1381,7 +1453,7 @@ def cmd_restart(a):
         return 0
     if len(set(p.values())) < 3:
         fail(f"Ports must differ: {p}")
-    cmd_stop(argparse.Namespace(service=target, ui_port=a.ui_port, v5_port=a.v5_port, v4_port=a.v4_port))
+    cmd_stop(argparse.Namespace(service=target, again=True, ui_port=a.ui_port, v5_port=a.v5_port, v4_port=a.v4_port))
     wait_deadline = time.monotonic() + 10.0
     while time.monotonic() < wait_deadline:
         all_clear = True

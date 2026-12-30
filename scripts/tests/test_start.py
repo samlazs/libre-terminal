@@ -472,7 +472,7 @@ def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", fits=True, busy
             patch.object(launcher.start_state.Dashboards, "fits", lambda _d: fits), patch.object(launcher, "START_TIMEOUT", 3):
         if v5_after is None:
             real = launcher._until_up
-            with patch.object(launcher, "_until_up", lambda s, p, deadline, poll=2.0: real(s, p, min(deadline, time.monotonic() + (0.8 if s == "v5" else 9)), poll)):
+            with patch.object(launcher, "_until_up", lambda s, p, deadline, poll=2.0, going=None: real(s, p, min(deadline, time.monotonic() + (0.8 if s == "v5" else 9)), poll, going)):
                 rc = launcher.cmd_start(a)
         else:
             rc = launcher.cmd_start(a)
