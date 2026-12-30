@@ -139,7 +139,29 @@ def _run(argv: list, env: dict, until: float) -> tuple[int, str, str]:
         try:
             p.stdin.close()
             p.stdin = None
-            out, err = p.communicate(timeout=max(0.1, until - time.monotonic()))
+            streams = {}
+
+            def drain(pipe, limit):
+                try:
+                    data = pipe.read(limit + 1)
+                    if len(data) > limit:
+                        acp_client.kill_tree(p)
+                    streams[pipe] = data
+                except OSError:
+                    pass
+
+            threads = [threading.Thread(target=drain, args=(pipe, cap), daemon=True)
+                       for pipe, cap in ((p.stdout, 400_000), (p.stderr, 20_000))]
+            for thread in threads:
+                thread.start()
+            p.wait(timeout=max(0.1, until - time.monotonic()))
+            for thread in threads:
+                thread.join(timeout=max(0.1, until - time.monotonic()))
+            if len(streams) != 2:
+                raise _late()
+            out, err = streams[p.stdout], streams[p.stderr]
+            if len(out) > 400_000 or len(err) > 20_000:
+                raise ProbeError("failed", "The command returned too much text.")
         except subprocess.TimeoutExpired:
             raise _late() from None
         finally:

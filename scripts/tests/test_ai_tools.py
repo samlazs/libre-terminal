@@ -112,6 +112,11 @@ for cli, rel, how in WAYS:
     f = only(cli, h)
     check(f and Path(f.argv[0]) == exe and f.how == how, f"Windows: {cli} found in {rel} ({f and f.how})")
 
+for content in ("@echo off\nstart relative.exe %*", "x" * 20000):
+    h = windows("unresolved")
+    put(h.home / "bin/claude.cmd", content)
+    check(not only("claude", h), "unresolved or oversized wrapper cannot receive a prompt")
+
 h = windows("newest")
 for v in ("2.1.99", "2.1.260", "2.1.100"):
     put(h.home / f"AppData/Roaming/Claude/claude-code/{v}/claude.exe")
@@ -279,6 +284,8 @@ check(not [p for p in discover.places("claude", h) if not p.dir.is_absolute()], 
 h = unix("nvm-dir", "linux", env=lambda home: {"NVM_DIR": str(home / "tools/nvm")})
 exe = put(h.home / "tools/nvm/versions/node/v22.1.0/bin/claude")
 (h.home / "tools/nvm/.git").mkdir()
+check(only("claude", h) is None, "an arbitrary checkout named directly by NVM_DIR is refused")
+put(h.home / "tools/nvm/nvm.sh")
 check(only("claude", h) is not None, "NVM_DIR is a git checkout itself: used")
 (h.home / "tools/.git").mkdir()
 check(only("claude", h) is None, "NVM_DIR inside a project: not used")
@@ -471,6 +478,11 @@ check([(m["id"], m["name"], m["efforts"]) for m in r["models"]] == [("gem-4", "G
 check([m["id"] for m in look("opencode", fake("opencode"))["models"]] == ["anthropic/claude-x", "ollama/qwen:14b"], "opencode: provider/model names only")
 check("person@example.com" not in json.dumps(probe.rows.__doc__) + json.dumps([v["row"] for v in probe._cache.values()]), "no account name is kept")
 
+try:
+    probe._run([sys.executable, "-c", "print('x'*410000)"], dict(os.environ), time.monotonic()+5)
+    check(False, "oversized diagnostic refused")
+except probe.ProbeError as e:
+    check(e.state == "failed", "oversized diagnostic refused")
 with patch.object(probe, "TIMEOUT", 1.0):
     t = time.monotonic()
     try:
