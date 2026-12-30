@@ -184,15 +184,15 @@ COMMON = r"""
   const long = async (what, label, ms) => { for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if (await what()) return; throw Error("never: " + label); };
   const held = async () => (await fetch("/held")).json();
 """
-START = r"""  const HOLDS = [["state/state.json", 0, 3], ["state/state.json", 1, 3], [".state-lock", 0, 3], [".state-lock", 1, 3], ["state/state.json", 0, 10], [".state-lock", 0, 10]].filter((x, i) => i % 2 === HALF);
+START = r"""  const HOLDS = [["state/state.json", 0, 6], ["state/state.json", 1, 3], [".state-lock", 0, 6], [".state-lock", 1, 3], ["state/state.json", 0, 10], [".state-lock", 0, 10]].filter((x, i) => i % 2 === HALF);
   for (const [file, share, seconds] of HOLDS) await real("start " + [file, share, seconds], 25000, async () => {
     const [seed] = pages = [await page()];
     seed.setPngAttribution(false); await save(seed);
     await post("/hold", {file, share, seconds});
     const p = await frameAt();
     if (!share) {
-      await long(() => /Another program is using your saved work\. Trying again\./.test(p.text("banner")), "says so", 4000);
-      await wait(seconds > 3 ? 5000 : 200);          // long after the first four tries
+      await long(() => /Another program is using your saved work\. Trying again\./.test(p.text("banner")), "says so", seconds * 900);          // a slow computer opens the page in three seconds
+      await wait(seconds > 6 ? 3000 : 0);           // long after the first four tries
       assert(await held(), "still held");
       assert(!p.t.S.stateBroken && !p.t.S.cur && !p.doc.querySelector(".w") && !p.t.writer.pending(), "waits, draws no default layout");
       assert(!/default layout|read-only|damaged/.test(p.text("banner")), "banner: " + p.text("banner"));

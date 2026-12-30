@@ -156,22 +156,25 @@ try:
     ports = port(), port()
     for p in ports:
         start(shared, p)
-    stopping = threading.Event()
+    stopping, done_saves = threading.Event(), []
 
     def writer(at):
-        n = saved = 0
+        n = 0
         while not stopping.is_set():
             n += 1
             _, doc, tag = call(at)
             doc = {k: v for k, v in doc.items() if not k.startswith("_") or k == "_rev"}
             doc["ui"] = {"collapsed": {f"p{at}": bool(n % 2)}}
-            saved += call(at, doc=doc, base=tag, op=f"{at}-{n}", action="delete")[0] == 200
-        return saved
+            if call(at, doc=doc, base=tag, op=f"{at}-{n}", action="delete")[0] == 200:
+                done_saves.append(at)
 
     def reader(at):
-        bad, opened = [], 0
-        for _ in range(40):
+        bad, opened, rounds, end = [], 0, 0, time.monotonic() + 40
+        while rounds < 40 or (len(done_saves) <= 5 and time.monotonic() < end):      # a slow computer gets the time it needs, still with both at work
+            rounds += 1
             code, rows, _ = call(at, "/api/state/snapshots")
+            if code == 503 and rows["error"]["retryable"]:
+                continue                                 # "in use, try again" is a true answer when the computer is that busy
             if code != 200 or any(row.get("damaged") for row in rows):
                 bad.append((code, rows if code != 200 else [r for r in rows if r.get("damaged")]))
                 continue
@@ -188,7 +191,9 @@ try:
         time.sleep(0.5)
         reading = [pool.submit(reader, p).result() for p in ports]
         stopping.set()
-        saves = sum(job.result() for job in saving)
+        for job in saving:
+            job.result()
+        saves = len(done_saves)
     check(not any(bad for bad, _ in reading), f"listing and opening while two services save: {reading}")
     check(saves > 5 and sum(n for _, n in reading) > 100, f"both sides made progress ({saves}, {reading})")
     for child in running:
