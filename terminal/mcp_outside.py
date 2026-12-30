@@ -707,14 +707,16 @@ def _sec_search(args: dict, port: int | None) -> dict:
         return run
     texts = _gather({r["accession"]: read(r["filing_url"]) for r in mine}) if mine else {}
     M.stop_if_cancelled()
+    said = ai_tools.LeftOut()
     for r in mine:
         got, why = texts[r["accession"]]
         if got is None:
             r.update(snippets=[], reason=f"The document could not be read: {why}")
             continue
         text, cut, hidden = got
-        if hidden:
-            r["hidden_parts_left_out"] = hidden
+        if hidden.parts:
+            r["hidden_parts_left_out"] = hidden.parts
+        said = said.plus(hidden)
         r["snippets"] = _snippets(text, terms, size)
         r["document_chars"] = len(text)
         if not r["snippets"]:
@@ -728,7 +730,7 @@ def _sec_search(args: dict, port: int | None) -> dict:
     if matches > listed:
         notes.append(f"EDGAR counts {matches} matching documents and listed the {listed} most relevant: newer ones can be missing. Set since to "
                      "a later date to narrow it.")
-    notes += ai_tools.left_out_note(sum(r.get("hidden_parts_left_out", 0) for r in mine)) + _proxy_notes()
+    notes += ai_tools.left_out_note(said) + _proxy_notes()
     out = {"view": "sec_search", "symbol": sym, "query": query, "forms": forms, "since": since, "results": mine,
            "filings_found": total, "status": "ok", "notes": notes,
            "sources": [{"name": "SEC EDGAR", "detail": "full-text search and the filed documents", "url": "https://www.sec.gov/edgar/search/"}]}
@@ -961,7 +963,7 @@ def _filing(name: str, args: dict, port: int) -> dict:
 # The unit names of contract.COLUMNS in the words of the cards' own columns (columns.X_UNIT_KINDS).
 _CARD_WORD = {"pct": "percent", "fraction": "fraction", "bp": "bp", "x": "x", "usd": "USD", "usd_bn": "USD bn", "ccy": "ccy", "index": "index", "count": "count",
               "years": "years", "ratio": "ratio", "tonnes_per_day": "tonnes/day", "mn_tonnes": "mn tonnes"}
-_OTHER = {"days": "days", "ccy_bn": "billions of the currency the answer or the row names"}
+_OTHER = {"ccy_bn": "billions of the currency the answer or the row names"}
 
 
 def _column_units(view: str, card: str = "") -> dict:

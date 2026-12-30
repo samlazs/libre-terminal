@@ -1,9 +1,10 @@
 """The text a reader of an HTML page sees: tags gone, and what the page hides gone with everything inside it.
 
-A filing or a press release is text from outside. Words it hides from people (display:none, white on white, the machine-readable part of
-an inline XBRL filing, a comment) must not reach a model as if they were in the document. The page is read by Python's own HTML parser and
-its elements are followed as a browser follows them; page_style.py says what their styles do. What was left out is counted, so that an
-omission by mistake can be seen.
+A filing or a press release is text from outside, and is marked as data wherever it goes. Words it hides from people (display:none, white
+on white, the machine-readable part of an inline XBRL filing, a comment) are taken out as well. The page is read by Python's own HTML
+parser and its elements are followed as a browser follows them; page_style.py says what their styles do. Real text comes first: in doubt
+it stays, and when the styles would take out a good part of a document (KEEP_SHARE) nothing they hide is taken out. What was left out is
+counted, and what was kept or not read is said.
 
 One pass from left to right (two when the page has a <style>), whatever the page looks like. Standard library only.
 """
@@ -15,7 +16,7 @@ from bisect import bisect_left
 from html.parser import HTMLParser
 from typing import NamedTuple
 
-from .page_style import BLACK, LINK, Look, Sheet, State, legacy_colour, marks_of
+from .page_style import BLACK, LINK, UNKNOWN, Look, Sheet, State, legacy_colour, marks_of
 
 _VOID = frozenset("area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr".split())
 _RAW = ("script", "style", "xmp", "iframe", "noembed", "noframes", "noscript")      # their content is text up to their own end tag
@@ -38,6 +39,7 @@ _ENDS = {"li": ("li",), "dt": ("dt", "dd"), "dd": ("dt", "dd"), "option": ("opti
 _FONT = {"1": 10.0, "2": 13.0, "3": 16.0, "4": 18.0, "5": 24.0, "6": 32.0, "7": 48.0}
 _SMALLER = Look(size=(None, 0.83))
 _GONE = Look(gone=True)
+_IN_LINE = _FORMAT | frozenset("abbr acronym bdi bdo cite del dfn ins kbd label mark q s samp span time var".split())   # what a word can be split over
 _PLAIN: tuple = (Look(), [])
 _NAMES = _VOID | set(_RAW) | _DROP | _BLOCK | _FORMAT | _SCOPE | frozenset(
     "abbr acronym b bdi bdo blink button cite data del dfn head ins kbd label legend map mark meter optgroup output picture progress q rb rt rtc ruby samp "
@@ -47,18 +49,54 @@ _BARE_TAG, _END_TAG = re.compile(r"[A-Za-z][\w:-]*\s*/?>"), re.compile(r"[A-Za-z
 _TELLS = re.compile(r"\s(?:style|class|id|hidden)\s*(?:[=/>]|\Z)")
 _TODAY = re.compile(r"doctype\s+html\s*(?:\Z|system|public\s*(?:\"-//w3c//dtd (?:xhtml 1|html 4\.01?//)|[^>]*html 4\.01 (?:trans|frame)[^>]*http))", re.I)
 _AGAIN_MAX, _WORK_MAX = 30, 3_000_000
+# More than this share of a document's characters taken out by its styles, and at least so many, means that the styles were misread or that the page
+# is a picture with its text behind it. Measured on 22 annual, quarterly and current reports: the styles hide 0.01% of them at most, a report that was
+# misread (white text on a picture that lies under it) lost 4.7%, and a page that is a picture nearly all. A page with no other words needs fewer.
+KEEP_SHARE, KEEP_MIN, KEEP_ALL_MIN = 0.02, 1000, 200
+_BLANK = " \t\r\n\f\v\xa0\u200b\u200c\u200d\u2060\ufeff"
+
+
+def _in_line(tag: str) -> bool:
+    """Can a word or a number be split over this element? Not over <sub> and <sup>: 4,600 and the note 1 are no 4,6001."""
+    return tag in _IN_LINE or tag.startswith("ix:") and tag not in _DROP
+
+
+class LeftOut(NamedTuple):
+    parts: int = 0              # parts with words in them that a reader of the page does not see, left out
+    kept: int = 0               # characters that look hidden and were kept, because they are a large part of the document
+    partly: bool = False        # a style sheet is over a limit: words it hides may be in the text
+
+    def plus(self, other: "LeftOut") -> "LeftOut":
+        return LeftOut(self.parts + other.parts, self.kept + other.kept, self.partly or other.partly)
+
+    def fields(self) -> dict:
+        """As fields of an answer, {} when there is nothing to say."""
+        return {k: v for k, v in (("hidden_parts", self.parts), ("hidden_kept", self.kept), ("hidden_partly", self.partly)) if v}
+
+    @classmethod
+    def of(cls, fields: dict) -> "LeftOut":
+        return cls(int(fields.get("hidden_parts") or 0), int(fields.get("hidden_kept") or 0), bool(fields.get("hidden_partly")))
 
 
 class Page(NamedTuple):
     pieces: list                # visible text, with a line break or a space where a tag stood
-    left_out: int               # parts with words in them that a reader of the page does not see
+    left_out: LeftOut
 
 
 class _Entry:
-    __slots__ = ("name", "kinds", "spec", "before", "after", "marks")
+    __slots__ = ("name", "kinds", "spec", "before", "after", "marks", "shut", "lead")
 
     def __init__(self, name, kinds, spec, before):
         self.name, self.kinds, self.spec, self.before, self.after, self.marks = name, kinds, spec, before, [], frozenset()
+        self.shut = self.lead = False       # a <details> that is closed, and the <summary> that is seen all the same
+
+    def within(self, around: State) -> State:
+        state = _inside(around, self.spec)
+        return state._replace(gone=True) if self.shut else state
+
+    @property
+    def apart(self) -> bool:
+        return not _in_line(self.name) or self.spec[0].apart or any(maybe.apart for maybe in self.spec[1])
 
 
 def _inside(state: State, spec: tuple) -> State:
@@ -77,6 +115,8 @@ class _Tree:
         self.stack, self.where, self.state, self.work = [], {}, State(), 0
         self.waiting: list = []                         # <b>, <font> that a block's end cut off: open again when text comes, innermost first
         self.old, self.form = True, False
+        self.layers = False                             # has something been placed that text placed later may stand on?
+        self.gap = False                                # was an element that stands apart from the words around it ended?
 
     def last(self, *names: str) -> int:
         return max((at[-1] for n in names if (at := self.where.get(n))), default=-1)
@@ -89,18 +129,26 @@ class _Tree:
         if at and name not in _CELLS and self.stack[at - 1].name in _ROWS and self.stack[at - 1].kinds:
             tables = self.where["table"]
             return self.stack[tables[bisect_left(tables, at) - 1]].before
+        if at and name == "summary" and (box := self.stack[at - 1]).shut and (at == len(self.stack) or self.stack[at].lead):
+            return _inside(self._around(at - 1, box.before, box.name), box.spec)
         return state
 
-    def push(self, name: str, spec: tuple) -> None:
+    def push(self, name: str, spec: tuple, shut: bool = False) -> None:
         kinds = ((name,) + (("*scope",) if name in _SCOPE else ()) + (("*block",) if name in _BLOCK else ())
                  + (("*stop",) if name in _STOPS else ()))
-        entry, around = _Entry(name, kinds, spec, self.state), self._around(len(self.stack), self.state, name)
+        if spec[0].placed and self.layers and not spec[0].ground:
+            spec = spec[0]._replace(ground=UNKNOWN), spec[1]
+        entry, lead = _Entry(name, kinds, spec, self.state), name == "summary" and self.stack and self.stack[-1].shut and not self.stack[-1].lead
+        around = self._around(len(self.stack), self.state, name) if name != "summary" or lead else self.state
+        entry.shut, entry.lead = shut, bool(lead)
+        if lead:
+            self.stack[-1].lead = True                  # the first <summary> only
         for k in kinds:
             self.where.setdefault(k, []).append(len(self.stack))
         if name in _MARKER:
             entry.after, self.waiting = self.waiting, []
         self.stack.append(entry)
-        self.state = _inside(around, spec)
+        self.state = entry.within(around)
 
     def text(self) -> State:
         """The state of text that comes now."""
@@ -115,6 +163,7 @@ class _Tree:
         while len(self.stack) > at:
             e = self.stack.pop()
             self.state = e.before
+            self.gap = self.gap or e.apart
             for k in e.kinds:
                 self.where[k].pop()
             if e.name in _MARKER:
@@ -127,8 +176,9 @@ class _Tree:
             if n <= 3:
                 kept.append(e)
         if len(kept) > _AGAIN_MAX:
+            if not all(_inside(State(), e.spec).readable for e in kept[_AGAIN_MAX:]):
+                kept[_AGAIN_MAX - 1].spec = (_GONE, [])
             kept = kept[:_AGAIN_MAX]
-            kept[-1].spec = (_GONE, [])                 # cannot be judged any more
         self.waiting = kept
 
     def lift(self, at: int) -> None:
@@ -139,11 +189,12 @@ class _Tree:
         e = self.stack[at]
         for k in e.kinds:
             self.where[k].remove(at)
-        e.kinds, e.spec, state = (), (Look(), []), e.before
+        self.gap = self.gap or e.apart
+        e.kinds, e.spec, e.shut, state = (), (Look(scope=e.before.scope), []), False, e.before
         for n in range(at, len(self.stack)):
             e = self.stack[n]
             e.before = state
-            state = _inside(self._around(n, state, e.name), e.spec)
+            state = e.within(self._around(n, state, e.name))
         self.state = state
 
     def close(self, name: str) -> None:
@@ -264,9 +315,11 @@ class _Styles(_Parser):
 class _Reader(_Parser):
     def __init__(self, sheet: Sheet, markdown: bool):
         super().__init__()
-        self.sheet, self.markdown, self.pieces, self.left_out = sheet, markdown, [], 0
-        self.cuts, self.cutting, self.parsed = [], False, 0         # where the hidden words stand in the source
-        self.tree, self.in_hidden, self.body, self.link, self.words_until, self.spent = _Tree(), False, BLACK, LINK, 0, 0
+        self.sheet, self.markdown, self.pieces = sheet, markdown, []
+        self.cuts, self.cutting, self.parsed, self.tag_at = [], None, 0, 0         # (from, to, by its styles?) of the hidden words in the source
+        self.styled, self.seen, self.taken = 0, 0, []       # characters that the styles hide and that are seen; (place in pieces, words) of the first
+        self.runs, self.run = [0, 0], (False, False)        # hidden parts: all, and those that no style is needed for; are we in one?
+        self.tree, self.body, self.link, self.words_until, self.spent = _Tree(), BLACK, LINK, 0, 0
 
     # ---- text that only holds some tags: a "<" that starts none ("below <NAV") is text there
     def _is_tag(self, i: int) -> bool:
@@ -290,6 +343,7 @@ class _Reader(_Parser):
         return i + 1
 
     def parse_starttag(self, i):
+        self.tag_at = i
         return super().parse_starttag(i) if not self.markdown or self._is_tag(i) else self._as_text(i)
 
     def parse_endtag(self, i):
@@ -304,9 +358,9 @@ class _Reader(_Parser):
         return self._as_text(i) if self.markdown else super().parse_pi(i)
 
     def updatepos(self, i, j):
-        if self.cutting:                                # handle_data was just given the text from i to j
-            self.cuts.append((self.parsed + i, self.parsed + j))
-            self.cutting = False
+        if self.cutting is not None:                    # handle_data was just given the text from i to j
+            self.cuts.append((self.parsed + i, self.parsed + j, self.cutting))
+            self.cutting = None
         return j
 
     # ---- the page
@@ -314,19 +368,35 @@ class _Reader(_Parser):
         if self.tree.old and not self.tree.stack:
             self.tree.old = not _TODAY.match(decl)
 
-    def handle_comment(self, data):
-        self.pieces.append(" ")
-
     def handle_data(self, data):
         if self.cdata_elem in _SILENT or not data:
             return
-        if self.tree.text().readable:
+        state = self.tree.text()
+        if state.readable:
             self.pieces.append(data)
-            self.in_hidden = self.in_hidden and data.isspace()
-        elif not data.isspace():
-            self.cutting = True
-            if not self.in_hidden:
-                self.left_out, self.in_hidden = self.left_out + 1, True
+            if words := data.strip(_BLANK):
+                self.run, self.seen = (False, False), self.seen + len(words)
+        elif words := data.strip(_BLANK):
+            self.cutting = not state.never
+            self._hidden(state.never)
+            if not state.never:
+                self.styled += len(words)
+                self.taken.append((len(self.pieces), data))
+                self.pieces.append("")
+
+    def _hidden(self, never: bool) -> None:
+        """One more piece of a hidden part, or the first one of the next."""
+        self.runs = [self.runs[0] + (not self.run[0]), self.runs[1] + (never and not self.run[1])]
+        self.run = True, never
+
+    def finish(self) -> LeftOut:
+        """What was left out. When the styles took out a large part of the document, that is put back."""
+        if self.styled > max(KEEP_MIN, KEEP_SHARE * (self.styled + self.seen)) or not self.seen and self.styled >= KEEP_ALL_MIN:
+            for at, words in self.taken:
+                self.pieces[at] = words
+            self.cuts = [c for c in self.cuts if not c[2]]
+            return LeftOut(self.runs[1], self.styled, self.sheet.partly)
+        return LeftOut(self.runs[0], 0, self.sheet.partly)
 
     def _own(self, tag: str, attrs: dict) -> Look:
         """What the tag itself does, and the attributes that said it before there were styles."""
@@ -345,23 +415,46 @@ class _Reader(_Parser):
             self.link = legacy_colour(attrs.get("link") or "") or self.link
         elif tag == "mark":
             ink, ground = BLACK, (255, 255, 0, 1.0)
-        if attrs.get("bgcolor") and tag in ("body", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "marquee"):
-            ground = legacy_colour(attrs["bgcolor"])
-        return Look(tag in _DROP or "hidden" in attrs, size, None, ink, ground)
+        if tag in ("body", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "marquee"):
+            ground = UNKNOWN if attrs.get("background") else legacy_colour(attrs.get("bgcolor") or "")
+        small = tag == "img" and any(re.fullmatch(r"\s*[01](?:\.\d*)?(?:px)?\s*", attrs.get(k) or "") for k in ("width", "height"))
+        return Look("hidden" in attrs, tag in _DROP, size, None, ink, ground, small=small)
+
+    def _between(self, tag: str) -> str:
+        """What stands in the text where the tag stood: nothing within a line, so that a number split over some tags stays one."""
+        gap, self.tree.gap = self.tree.gap or not _in_line(tag), False
+        return "\n" if tag in _BREAK and not self.markdown else " " if gap else ""
+
+    def _picture(self, attrs: dict) -> None:
+        """An <img> nobody sees goes with the words that stand for it (alt), which a converter would print."""
+        state, words = self.tree.text(), attrs.get("alt") or attrs.get("title") or ""
+        does, unsure = self.sheet.looks("img", attrs, self._own("img", attrs), (), state.scope)
+        self.tree.layers = self.tree.layers or state.placed or does.placed
+        if words.strip() and not all(state.inside(x).in_place and not x.small for x in (does, *unsure)):
+            start = self.parsed + self.tag_at
+            self.cuts.append((start, start + len(self.get_starttag_text() or ""), not state.never))
+            self._hidden(state.never)
 
     def handle_starttag(self, tag, attrs, closed=False):
         if tag == "image":
             tag = "img"
-        self.pieces.append("\n" if tag in _BREAK and not self.markdown else " ")
-        if not self.tree.begin(tag) or tag in _VOID or closed and (tag == "svg" or tag.startswith("ix:")):
-            return
+        at = len(self.pieces)
+        self.pieces.append("")
+        inside = self.tree.begin(tag) and tag not in _VOID and not (closed and (tag == "svg" or tag.startswith("ix:")))
         a = dict(reversed(attrs))                       # the first one counts, as in a browser
-        around = tuple((e.name, e.marks) for e in self.tree.stack[-60:] if e.kinds) if self.sheet.inner else ()
-        self.tree.push(tag, self.sheet.looks(tag, a, self._own(tag, a), around))
-        if self.sheet.inner:
-            self.tree.stack[-1].marks = marks_of(a)
-        if tag == "body":
-            self.body = self.tree.state.ink
+        if inside:
+            state = self.tree.state
+            around = tuple((e.name, e.marks) for e in self.tree.stack[-60:] if e.kinds) if self.sheet.inner else ()
+            self.tree.push(tag, self.sheet.looks(tag, a, self._own(tag, a), around, state.scope), shut=tag == "details" and "open" not in a)
+            if self.sheet.inner:
+                self.tree.stack[-1].marks = marks_of(a)
+            if tag == "body":
+                self.body = self.tree.state.ink or UNKNOWN
+            self.tree.gap = self.tree.gap or self.tree.stack[-1].apart
+            self.tree.layers = self.tree.layers or self.tree.state.placed and self.tree.stack[-1].spec[0].ground not in (None, (255, 255, 255, 1.0))
+        elif tag == "img":
+            self._picture(a)
+        self.pieces[at] = self._between(tag)
 
     def handle_startendtag(self, tag, attrs):           # <div/> is a <div> for a browser
         self.handle_starttag(tag, attrs, closed=True)
@@ -369,11 +462,11 @@ class _Reader(_Parser):
             self.set_cdata_mode(tag)
 
     def handle_endtag(self, tag):
-        self.pieces.append("\n" if tag in _BREAK and not self.markdown else " ")
         self.tree.close(tag)
+        self.pieces.append(self._between(tag))
 
 
-def _read(raw: str, markdown: bool) -> _Reader:
+def _read(raw: str, markdown: bool) -> tuple:
     sheet = Sheet()
     if re.search(r"<style", raw, re.I):
         styles = _Styles()
@@ -381,22 +474,23 @@ def _read(raw: str, markdown: bool) -> _Reader:
         sheet = styles.sheet
     reader = _Reader(sheet, markdown)
     reader.read(raw)
-    return reader
+    return reader, reader.finish()
 
 
 def read(raw: str, markdown: bool = False) -> Page:
     """The page's visible text. markdown: text that only holds some tags; a "<" that starts none is text there, and lines stay as they are."""
-    reader = _read(raw or "", markdown)
-    return Page(reader.pieces, reader.left_out)
+    reader, left_out = _read(raw or "", markdown)
+    return Page(reader.pieces, left_out)
 
 
 def without_hidden(raw: str) -> tuple:
-    """(the page's own HTML without its hidden words, how many parts that were): for a converter that would lose the styles."""
-    reader, out, at = _read(raw, False), [], 0
-    for start, end in reader.cuts:
+    """(the page's own HTML without its hidden words, what was LeftOut): for a converter that would lose the styles."""
+    reader, left_out = _read(raw, False)
+    out, at = [], 0
+    for start, end, _styled in reader.cuts:
         out.append(raw[at:start])
         at = end
-    return "".join([*out, raw[at:]]) if out else raw, reader.left_out
+    return "".join([*out, raw[at:]]) if out else raw, left_out
 
 
 def visible(raw: str, markdown: bool = False) -> list:
@@ -420,9 +514,15 @@ def html_to_text(raw: str) -> str:
     return tidy(visible(raw))
 
 
-def left_out_note(count: int) -> list:
-    """What the answer says of the parts that were left out, [] when there were none."""
-    if not count:
-        return []
-    return [f"{count} hidden part{'' if count == 1 else 's'} left out: text that a reader of the page does not see (machine-readable data, the text behind a "
-            "page shown as a picture, or words styled so that they cannot be read)."]
+def left_out_note(left: LeftOut) -> list:
+    """What the answer says of the parts that were left out, kept or not read, [] when there were none."""
+    notes = []
+    if left.parts:
+        notes.append(f"{left.parts} hidden part{'' if left.parts == 1 else 's'} left out: text that a reader of the page does not see (machine-readable data, or "
+                     "words styled so that they cannot be read).")
+    if left.kept:
+        notes.append(f"Text kept although its styles hide it, about {left.kept:,} characters: it is a large part of the document, as when a page is shown as a "
+                     "picture with its text behind it. A reader of the page may not see all of it.")
+    if left.partly:
+        notes.append("The page has more style rules than are read here: words that they hide may be in this text.")
+    return notes

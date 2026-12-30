@@ -336,6 +336,8 @@ X_UNIT_KINDS = {
     "ratio": "a dimensionless ratio or statistic (beta, Sharpe)",
     "number": "a dimensionless number (convexity)",
     "count": "a count (analysts, trades, periods)",
+    "shares mn": "millions of shares",
+    "days": "days",
     "years": "years",
     "index": "an index level",
     "score": "a position on a 0-100 scale",
@@ -346,6 +348,7 @@ X_UNIT_KINDS = {
     "row": "set per row: the row's own quote unit, its unit column or its row format (_fmt)",
 }
 _CCY_UNIT = re.compile(r"^[A-Z]{3}( (bn|mn|k))?$")          # an amount in a named currency: "USD", "USD bn"
+_CCY_COLUMN = re.compile(r"^in ([a-z]+_currency)$")         # an amount in the currency another column of its row names: "in target_currency"
 _FORMAT_UNITS = {"normalizedPercent": "fraction", "percent": "percent"}
 _SUFFIX_UNITS = {"%": "percent", "bp": "bp", "pp": "pp", "x": "x"}
 _BOARD = {"price": "row", "chg": "row", "range52": "score", "pair_last": "row", "low52": "row", "high52": "row"}
@@ -375,7 +378,7 @@ X_UNITS = {
     "x_peer_risk": _RISK,
     "x_roic_dupont": {"nopat": "ccy mn", "invested_capital": "ccy mn"},          # reporting currency, named under the table
     "x_ratios": {"eps": "ccy", "fcf_share": "ccy", "book_share": "ccy", "close": "row"},      # per share, in the answer's currency; the close in the row's
-    "x_capital_alloc": {"buybacks": "ccy mn", "dividends": "ccy mn", "fcf": "ccy mn", "sbc": "ccy mn", "shares": "count"},
+    "x_capital_alloc": {"buybacks": "ccy mn", "dividends": "ccy mn", "fcf": "ccy mn", "sbc": "ccy mn", "shares": "shares mn"},
     "x_bank_failures": {"assets_mn": "USD mn", "deposits_mn": "USD mn", "est_loss_mn": "USD mn"},
     # per share / whole amounts in the row's own currency column (currency, mcap_currency): blank where the source names none
     "x_earnings_calendar": {"eps_consensus": "row", "eps_actual": "row", "revenue_consensus": "row", "revenue_actual": "row", "market_cap": "row"},
@@ -383,18 +386,21 @@ X_UNITS = {
 
 
 # A number an /x/* answer carries and no table column shows, where the unit list of composite.core.contract is too coarse to name it.
-OFF_TABLE_UNITS = {"mbs_pricer": {"price": "per100"}}
+OFF_TABLE_UNITS = {"mbs_pricer": {"price": "per100"}, "snapshot": {k: "in target_currency" for k in ("target_mean", "target_low", "target_high")},
+                   "valuation_bands": {"multiple": "x", "close": "row"}}
 _SCALES = {"bn": "billions", "mn": "millions", "k": "thousands"}
 
 
 def unit_text(unit: str) -> str:
     """A declared unit in words: "USD mn" -> "millions of USD"."""
+    if m := _CCY_COLUMN.match(unit):
+        return f"an amount in the currency that the row's {m.group(1)} names (GBp: pence, 100 to the pound)"
     ccy, _space, scale = unit.partition(" ")
     return X_UNIT_KINDS.get(unit) or (f"{_SCALES[scale]} of {ccy}" if scale else ccy)
 
 
 def x_unit_ok(unit) -> bool:
-    return isinstance(unit, str) and (unit in X_UNIT_KINDS or bool(_CCY_UNIT.match(unit)))
+    return isinstance(unit, str) and (unit in X_UNIT_KINDS or bool(_CCY_UNIT.match(unit) or _CCY_COLUMN.match(unit)))
 
 
 def format_unit(col: dict) -> str | None:

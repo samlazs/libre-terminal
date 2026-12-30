@@ -108,7 +108,7 @@ class _StubV5(http.server.BaseHTTPRequestHandler):
         if "section=" in self.path:                     # a section is one string: what was hidden in it is counted in a header
             raw = json.dumps("Risks <i hidden>HID</i>rose.").encode()
             self.send_response(200)
-            self.send_header("X-Terminal-Hidden-Parts", "3")
+            self.send_header("X-Terminal-Hidden-Parts", json.dumps({"hidden_parts": 3}))
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)

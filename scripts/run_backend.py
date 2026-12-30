@@ -23,6 +23,7 @@ import atexit
 import collections
 import contextlib
 import faulthandler
+import functools
 import itertools
 import json
 import math
@@ -441,7 +442,7 @@ import contextvars as _contextvars  # noqa: E402
 STALE_NOTES = _contextvars.ContextVar("terminal_stale_notes", default=None)     # set per HTTP request by the guard
 CALLER_POOL = _contextvars.ContextVar("terminal_caller_pool", default="ui")     # "x" from composite views, "ui" from direct card calls, "outside" from other AI apps
 FORCE_REFRESH = _contextvars.ContextVar("terminal_force_refresh", default=False)
-HIDDEN_PARTS = _contextvars.ContextVar("terminal_hidden_parts", default=None)   # a list of this request: parts of a filing left out as hidden
+HIDDEN_PARTS = _contextvars.ContextVar("terminal_hidden_parts", default=None)   # a list of this request: what was left out of a filing as hidden (LeftOut)
 
 
 def caller_lane() -> str:
@@ -1118,11 +1119,11 @@ def install_sec_filings_cache_ttl(applied: list):
 
 def install_filing_hidden_text(applied: list):
     """Words a filing hides from its readers (0 pt, white on white, off the page, a class that hides) go before openbb_sec makes markdown
-    of it: the converter drops the styles, so nobody could tell them from the text afterwards. MD&A rows say how many (hidden_parts),
-    sections in a header (X-Terminal-Hidden-Parts)."""
+    of it: the converter drops the styles, so nobody could tell them from the text afterwards. MD&A rows say how many (hidden_parts, and
+    hidden_kept, hidden_partly when text was kept), sections the same in a header (X-Terminal-Hidden-Parts)."""
     import functools
 
-    from ai.html_text import without_hidden
+    from ai.html_text import LeftOut, without_hidden
     from openbb_sec.models import management_discussion_analysis as mda, sec_financials as sf
 
     fetcher, statements = mda.SecManagementDiscussionAnalysisFetcher, sf.FinancialStatements
@@ -1135,14 +1136,15 @@ def install_filing_hidden_text(applied: list):
     def transform_data(query, data, **kwargs):
         if getattr(query, "raw_html", False) is True:
             return transform(query, data, **kwargs)
-        data, count = dict(data), 0
+        data, left = dict(data), LeftOut()
         for name in ("content", "exhibit_content"):
             if isinstance(data.get(name), (str, bytes)):
                 raw = data[name].decode("utf-8", "ignore") if isinstance(data[name], bytes) else data[name]
-                data[name], n = without_hidden(raw)
-                count += n
+                data[name], more = without_hidden(raw)
+                left = left.plus(more)
         out = transform(query, data, **kwargs)
-        out.hidden_parts = count
+        for name, value in {"hidden_parts": 0, **left.fields()}.items():
+            setattr(out, name, value)
         return out
 
     @functools.wraps(page_of)
@@ -1163,9 +1165,11 @@ def install_filing_hidden_text(applied: list):
         if html and html is not pages.get(self._url, ("",))[0]:
             if isinstance(html, bytes):
                 html = html.decode("utf-8", "ignore")
-            html, n = without_hidden(html)              # a part of the page, or a text block of the XBRL file
-            if not self.__dict__.get("_terminal_counted"):
-                self.__dict__["_terminal_hidden"] = self.__dict__.get("_terminal_hidden", 0) + n
+            left = self.__dict__.get("_terminal_hidden") or LeftOut()
+            if not left.kept:                           # a page whose text was kept is kept in its parts too
+                html, more = without_hidden(html)       # a part of the page, or a text block of the XBRL file
+                if not self.__dict__.get("_terminal_counted"):
+                    self.__dict__["_terminal_hidden"] = left.plus(more)
         return to_text(self, html, keep_tables=keep_tables)
 
     transform_data._terminal_hidden = True
@@ -5971,8 +5975,8 @@ def install_blocking_route_offload(applied: list):
                     return ""
 
                 text = await asyncio.to_thread(_extract)
-                notes, hidden = HIDDEN_PARTS.get(), FinancialStatements.from_url(url, use_cache).__dict__.get("_terminal_hidden", 0)
-                if notes is not None and hidden:
+                notes, hidden = HIDDEN_PARTS.get(), FinancialStatements.from_url(url, use_cache).__dict__.get("_terminal_hidden")
+                if notes is not None and hidden and hidden.fields():
                     notes.append(hidden)
                 return text
 
@@ -7822,7 +7826,7 @@ def install_guard(port: str, name: str = "v5"):
                         hs.append((b"x-terminal-stale", stale_header(stale_notes)))
                         expose.append(b"X-Terminal-Stale")
                     if hidden_parts:
-                        hs.append((b"x-terminal-hidden-parts", str(sum(hidden_parts)).encode("ascii")))
+                        hs.append((b"x-terminal-hidden-parts", json.dumps(functools.reduce(lambda a, b: a.plus(b), hidden_parts).fields()).encode("ascii")))
                     if cache_status:
                         hs.append((b"x-terminal-cache", cache_status[0].encode("ascii")))
                         expose.append(b"X-Terminal-Cache")

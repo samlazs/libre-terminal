@@ -1,12 +1,12 @@
-"""The text of an HTML page as a person sees it (terminal/ai/html_text.py): what a page hides is gone with all it holds, and a broken
-page of some megabytes costs no more than its length."""
+"""The text of an HTML page as a person sees it (terminal/ai/html_text.py): real text always stays, what a page hides by the usual ways is
+gone with all it holds, and a broken page of some megabytes costs no more than its length."""
 
 import time
 
 from _common import check, done
 
 from ai import tools
-from ai.html_text import html_to_text, left_out_note, read, visible, without_hidden
+from ai.html_text import LeftOut, html_to_text, left_out_note, read, visible, without_hidden
 
 # Each page hides HID (or hides nothing) and shows OK.
 CASES = {
@@ -96,10 +96,44 @@ STYLED = {
     'its own ground': '<div style="background:#123456;color:#123456">HID</div>OK',
     'clipped': '<div style="clip-path:inset(100%)">HID</div><i style="position:absolute;clip:rect(0,0,0,0)">HID</i>OK',
     'filtered': '<div style="filter:opacity(0)">HID</div>OK',
-    'computed': '<div style="font-size:calc(1px - 1px)">HID</div>OK',
+    'a closed box': '<details><summary>OK</summary>HID<p>HID</p><summary>HID</summary></details><details style="color:red">HID</details>OK',
+    'a name with a colon': '<style>.a\\:b{display:none}</style><div class="a:b">HID</div>OK',
+    'a name like a state': '<style>.x\\:hover{display:none}.\\31 0{display:none}</style><div class="x:hover">HID</div><i class="10">HID</i>OK',
+    'a rule for many': '<style>' + ','.join(f'.c{i}' for i in range(900)) + ',.hide{display:none}</style><div class="hide">HID</div>OK',
+    'the last of many rules': '<style>' + ''.join(f'body div.hide{{opacity:1;line-height:{i}}}' for i in range(150)) + 'body div.hide{display:none}</style><div class="hide">HID</div>OK',
+    'no box by contain': '<div style="width:0;height:0;contain:paint">HID</div>OK',
+    'a ground of one colour': '<div style="background-image:linear-gradient(black,#000);color:black">HID</div><i style="background:linear-gradient(to right, #fff, white);color:white">HID</i>OK',
+    'twice nearly clear': '<div style="opacity:0.21;color:rgba(0,0,0,0.15)">HID</div>OK',
+    'white, placed on nothing': '<p style="position:absolute;top:9px;color:#fff">HID</p>OK',
+    'far up in the text': '<p style="position:relative;top:-9999px">HID</p><p style="transform:translateY(-9999px)">HID</p>OK',
+    'by a variable': '<div style="--d:none"><p><i style="display:var( --d )">HID</i><i style="display:var(--no, none)">HID</i></p></div>OK',
+    'by a variable of the page': '<style>:root{--paper:#fff;--ink:var(--paper)}.v{color:var(--ink)}</style><p class="v">HID</p>OK',
     'elements never shown': '<template>HID</template><head><title>HID</title></head><object>HID</object><datalist><option>HID</datalist>OK',
 }
-SEEN = {                                                # words a reader does see
+SEEN = {                                                # words a reader does see, or words nobody can be sure of: they stay
+    'computed': '<div style="font-size:calc(1px + 1em);opacity:calc(1 * 1);left:calc(100% - 50px);position:absolute">OK</div>',
+    'a variable nobody set': '<p style="position:var(--a);display:var(--b);color:var(--c);font-size:var(--d);font:var(--e);background:var(--f)">OK</p>',
+    'a variable that shows': '<div style="--p:absolute;--c:#111"><p style="position:var(--p);color:var(--c);top:10pt">OK</p></div>',
+    'a variable set again': '<div style="--d:none"><div style="--d:block"><p style="display:var(--d)">OK</p></div></div>',
+    'a variable of itself': '<p style="--a:var(--b);--b:var(--a);display:var(--a)">OK</p>',
+    'white on a picture': '<div style="background-image:url(dark.png)"><p style="color:#fff">OK</p></div>',
+    'white on a picture, in short': '<div style="background:url(dark.png) no-repeat;color:white">OK</div>',
+    'white on an old picture': '<table background="dark.gif"><tr><td><font color="#ffffff">OK</font></td></tr></table>',
+    'white on many colours': '<div style="background:linear-gradient(90deg, #003366, navy);color:#fff">OK</div>',
+    'a colour of today': '<div style="background-color:oklch(0.2 0.1 250);color:white">OK</div>',
+    'letters cut out of a colour': '<h1 style="background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent">OK</h1>',
+    'up from far down': '<div style="position:absolute;top:794pt"><div style="position:absolute;top:-657pt">OK</div></div>',
+    'left from far right': '<div style="position:absolute;left:600px"><p style="position:absolute;left:-300px">OK</p></div>',
+    'white on a picture placed under it': '<div style="position:absolute;top:0"><img src="a.jpg" alt="Cover"></div><div style="position:absolute;top:40pt"><p style="color:#fff">OK</p></div>',
+    'white on a box placed under it': '<div style="position:absolute;background-color:#003366;width:300pt;height:90pt"></div><span style="position:absolute;color:#fff">OK</span>',
+    'moved up in the text': '<p style="position:relative;top:-300px">OK</p><div style="position:relative"><p style="position:absolute;top:-400px">x</p></div>',
+    'not moved at all': '<p style="left:-999px;top:-999px">OK</p>',
+    'large letters drawn small': '<p style="font-size:64px;transform:scale(0.25)">OK</p>',
+    'a filter that hides nothing': '<p style="filter:grayscale(1);mix-blend-mode:multiply">OK</p>',
+    'a clip that cuts nothing': '<p style="position:absolute;clip:rect(0px,600px,200px,0px)">OK</p><p style="clip-path:inset(0 0 0 0)">x</p>',
+    'hidden no more': '<p hidden style="display:block">OK</p>',
+    'an open box': '<details open><summary>x</summary>OK</details>',
+    'no such word': '<p style="display:inline;display:sum(1)">OK</p>',
     'a style in a comment': '<!-- <style>p{display:none}</style> --><p>OK</p>',
     'a style in a script': '<script>var a = "<style>p{display:none}</style>"</script><p>OK</p>',
     'a style in a textarea': '<textarea><style>p{display:none}</style></textarea><p>OK</p>',
@@ -119,7 +153,7 @@ for name, page in STYLED.items():
         words = html_to_text(text) if form.startswith("page w") else text
         check("HID" not in text.replace("<title>HID", "") and "OK" in words, f"{name}, {form}: hidden text is gone, the rest stays ({text[-160:]!r})")
 for name, page in SEEN.items():
-    check("OK" in html_to_text(page) and "OK" in tools._clean_filing_text(page)[0] and without_hidden(page)[1] <= ("template" in page or "textarea" in page),
+    check("OK" in html_to_text(page) and "OK" in tools._clean_filing_text(page)[0] and without_hidden(page)[1].parts <= ("template" in page or "textarea" in page),
           f"{name}: what a reader sees stays")
 
 # ---- the tree a browser makes of a broken page (each one compared with a real browser when it was written)
@@ -141,10 +175,83 @@ for name, page in TREES.items():
 
 # ---- what was left out is counted, and said
 page = '<html><title>T</title><style>.h{display:none}</style><script>x</script><p>Sales rose.</p><p class="h">a <b>b</b> c</p><p>Costs fell.</p><p hidden>d</p></html>'
-check(read(page).left_out == 2 and without_hidden(page)[1] == 2, "a run of hidden words is one part; title, style and script are none")
+check(read(page).left_out == LeftOut(2) == without_hidden(page)[1], "a run of hidden words is one part; title, style and script are none")
 check(without_hidden(page)[0] == page.replace("a <b>b</b> c", " <b></b> ".strip()).replace("<p hidden>d", "<p hidden>"), "only the hidden words are cut, every tag stays")
-check(without_hidden("<p>a &amp; b < c</p>") == ("<p>a &amp; b < c</p>", 0) and without_hidden("") == ("", 0), "a page that hides nothing stays as it is")
-check(left_out_note(0) == [] and left_out_note(1)[0].startswith("1 hidden part left out") and left_out_note(3)[0].startswith("3 hidden parts left out"), "the note")
+check(without_hidden("<p>a &amp; b < c</p>") == ("<p>a &amp; b < c</p>", LeftOut()) and without_hidden("") == ("", LeftOut()), "a page that hides nothing stays as it is")
+check(left_out_note(LeftOut()) == [] and left_out_note(LeftOut(1))[0].startswith("1 hidden part left out")
+      and left_out_note(LeftOut(3))[0].startswith("3 hidden parts left out"), "the note")
+said = left_out_note(LeftOut(2, 1234, True))
+check(len(said) == 3 and "1,234 characters" in said[1] and "kept" in said[1] and "more style rules" in said[2], f"and one for what was kept, and for rules not read ({said})")
+check(LeftOut.of(LeftOut(2, 5, True).fields()) == LeftOut(2, 5, True) and LeftOut().fields() == {} and LeftOut(1).plus(LeftOut(2, 3, True)) == LeftOut(3, 3, True),
+      "both go through an answer's fields and add up")
+
+# ---- a picture nobody sees takes its description with it: the converter of the filings prints that
+for name, tag in {"no size": '<img src="a" width="0" height="0" alt="HID">', "one pixel": '<img src="a" style="width:1px;height:1px" alt="HID">',
+                  "clear": '<img src="a" style="opacity:0" alt="HID">', "in a hidden part": '<div hidden><img src="a" alt="HID"></div>',
+                  "a quote in another word": """<img title=' alt="x" ' hidden alt='HID'>"""}.items():
+    page, left = without_hidden(f"<p>OK</p>{tag}<p>OK2</p>")
+    check("HID" not in page and "<p>OK</p>" in page and "<p>OK2</p>" in page and left.parts == 1, f"a picture not seen, {name}: its words go ({page!r}, {left})")
+page = '<p style="font-size:0"><img src="a.jpg" width="600" height="300" alt="Sales by region"></p><p style="color:#fff"><img src="b.jpg" alt="Logo"></p><img src="line.gif" height="1">'
+check(without_hidden(page) == (page, LeftOut()), "a picture in a line without letters is seen, and one without a description has nothing to hide")
+
+# ---- a number split over several tags stays one number, and two numbers stay two
+for page, want in {
+    '<p>Exhibit <span>10.4</span><span>5</span></p>': 'Exhibit 10.45',
+    '<td><span style="font-weight:700">4.</span><!-- --><font size="2">600</font></td>': '4.600',
+    '<span>415</span><span>-</span><b>371</b><i>-</i><a href="x">2921</a>': '415-371-2921',
+    '<ix:nonFraction name="a"><span>1,2</span><span>34</span></ix:nonFraction>': '1,234',
+    '<span>4,600</span><sup>1</sup>': '4,600 1',
+    '<table><tr><td>12</td><td>34</td></tr></table>': '12 34',
+    '<div><span style="position:absolute;left:10pt">12</span><span style="position:absolute;left:90pt">34</span></div>': '12 34',
+    '<span style="display:inline-block">12</span><span>34</span>': '12 34',
+    '<span>12</span><span style="padding-left:20pt">34</span>': '12 34',
+    '<style>.c{float:left}</style><span class="c">12</span><span class="c">34</span>': '12 34',
+}.items():
+    for form, text in (("page", html_to_text(page)), ("section", tools._clean_filing_text(page)[0])):
+        check(" ".join(text.split()) == want, f"{form}: {page} reads {want!r} ({text!r})")
+
+# ---- the pages of three real annual reports (built by one maker of filings): made-up sentences in their wrappers, whose place is a variable
+PAGE = """<div style="--justify:justify;--position:absolute;background-color:#FFFFFF;border:1px solid #CCCC;content-visibility:auto;float:none;font-size:0;height:792pt;
+margin:10px auto 10px auto;overflow:hidden;padding:0;position:relative;width:612pt;word-wrap:break-word">%s</div>"""
+REPORTS = {
+    "lines placed by a variable": """<div style="position:var(--position);top:777.83pt"><div style="width:513pt"></div></div><div><div style="position:absolute;top:14.17pt" id="i1"></div>
+<div style="font-size:12pt;line-height:8.5pt;position:var(--position);top:14.17pt;width:612pt"><span style="color:#555564;font-size:8.5pt;left:280.21pt;
+position:var(--position);top:0pt;white-space:pre">Our mills ran </span><span style="color:#555564;font-size:8.5pt;left:340pt;position:var(--position)">312 days</span></div></div>""",
+    "a table in it": """<div style="position:var(--position);top:555.59pt"><div style="width:941pt"><div style="position:var(--position);top:9.94pt;width:1054.49pt">
+<div style="font-size:0pt;left:56.69pt;position:var(--position);width:940.5pt"><table style="border-collapse:collapse;display:inline-table;width:100%"><tbody><tr style="height:0">
+<td style="padding:0;width:313.5pt"/><td style="padding:0;width:313.5pt"/></tr><tr style="height:11.25pt"><td style="font-size:0;vertical-align:bottom"><span style="font-size:8pt">Our mills ran</span></td>
+<td style="font-size:0"><span style="font-size:8pt;position:relative;top:-1.97pt">312 days</span></td></tr></tbody></table></div></div></div></div>""",
+    "a cover behind the text, and lines counted from the foot": """<div style="left:-14.17pt;position:var(--position);top:-15.6pt;z-index:-9223372036854775806"><img src="g1.jpg"
+alt="cover.jpg" style="height:873.61pt;width:625.94pt"/></div><div style="position:var(--position);top:794.21pt"><div style="font-size:9pt;left:53.92pt;position:var(--position);top:-657.32pt;
+text-align-last:var(--justify)">Our mills ran</div><div style="font-size:9pt;position:var(--position);top:-640pt;transform:rotate(270deg)">312 days</div></div>""",
+}
+for name, body in REPORTS.items():
+    page = PAGE % body
+    cut, left = without_hidden(page)
+    check(" ".join(html_to_text(page).split()) == "Our mills ran 312 days" and (cut, left) == (page, LeftOut()), f"a real report, {name}: whole ({html_to_text(page)!r}, {left})")
+    loose = page.replace("--position:absolute;", "")
+    check(without_hidden(loose) == (loose, LeftOut()), f"{name}: whole too when the variable is set nowhere")
+
+check(without_hidden("<p>OK</p>" + "<p style='font-size:0'>\u200b</p>" * 50)[1] == LeftOut(), "a space of no width is no hidden part")
+
+# ---- the net: styles that would take out a large part of a document take out nothing, and that is said
+LINE = "<p>The company made paper in its two mills. </p>"
+BIG = f'<div style="color:#ffffff;font-size:1pt">{"<p>Text behind the picture of the page. </p>" * 60}</div>'
+for name, page, want in (("a page that is a picture", BIG, True), ("half a page", LINE * 60 + BIG, True), ("a large part", LINE * 300 + BIG, True), ("a small part", LINE * 4000 + BIG, False),
+                         ("little, and all there is", '<div style="opacity:0">' + LINE * 6 + '</div>', True), ("a few words", LINE + '<p style="opacity:0">' + "x " * 400 + "</p>", False)):
+    page = '<ix:header><ix:hidden>MACHINE</ix:hidden></ix:header>' + page
+    text, (cut, left) = html_to_text(page), without_hidden(page)
+    hidden = "behind the picture" if "picture" in page else "paper" if "little" in name else "x x"
+    check((hidden in text) == (hidden in cut) == want == bool(left.kept) and "MACHINE" not in text + cut and left.parts == 1 + (not want),
+          f"{name}: {'kept, and said' if want else 'gone'}; what no reader is meant to see goes either way ({left})")
+    check(read(page).left_out == left, f"{name}: the same for both ways out")
+
+# ---- a style sheet over a limit: not read to its end, and that is said
+for name, css in {"rules for one name": "p{color:red}" * 250 + "p{display:none}", "rules that cannot be judged": "".join(f".a{i % 3} p{{margin-top:{i}px}}" for i in range(250)) + ".b p{display:none}",
+                  "a value": ".b{font:" + "x" * 300 + "}"}.items():
+    text, left = html_to_text(f'<style>{css}</style><p class="b">OK</p>'), read(f'<style>{css}</style><p class="b">OK</p>').left_out
+    check("OK" in text and left.partly, f"too many {name}: the words stay and the answer says why ({left})")
+check(not read("<style>" + "".join(f".c{i}{{color:red}}" for i in range(5000)) + "p{color:blue}" * 300 + "</style><p>OK</p>").left_out.partly, "a long sheet that hides nothing is no reason to say so")
 
 BROKEN = {
     'rows': lambda n: '<table><b hidden>x<tr>y' * (40000 // n),
@@ -180,6 +287,13 @@ BROKEN = {
     'cls': lambda n: '<i class="' + 'a ' * (1000000 // n) + '">',
     'fonts': lambda n: '<i style="font:' + ' ' * (1000000 // n) + 'x">',
     'fonts2': lambda n: '<i style="' + 'font:0 a;' * (200000 // n) + '">',
+    'vars': lambda n: ''.join(f'<div style="--a{i}:var(--a{i - 1},1)">' for i in range(20000 // n)) + 'x',
+    'vars2': lambda n: '<p style="' + ''.join(f'--a{i}:var(--a{i + 1});' for i in range(60000 // n)) + 'display:var(--a0)">x',
+    'vars3': lambda n: '<p style="display:' + 'var(--a,' * (200000 // n) + '">x',
+    'list': lambda n: '<style>' + '.a,' * (400000 // n) + '.b{display:none}</style><p class=b>x</p>',
+    'nest': lambda n: '<style>' + '(' * (1000000 // n) + '{display:none}</style>x',
+    'details': lambda n: '<details><summary>x' * (40000 // n) + '</b>' * (40000 // n),
+    'pictures': lambda n: '<img width=0 alt="x">' * (60000 // n),
     'fonts3': lambda n: '<div style="font-size:0"><p><b style="font-size:0">' * (40000 // n) + '</p>' * (40000 // n),
 }
 

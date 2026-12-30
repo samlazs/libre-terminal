@@ -685,11 +685,17 @@ try:
     filing = Statements("a")
     page = filing.get_main_document_content()
     cut = filing._clean_html_to_text(page) + filing._clean_html_to_text('<p class="h">Item 2</p><i hidden>HID</i>')
-    check("HID" not in cut and "Item 2" in cut and "Risks" in cut and filing._terminal_hidden == 1, f"a section: the same, with the styles of the whole page ({cut!r})")
+    check("HID" not in cut and "Item 2" in cut and "Risks" in cut and filing._terminal_hidden.parts == 1, f"a section: the same, with the styles of the whole page ({cut!r})")
     check(filing.get_main_document_content() is page and Statements.loads == 1, "a page is cleaned once for all its sections")
     block = Statements("b")
-    check(block._clean_html_to_text(b"<p>Note</p><i hidden>HID</i>") == "Note" and block._terminal_hidden == 1, "a text block of the XBRL file: the same")
+    check(block._clean_html_to_text(b"<p>Note</p><i hidden>HID</i>") == "Note" and block._terminal_hidden.parts == 1, "a text block of the XBRL file: the same")
     check(Statements("").get_main_document_content() is None, "no page stays no page")
+    PAGE = '<img src="p1.jpg" alt=""><div style="color:#fff;font-size:1pt">' + "<p>Item 1 Sales rose. </p>" * 60 + "</div>"
+    picture = Statements("c")
+    whole, one = picture.get_main_document_content(), picture._clean_html_to_text('<p style="color:#fff;font-size:1pt">Item 1 Sales rose. </p>')
+    row = Fetcher.transform_data(types.SimpleNamespace(raw_html=False), {"content": PAGE})
+    check(whole == PAGE and one == "Item 1 Sales rose. " and picture._terminal_hidden.kept > 1000 and row.content.count("Sales rose") == 60
+          and row.hidden_parts == 0 and row.hidden_kept == picture._terminal_hidden.kept, f"a page shown as a picture keeps the text behind it, also in its sections, and says so ({row.hidden_kept})")
 
     sec_applied = []
     rb.install_sec_filings_cache_ttl(sec_applied)

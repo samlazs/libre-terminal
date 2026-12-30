@@ -1,8 +1,9 @@
 """What a page's styles do to its text: can a person read it? The part of CSS that terminal/ai/html_text.py needs.
 
 The rules of <style> and the style attribute are put together as a browser does it (importance, then how exact the selector is, then the
-order). What cannot be judged here, a selector with combinators or a value with var(), counts as hiding whenever it carries a property that
-can hide: a sentence left out by mistake is counted and named in the answer, one a person cannot see must not pass as if they could.
+order), with var() filled in from the elements around. The usual ways to hide text are known here. A value that cannot be worked out, such
+as calc() or a picture as background, never hides: a filing that loses real text is worse than a trick that gets through, because all text
+from outside is marked as data anyway. A sheet over one of the limits below is not read to its end, and `partly` says so.
 Every step costs time in proportion to the length of the page. Standard library only.
 """
 
@@ -15,8 +16,13 @@ from typing import NamedTuple
 SMALLEST = 1.5              # px: nobody reads text below this
 FAINTEST = 0.2              # opacity
 CONTRAST = 1.25             # of the text to its ground, as WCAG counts it (1: the same colour, 21: black on white)
-RULES_PER_KEY = 200         # rules kept for one tag, class or id; what comes after counts for all of them
-UNKNOWN = "?"               # a value that cannot be judged
+OFF = -200                  # px: text that begins this far left of or above the page is off it
+FLOW = 2800                 # px: how far down the page an element in its usual order may stand, so that much further up it has to go
+RULES_PER_KEY = 200         # rules kept for one tag, class or id, and rules that cannot be judged tried on one element
+RULES_MAX = 200_000
+VALUE_MAX = 200             # characters of one value
+SCOPES_MAX, NAMES_MAX = 5000, 200       # different sets of variables on a page, and variables in one
+UNKNOWN = "?"               # a colour that cannot be judged
 
 _NAMES = {k: tuple(bytes.fromhex(v)) + (1.0,) for k, v in (x.split(":") for x in """
 aliceblue:f0f8ff antiquewhite:faebd7 aqua:00ffff aquamarine:7fffd4 azure:f0ffff beige:f5f5dc bisque:ffe4c4 black:000000 blanchedalmond:ffebcd
@@ -50,14 +56,21 @@ _SIZES = {"xx-small": 9.0, "x-small": 10.0, "small": 13.0, "medium": 16.0, "larg
 _SHARES = {"smaller": 0.83, "larger": 1.2, "inherit": 1.0, "unset": 1.0, "revert": 1.0, "revert-layer": 1.0}
 _DISPLAY = re.compile(r"none|(?:-webkit-|-moz-)?(?:inline-)?(?:box|flex|grid|block|table)|inline|contents|list-item|flow-root|run-in|ruby[a-z-]*|table-[a-z-]+|math|"
                       r"inherit|initial|unset|revert|(?:block|inline)\s[a-z -]+")
-_OFFSETS = frozenset("left top right bottom inset inset-inline inset-block inset-inline-start inset-inline-end inset-block-start inset-block-end margin margin-left "
-                     "margin-top margin-right margin-bottom margin-inline margin-block margin-inline-start margin-block-start text-indent".split())
-_PADS = frozenset("padding padding-left padding-top padding-inline padding-block padding-inline-start padding-block-start border-left-width border-top-width".split())
+_OFFSETS = frozenset("left top right bottom inset inset-inline inset-block inset-inline-start inset-inline-end inset-block-start inset-block-end".split())
+_MARGINS = frozenset("margin margin-left margin-top margin-right margin-bottom margin-inline margin-block margin-inline-start margin-block-start text-indent".split())
+_PADS = frozenset("padding padding-left padding-top padding-right padding-inline padding-block padding-inline-start padding-inline-end padding-block-start "
+                  "border-left-width border-top-width".split())
+_SIDES = ("margin", "margin-left", "margin-right", "margin-inline", "margin-inline-start", "padding", "padding-left", "padding-right", "padding-inline",
+          "padding-inline-start", "padding-inline-end")
 _BOX = ("width", "height", "max-width", "max-height", "inline-size", "block-size", "max-inline-size", "max-block-size", "line-height")
-_WHOLE = frozenset("filter -webkit-filter clip-path -webkit-clip-path mask mask-image -webkit-mask -webkit-mask-image -webkit-text-security".split())
-_USED = _OFFSETS | _PADS | _WHOLE | frozenset(_BOX) | frozenset(
-    "display visibility opacity font-size color -webkit-text-fill-color background-color position overflow overflow-x overflow-y clip mso-hide content-visibility "
-    "mix-blend-mode z-index zoom transform -webkit-transform -ms-transform scale rotate translate letter-spacing word-spacing".split())
+_WORDS = frozenset("display visibility position overflow overflow-x overflow-y content-visibility contain float -webkit-text-security".split())    # never a function
+_TURNS = ("transform", "-webkit-transform", "-ms-transform")
+_COLOURS = ("color", "background-color", "-webkit-text-fill-color")
+_SHORT = {"font": ("font-size",), "background": ("background-color", "background-image")}
+_USED = _OFFSETS | _MARGINS | _PADS | _WORDS | frozenset(_BOX) | frozenset(_TURNS) | frozenset(_COLOURS) | frozenset(_SHORT) | frozenset(
+    "opacity font-size background-image background-clip -webkit-background-clip clip clip-path -webkit-clip-path filter -webkit-filter zoom scale translate "
+    "letter-spacing word-spacing".split())
+_INITIAL = ("none", "initial", "unset", "inherit", "revert", "revert-layer")
 
 
 # ---------------------------------------------------------------- values
@@ -135,191 +148,309 @@ def _contrast(ink: tuple, ground: tuple) -> float:
 
 
 # ---------------------------------------------------------------- declarations
+_FUNCTIONS = re.compile(r"(?:calc|min|max|clamp|env)\(|(?:-webkit-|-moz-)?fit-content\(")
+_VAR = re.compile(r"var\(\s*(--[^\s,()]+)\s*(?:,((?:[^()]|\([^()]*\))*))?\)")
+_IMAGE = re.compile(r"[a-z-]*(?:gradient|url|image|image-set|cross-fade|element)\((?:[^()]|\([^()]*\))*\)")
+_COLOUR = re.compile(r"\b(?:rgb|hsl)a?\([^()]*\)|#[0-9a-f]+|[a-z]+(?![a-z]*\()")
+_SEMI = re.compile(r"(?<!\\);")
 _JUNK = re.compile(r"""/\*.*?(?:\*/|\Z)|"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?""", re.S)
 _ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|(.))", re.S)
 
 
-def plain(css: str) -> str:
-    """CSS without comments, with every string emptied and every escape written out."""
+def bare(css: str) -> str:
+    """CSS without comments and with every string emptied."""
+    return _JUNK.sub(lambda m: "" if m.group().startswith("/*") else '""', css) if "/*" in css or '"' in css or "'" in css else css
+
+
+def _unescape(css: str) -> str:
     def char(m):
         n = int(m.group(1), 16) if m.group(1) else 0
         return m.group(2) or (chr(n) if 0 < n < 0x110000 else " ")
-    if "/*" in css or '"' in css or "'" in css:
-        css = _JUNK.sub(lambda m: "" if m.group().startswith("/*") else '""', css)
     return _ESCAPE.sub(char, css) if "\\" in css else css
+
+
+def _word(name: str) -> str:
+    """A class or id with every character that means something in a selector written as letters: a:b is one name, not a:b the selector."""
+    return re.sub(r"[^\w-]", lambda m: f"ꞏ{ord(m.group()):x}ꞏ", name)
+
+
+def _selector(text: str) -> str:
+    """A selector whose escapes and foreign letters are such words too."""
+    text = _ESCAPE.sub(lambda m: _word(_unescape(m.group())), text) if "\\" in text else text
+    return text if text.isascii() else re.sub(r"[^\x00-\x7f]", lambda m: _word(m.group()), text)
 
 
 def _valid(name: str, value: str) -> bool:
     """A browser ignores a declaration it does not understand: the one before it goes on to count."""
-    if "(" in value or value in ("inherit", "initial", "unset", "revert", "revert-layer"):
+    if value in ("inherit", "initial", "unset", "revert", "revert-layer"):
         return True
-    if name == "display":
-        return bool(_DISPLAY.fullmatch(value))
-    if name == "visibility":
-        return value in ("visible", "hidden", "collapse")
-    if name in ("opacity", "zoom"):
-        return _share(value) is not None or value == "normal"
-    if name == "font-size":
-        return value in _SIZES or value in _SHARES or _number(value) is not None
+    if name in _WORDS:
+        return "(" not in value and (name != "display" or bool(_DISPLAY.fullmatch(value))) and (name != "visibility" or value in ("visible", "hidden", "collapse"))
     if name in ("color", "background-color", "-webkit-text-fill-color"):
         return value == "currentcolor" or colour(value) is not None
-    if name in _OFFSETS or name in _PADS or name in _BOX:
-        return all(_number(w) or w in ("auto", "normal", "none", "thin", "medium", "thick", "fit-content", "max-content", "min-content") for w in value.split())
+    if name in ("opacity", "zoom"):
+        return _share(value) is not None or value == "normal" or bool(_FUNCTIONS.match(value))
+    if name == "font-size":
+        return value in _SIZES or value in _SHARES or _number(value) is not None or bool(_FUNCTIONS.match(value))
+    if name in _OFFSETS or name in _MARGINS or name in _PADS or name in _BOX:
+        return "(" in value or all(_number(w) or w in ("auto", "normal", "none", "thin", "medium", "thick", "fit-content", "max-content", "min-content") for w in value.split())
     return True
 
 
-def _long(name: str, value: str):
-    """(name, value) of the longhand that matters here in the shorthands font and background, None when they set none."""
-    words = value.replace("/", " / ").split()[:24]
+def _long(name: str, value: str) -> list:
+    """[(name, value)] of the longhands that matter here: those the shorthands font and background set, or the property itself."""
     if name == "font":
         if "(" in value:
-            return "font-size", UNKNOWN + "("
-        size = next((w for w in words if w in _SIZES or w in _SHARES and w != "inherit" or (n := _number(w)) and (n[1] or not n[0])), None)
-        return ("font-size", size) if size else None
-    if "(" in value.replace("url(", ""):
-        m = re.search(r"\b(?:rgb|hsl)a?\([^()]*\)", value)
-        return "background-color", m.group() if m else UNKNOWN + "("
-    return "background-color", next((w for w in words if colour(w)), "transparent")
+            return [("font-size", "calc(")]
+        size = next((w for w in value.replace("/", " / ").split()[:24] if w in _SIZES or w in _SHARES and w != "inherit" or (n := _number(w)) and (n[1] or not n[0])), None)
+        return [("font-size", size)] if size else []
+    if name == "background":
+        images = _IMAGE.findall(value)
+        value = _IMAGE.sub(" ", value)
+        m = re.search(r"[a-z-]*\([^()]*\)?", value)
+        words = value.replace("/", " / ").split()[:24]
+        return [("background-color", m.group() if m else next((w for w in words if colour(w)), "transparent")), ("background-image", ",".join(images) or "none")]
+    return [(name, value)]
 
 
 def declarations(text: str) -> dict:
-    """{property: (value, is it !important)} of the declarations that can matter here."""
+    """{property: (value, is it !important)} of the declarations that can matter here: variables by their name, a value with var() as it stands.
+    Under UNKNOWN: there was a value too long to read."""
     out: dict = {}
     if ":" not in text:
         return out
-    for line in plain(text).lower().split(";"):
-        name, _colon, value = line.partition(":")
+    for line in _SEMI.split(bare(text)):
+        name, _colon, value = _unescape(line).lower().partition(":")
         name = name.strip()
-        if name not in _USED and name not in ("font", "background"):
+        if name not in _USED and not name.startswith("--"):
             continue
         must = "!" in value and "important" in value
-        value = " ".join(value.partition("!")[0][:400].split())
-        if len(value) > 200:
-            value = UNKNOWN + "("
-        if name in ("font", "background"):
-            got = _long(name, value)
-            if not got:
-                continue
-            name, value = got
-        if value and _valid(name, value) and (must or not out.get(name, ("", False))[1]):
-            out.pop(name, None)
-            out[name] = value, must
+        value = " ".join(value.partition("!")[0].split())
+        if len(value) > VALUE_MAX:
+            out[UNKNOWN] = "", False
+            pairs = [(n, UNKNOWN + "(" if n in _COLOURS or n == "background-image" else "calc(") for n in _SHORT.get(name, (name,))] if name not in _WORDS else []
+        else:
+            pairs = [(name, value)] if "var(" in value or name.startswith("--") else [(n, v) for n, v in _long(name, value) if _valid(n, v)]
+        for n, v in pairs:
+            if v and (must or not out.get(n, ("", False))[1]):
+                out.pop(n, None)
+                out[n] = v, must
+    return out
+
+
+def _fill(value: str, known: dict):
+    """The value with its variables filled in, None when one of them is not known."""
+    for _ in range(9):
+        m = _VAR.search(value)
+        if not m:
+            return None if "var(" in value else value
+        got = known.get(m.group(1))
+        if got is None and (got := m.group(2)) is None:
+            return None
+        value = " ".join((value[:m.start()] + got + value[m.end():]).split())
+        if len(value) > 2 * VALUE_MAX:
+            return None
+    return None
+
+
+def settle(pairs, known: dict) -> dict:
+    """{property: value} of declarations in the order in which they win. A value whose variable is not known counts as not set, and a colour as not known."""
+    out: dict = {}
+    for name, value in pairs:
+        if name.startswith("--") or name == UNKNOWN:
+            continue
+        if "var(" not in value:
+            out[name] = value
+            continue
+        value = _fill(value, known)
+        got = dict(_long(name, value)) if value else {}
+        for n in _SHORT.get(name, (name,)):
+            v = got.get(n)
+            if n in _COLOURS and not value or n == "background-image" and not value:
+                out[n] = UNKNOWN + "("
+            elif v and _valid(n, v):
+                out[n] = v
+            else:
+                out.pop(n, None)
     return out
 
 
 class Look(NamedTuple):
     """What an element's own properties do. None: nothing said, as around it."""
     gone: bool = False              # with all it holds, whatever that says of itself
+    never: bool = False             # its element is not for reading at all (a script, a filing's machine-readable part)
     size: tuple | None = None       # (px, None) or (None, times the size around)
     unseen: bool | None = None
-    ink: tuple | None = None
-    ground: tuple | None = None
+    ink: tuple | str | None = None
+    ground: tuple | str | None = None
     alpha: float = 1.0
+    scale: float = 1.0
+    at: tuple = (0.0, 0.0, False)   # px it is moved right and down; from where it would stand anyway?
+    placed: bool = False            # it stands where its style says, over whatever is there
+    apart: bool = False             # it does not stand in the line of the words before and after it
+    small: bool = False             # a box no picture can be seen in
+    scope: int = 0                  # the variables that hold in it
 
 
-def _moves(value: str) -> bool:
-    """Does this transform take the text out of sight? Turned text can be read, much smaller, mirrored or far away it cannot."""
-    if value in ("none", "initial", "unset", "inherit"):
-        return False
-    found = re.findall(r"([a-z0-9]+)\(([^()]*)\)", value)
-    if not found or value.count("(") != len(found):
-        return True
-    for name, args in found:
-        words = args.replace(",", " ").split()
-        nums = [_number(w) for w in words]
-        if not nums or not all(nums):
-            return True
-        if name in ("rotate", "rotatez"):
-            continue
-        if name in ("scale", "scalex", "scaley"):
-            if any(v / (100 if u else 1) < 0.5 for v, u in nums):
-                return True
-        elif name in ("translate", "translatex", "translatey"):
-            if any(abs(v) > 100 if u == "%" else abs(_px(w) or 0) > 200 for (v, u), w in zip(nums, words)):
-                return True
-        else:
-            return True
-    return False
+def _shrunk(props: dict) -> float:
+    """How many times its size the text is drawn."""
+    out = 1.0
+    zoom = _share(props.get("zoom", ""))
+    if zoom is not None:
+        out *= abs(zoom)
+    for value in [props.get(k, "") for k in _TURNS] + [f"scale({props.get('scale', '1')})"]:
+        for name, args in re.findall(r"\b(scale(?:x|y|3d)?|matrix)\(([^()]{0,120})\)", value):
+            nums = [_share(w) for w in args.replace(",", " ").split()]
+            if not nums or None in nums:
+                continue
+            if name == "matrix":
+                out *= abs(nums[0] * nums[3] - nums[1] * nums[2]) ** 0.5 if len(nums) == 6 else 1.0
+            else:
+                out *= min(1.0, *map(abs, nums[:2])) if len(nums) > 1 else abs(nums[0])
+    return out
+
+
+def _moved(props: dict) -> tuple:
+    """(px to the right, px down, is that from its usual place) that position and transform move it."""
+    x = y = 0.0
+    usual = props.get("position", "static") not in ("absolute", "fixed")
+    if props.get("position", "static") in ("absolute", "fixed", "relative", "sticky"):
+        inset = (props.get("inset") or "").split()
+        x = _px(props.get("left") or props.get("inset-inline-start") or (inset[-1 if len(inset) != 3 else 1] if inset else "")) or 0.0
+        y = _px(props.get("top") or props.get("inset-block-start") or (inset[0] if inset else "")) or 0.0
+    for value in [props.get(k, "") for k in _TURNS] + [f"translate({props.get('translate', '0')})"]:
+        for name, args in re.findall(r"\b(translate[xy]?)\(([^()]{0,120})\)", value):
+            by = [_px(w) or 0.0 for w in args.replace(",", " ").split()] or [0.0]
+            x += by[0] if name != "translatey" else 0.0
+            y += by[0] if name == "translatey" else by[1] if len(by) > 1 else 0.0
+    return x, y, usual and (props.get("position", "static") in ("relative", "sticky") or y != 0.0)
 
 
 def _outside(props: dict) -> bool:
-    """Is it moved off the page, or cut to a box of no size?"""
-    fixed = props.get("position") in ("absolute", "fixed")
+    """Is it moved off the page by a way that needs no knowledge of what stands around it, or cut to a box of no size?"""
+    placed = props.get("position", "static") not in ("static", *_INITIAL)
     for name, value in props.items():
-        near = -200 if name in ("text-indent",) or name.startswith("margin") or not fixed else -50
-        if name in _OFFSETS or name in _PADS:
-            for w in value.split() if "(" not in value else ("(",):
+        if name in _MARGINS or name in _PADS or placed and name in _OFFSETS:
+            down = name.endswith(("top", "block-start"))                # down the page is on the page: it grows
+            for w in value.split() if "(" not in value else ():
                 n, px = _number(w), _px(w)
-                far = 1e6 if name.endswith(("top", "block-start")) else 3000                # down the page is on the page: it grows
-                if w == "(" or px is not None and not near < px < far or n and n[1] == "%" and not -50 < n[0] < (100 if name == "text-indent" else 200):
+                low = OFF if name in _MARGINS else -3000                # what left and top do depends on the elements around: State.at
+                if px is not None and not low < px < (1e6 if down else 3000) or n and n[1] == "%" and not -50 < n[0] < (100 if name == "text-indent" else 200):
                     return True
         elif name in ("letter-spacing", "word-spacing"):
             px = _px(value)
-            if "(" in value or px is not None and not (-3 if name[0] == "l" else -30) < px < 3000:
+            if px is not None and not (-3 if name[0] == "l" else -30) < px < 3000:
                 return True
-    if any(props.get(k, "visible").split()[0] in ("hidden", "clip", "scroll", "auto") for k in ("overflow", "overflow-x", "overflow-y")):
-        for name in _BOX:
-            n, value = _number(props.get(name, "")), props.get(name, "")
-            if "(" in value or n and (n[0] < 0.2 if name == "line-height" and not n[1] else n[0] < 2 if n[1] == "%" else (_px(value) or 0) < 4 and n[1] in _UNITS):
-                return True
+    for name in ("translate", *_TURNS):
+        value = props.get(name, "")
+        if any(abs(float(v)) > 100 for v in re.findall(r"([+-]?\d{1,9}(?:\.\d{1,9})?)%", value)) and ("translate" in name or "translate" in value):
+            return True
+    if any(props.get(k, "visible").split()[0] in ("hidden", "clip", "scroll", "auto") for k in ("overflow", "overflow-x", "overflow-y")) \
+            or not {"paint", "strict", "content"}.isdisjoint(props.get("contain", "").split()):
+        return _tiny(props, 4)
     return False
 
 
-def look(props: dict) -> Look:
+def _tiny(props: dict, least: float) -> bool:
+    """Is a side of its box shorter than `least` px?"""
+    for name in _BOX:
+        n = _number(props.get(name, ""))
+        if n and (n[0] < 0.2 if name == "line-height" and not n[1] else n[0] < 2 if n[1] == "%" else n[1] in _UNITS and n[0] * _UNITS[n[1]] < least):
+            return True
+    return False
+
+
+def _clipped(props: dict) -> bool:
+    """clip and clip-path that leave nothing."""
+    m = re.fullmatch(r"rect\(([^()]*)\)", props.get("clip", ""))
+    if m and props.get("position") in ("absolute", "fixed"):
+        top, right, bottom, left = ([_px(w) for w in m.group(1).replace(",", " ").split()] + [None] * 4)[:4]
+        if None not in (top, bottom) and bottom - top < 4 or None not in (left, right) and right - left < 4:
+            return True
+    m = re.match(r"(inset|circle|ellipse|polygon)\(([^()]*)\)", props.get("clip-path") or props.get("-webkit-clip-path") or "")
+    if not m:
+        return False
+    points = [p.strip() for p in m.group(2).split(",")]
+    first = _number((points[0].split() or [""])[0])
+    if m.group(1) == "polygon":
+        return len(set(points)) < 3
+    return bool(first) and (first[1] == "%" and first[0] >= 50 if m.group(1) == "inset" else first[0] <= 0)
+
+
+def _ground(props: dict):
+    """The colour behind the text, UNKNOWN behind a picture or a gradient of several colours."""
+    image, ground = props.get("background-image", "none"), props.get("background-color")
+    if image not in _INITIAL:
+        seen = {c for w in _COLOUR.findall(image[image.find("(") + 1:]) if (c := colour(w))} if "gradient(" in image and "url(" not in image else set()
+        return seen.pop() if len(seen) == 1 else UNKNOWN
+    return colour(ground) if ground and ground not in _SHARES and ground not in ("initial", "currentcolor") else None
+
+
+def look(props: dict, scope: int = 0) -> Look:
     """The effect of {property: value}."""
     get = props.get
-    gone = (get("display") == "none" or get("mso-hide") == "all" or get("content-visibility") == "hidden" or get("clip", "auto") not in ("auto", "initial", "unset", "inherit")
-            or any(get(k, "none") not in ("none", "initial", "unset", "inherit") for k in _WHOLE)
-            or get("mix-blend-mode", "normal") not in ("normal", "initial", "unset", "inherit")
-            or any("(" in get(k, "") for k in ("display", "visibility", "opacity", "zoom", "position", "overflow", "z-index"))
-            or any(_moves(get(k, "none")) for k in ("transform", "-webkit-transform", "-ms-transform"))
-            or any(k in props and get(k) != "none" and _moves(f"{k}({get(k)})") for k in ("scale", "rotate", "translate"))
-            or get("z-index", "").startswith("-") and get("position", "static") != "static" or _outside(props))
-    zoom, alpha = _share(get("zoom", "")), _share(get("opacity", ""))
-    gone = gone or zoom is not None and 0 <= zoom < 0.5
+    alpha = _share(get("opacity", ""))
+    alpha = 1.0 if alpha is None else min(1.0, max(0.0, alpha))
+    for v, u in re.findall(r"opacity\((\d*\.?\d+)(%?)\)", get("filter", "") + get("-webkit-filter", "")):
+        alpha *= min(1.0, float(v) / (100 if u else 1))
     value = get("font-size")
-    size = None
-    if value:
-        n = _number(value)
-        if "(" in value:
-            size = (0.0, None)
-        elif n and n[1] in ("em", "%", "ex", "ch"):
-            size = (None, n[0] / {"em": 1, "%": 100}.get(n[1], 2))
-        elif n:
-            size = (n[0] * _UNITS.get(n[1], 1.0), None)
-        else:
-            size = (None, _SHARES[value]) if value in _SHARES else (_SIZES.get(value, 16.0), None)
-    seen, ink, ground = get("visibility"), get("color"), get("background-color")
+    n, size = _number(value) if value else None, None
+    if n:
+        size = (None, n[0] / {"em": 1, "%": 100}.get(n[1], 2)) if n[1] in ("em", "%", "ex", "ch") else (n[0] * _UNITS.get(n[1], 1.0), None)
+    elif value and "(" not in value:
+        size = (None, _SHARES[value]) if value in _SHARES else (_SIZES.get(value, 16.0), None)
+    seen, ink, fill = get("visibility"), get("color"), get("-webkit-text-fill-color")
     ink = {"initial": BLACK}.get(ink) or (colour(ink) if ink and ink not in _SHARES and ink != "currentcolor" else None)
-    ground = colour(ground) if ground and ground not in _SHARES and ground not in ("initial", "currentcolor") else None
-    fill = get("-webkit-text-fill-color")
-    fill = colour(fill) if fill else None
-    if fill:
-        gone, ink = gone or fill == UNKNOWN or fill[3] < FAINTEST, fill
-    return Look(gone or UNKNOWN in (ink, ground), size, None if not seen or seen in ("inherit", "unset") else seen in ("hidden", "collapse"),
-                None if ink == UNKNOWN else ink, None if ground == UNKNOWN else ground, 1.0 if alpha is None else min(1.0, max(0.0, alpha)))
+    ink = fill and fill not in _SHARES and colour(fill) or ink
+    if "text" in (get("background-clip"), get("-webkit-background-clip")):      # the letters are cut out of the background
+        ink = UNKNOWN
+    sides = any((px := _px(w)) and abs(px) > 1 for k in _SIDES for w in get(k, "").split())
+    return Look(get("display") == "none" or get("content-visibility") == "hidden" or get("-webkit-text-security", "none") not in _INITIAL or _clipped(props) or _outside(props),
+                False, size, None if not seen or seen in _INITIAL else seen in ("hidden", "collapse"), ink, _ground(props), alpha, _shrunk(props), _moved(props),
+                get("position") in ("absolute", "fixed"),
+                sides or get("display", "inline") not in ("inline", "contents", *_INITIAL) or get("position") in ("absolute", "fixed") or get("float", "none") not in _INITIAL,
+                _tiny({k: v for k, v in props.items() if k != "line-height"}, 1.5), scope)
 
 
 class State(NamedTuple):
     """How text looks at one place of the page, handed down from the elements around it."""
     gone: bool = False
+    never: bool = False
     px: float = 16.0
     unseen: bool = False
-    ink: tuple = BLACK
-    ground: tuple = WHITE[:3]
+    ink: tuple | None = BLACK               # None: not known
+    ground: tuple | None = WHITE[:3]        # None: not known
     alpha: float = 1.0
+    scale: float = 1.0
+    at: tuple = (0.0, 0.0)
+    placed: bool = False
+    scope: int = 0
 
     def inside(self, does: Look) -> "State":
         px = self.px if does.size is None else does.size[0] if does.size[1] is None else self.px * does.size[1]
         ground = self.ground
-        if does.ground:
+        if does.ground == UNKNOWN:
+            ground = None
+        elif does.ground and (does.ground[3] >= 1 or ground):
             a = does.ground[3]
-            ground = tuple(round(a * n + (1 - a) * o) for n, o in zip(does.ground[:3], ground))
-        return State(self.gone or does.gone, px, self.unseen if does.unseen is None else does.unseen, does.ink or self.ink, ground, self.alpha * does.alpha)
+            ground = tuple(round(a * n + (1 - a) * o) for n, o in zip(does.ground[:3], ground or WHITE))
+        x, y, usual = does.at
+        return State(self.gone or does.gone, self.never or does.never, px, self.unseen if does.unseen is None else does.unseen,
+                     None if does.ink == UNKNOWN else does.ink or self.ink, ground, self.alpha * does.alpha, self.scale * does.scale,
+                     (self.at[0] + x, (max(self.at[1], FLOW) if usual else self.at[1]) + y) if x or y or usual else self.at, self.placed or does.placed, does.scope)
+
+    @property
+    def in_place(self) -> bool:
+        """Is there something to see here at all, be it a picture or words?"""
+        return not (self.gone or self.never or self.unseen or self.alpha < FAINTEST or self.scale < 0.02 or min(self.at) <= OFF)
 
     @property
     def readable(self) -> bool:
-        return not (self.gone or self.unseen or self.px < SMALLEST or self.alpha < FAINTEST) and _contrast(self.ink, self.ground) >= CONTRAST
+        if not self.in_place or self.px * self.scale < SMALLEST:
+            return False
+        if not self.ink or not self.ground:
+            return not self.ink or self.ink[3] >= 0.1
+        return _contrast((*self.ink[:3], self.ink[3] * self.alpha), self.ground) >= CONTRAST
 
 
 # ---------------------------------------------------------------- the rules of <style>
@@ -341,7 +472,7 @@ class Rule(NamedTuple):
 def marks_of(attrs: dict) -> frozenset:
     """{".class", "#id"} of an element."""
     ident = (attrs.get("id") or "").strip()
-    return frozenset(["." + w for w in (attrs.get("class") or "").split()[:500]] + ["#" + ident] * bool(ident))
+    return frozenset(["." + _word(w) for w in (attrs.get("class") or "").split()[:500]] + ["#" + _word(ident)] * bool(ident))
 
 
 class Sheet:
@@ -350,12 +481,17 @@ class Sheet:
     def __init__(self):
         self.by: dict = {}          # the tag, class or id a rule needs (lower case) -> [Rule]
         self.count, self.inner = 0, False      # inner: is there a rule for all that stands in some element?
+        self.partly = False                    # something in it is over a limit and was not read
+        self.scopes: list = [{}]               # sets of variables {--name: value}, the first one of the whole page
+        self._scope_at: dict = {}
         self._seen: dict = {}
 
     def add(self, css: str, sure: bool = True) -> None:
         """One <style>. sure: it holds for every screen."""
-        css, at, stack = plain(css), 0, []                      # stack: (selectors or None, sure, skipped, [declarations])
-        for m in re.finditer(r"[{}]|\Z", css):
+        css, at, stack = bare(css), 0, []                       # stack: (selectors or None, sure, skipped, [declarations])
+        for m in re.finditer(r"\\.|[{}]|\Z", css, re.S):
+            if m.group()[:1] == "\\":
+                continue
             text, at = css[at:m.start()], m.end()
             if m.group() == "{":
                 said, _semi, head = text.rpartition(";")
@@ -363,6 +499,7 @@ class Sheet:
                     stack[-1][3].append(said)
                 head, around = head.strip(), stack[-1] if stack else (None, sure, False, [])
                 if head.startswith("@"):
+                    head = _unescape(head)
                     word = head[1:].partition(" ")[0].partition("(")[0].lower()
                     about = head[1 + len(word):].lower()
                     skip = word not in ("media", "supports", "layer", "container", "scope", "document", "-moz-document", "starting-style") \
@@ -380,51 +517,80 @@ class Sheet:
                         break
 
     def _rule(self, head: str, sure: bool, props: dict) -> None:
+        if props.pop(UNKNOWN, None):
+            self.partly = True
         if not props:
             return
-        head = head[:5000]
-        while "(" in head and (short := re.sub(r"\([^()]*\)", "", head)) != head:
+        head = _selector(head)
+        for _ in range(20):
+            if "(" not in head or (short := re.sub(r"\([^()]*\)", "", head)) == head:
+                break
             head, sure = short, False
-        for selector in head.split(",")[:200]:
-            selector = selector.strip().replace("&", "")
+        for selector in head.split(","):
+            selector = selector.strip().replace("&", "").replace(":root", "html")
             if not selector or _NOT_THE_TEXT.search(selector):
                 continue
-            has = tuple(a.lower() for a in _ATTRIBUTE.findall(selector))
+            if self.count >= RULES_MAX:
+                self.partly = True
+                return
+            has = tuple(re.sub("ꞏ([0-9a-f]+)ꞏ", lambda m: chr(int(m.group(1), 16)), a).lower() for a in _ATTRIBUTE.findall(selector))
             parts = [p for p in _LAST.split(_ATTRIBUTE.sub("", selector)) if p] or ["*"]
             m = _SIMPLE.match(parts[-1])
             exact = sure and not has and len(parts) == 1 and m.end() == len(parts[-1])
             tag, marks = (m.group(1) or "*").partition(":")[0].lower(), frozenset(re.findall(r"[.#][\w-]+", m.group(2)))
             if has and len(parts) > 1:                          # the attribute may be asked of another element
                 has = ()
+            if tag == "html" and exact and not marks and len(self.scopes[0]) < NAMES_MAX:
+                self.scopes[0].update({k: v for k, (v, _must) in props.items() if k.startswith("--")})
             if tag == "*" and not marks and not has and len(parts) > 1:         # div > *: all that stands in a div
                 inner = _SIMPLE.match(parts[-2])
                 self.inner = True
                 tag, marks = "in " + (inner.group(1) or "*").lower(), frozenset(re.findall(r"[.#][\w-]+", inner.group(2)))
             self.count += 1
-            key = min((x.lower() for x in marks), default=tag)
-            rules = self.by.setdefault(key, [])
-            rule = Rule(tag, marks, has, exact, (sum(x[0] == "#" for x in marks), len(marks) + len(has), tag != "*", self.count), props)
-            if len(rules) >= RULES_PER_KEY:                     # a page with this many hides something: the last ones hold for all under the key
-                rule = rule._replace(tag=tag if key == tag else "*", marks=frozenset([key]) if marks else marks, has=(), sure=False)
-                if not (does := look({k: v for k, (v, _must) in props.items()})) or State().inside(does).readable:
-                    continue
-                rules[-1] = rule
+            rules = self.by.setdefault(min((x.lower() for x in marks), default=tag), [])
+            if len(rules) >= RULES_PER_KEY:                     # not read any further; said when such a rule could hide something
+                self.partly = self.partly or not State().inside(look(settle(((k, v) for k, (v, _must) in props.items()), {}))).readable
                 continue
-            rules.append(rule)
+            rules.append(Rule(tag, marks, has, exact, (sum(x[0] == "#" for x in marks), len(marks) + len(has), tag != "*", self.count), props))
 
-    def looks(self, tag: str, attrs: dict, own: Look, around: tuple) -> tuple:
+    def _scope(self, around: int, sets: dict) -> int:
+        """The number of the variables that hold in an element that sets some."""
+        known, own = self.scopes[around], {}
+        if len(sets) > NAMES_MAX:
+            self.partly, sets = True, {}
+        for k, v in sets.items():
+            own[k] = v if "var(" not in v else None
+        for k, v in sets.items():
+            if "var(" in v:
+                own[k] = _fill(v, {**known, **own})
+        key = around, tuple(own.items())
+        at = self._scope_at.get(key)
+        if at is None:
+            now = {**known, **own}
+            if len(self.scopes) >= SCOPES_MAX or len(now) > NAMES_MAX:
+                self.partly, now = True, {}                     # none of them is known
+                if (at := self._scope_at.get(None)) is not None:
+                    return at
+                key = None
+            at = around if now == known else len(self.scopes)
+            if at != around:
+                self.scopes.append(now)
+            self._scope_at[key] = at
+        return at
+
+    def looks(self, tag: str, attrs: dict, own: Look, around: tuple, scope: int = 0) -> tuple:
         """(what the element looks like, [what rules that cannot be judged may do to it]). own: what the tag and its old attributes say.
-        around: the marks of the elements it stands in, for "div > *"."""
+        around: the marks of the elements it stands in, for "div > *". scope: the variables that hold around it."""
         style, marks = attrs.get("style") or "", marks_of(attrs) if self.by else frozenset()
-        key = tag, marks, style, own, tuple(attrs) if self.by else (), around
+        key = tag, marks, style, own, tuple(attrs) if self.by else (), around, scope
         got = self._seen.get(key)
         if got is None:
             if len(self._seen) > 5000:
                 self._seen.clear()
-            got = self._seen[key] = self._judge(tag, marks, style, attrs, own, around)
+            got = self._seen[key] = self._judge(tag, marks, style, attrs, own, around, scope)
         return got
 
-    def _judge(self, tag, marks, style, attrs, own, around) -> tuple:
+    def _judge(self, tag, marks, style, attrs, own, around, scope) -> tuple:
         low = {m.lower() for m in marks}
         said, unsure = [], []
         for key in (*low, tag, "*") if self.by else ():
@@ -439,11 +605,17 @@ class Sheet:
             for rule in self.by.get("in " + name, []) + self.by.get("in *", []) + [r for m in seen for r in self.by.get(m.lower(), ()) if r.tag.startswith("in ")]:
                 if rule.tag in ("in *", "in " + name) and all(m.lower() in {x.lower() for x in seen} for m in rule.marks) and rule not in unsure:
                     unsure.append(rule)
+        here = declarations(style)
+        self.partly = self.partly or bool(here.pop(UNKNOWN, None)) or len(unsure) > RULES_PER_KEY
         ranked = [((must, 0, rule.weight), k, v) for rule in said for k, (v, must) in rule.props.items()]
-        ranked += [((must, 1, (0, 0, False, 0)), k, v) for k, (v, must) in declarations(style).items()]
-        props = {k: v for _rank, k, v in sorted(ranked, key=lambda x: x[0])}
+        ranked += [((must, 1, (0, 0, False, 0)), k, v) for k, (v, must) in here.items()]
+        ranked = [(k, v) for _rank, k, v in sorted(ranked, key=lambda x: x[0])]
+        sets = {k: v for k, v in ranked if k.startswith("--")}
+        scope = self._scope(scope, sets) if sets else scope
+        props = settle(ranked, self.scopes[scope])
 
         def over(base: dict) -> Look:
-            does = look(base)
-            return Look(own.gone or does.gone, does.size or own.size, does.unseen, does.ink or own.ink, does.ground or own.ground, does.alpha)
-        return over(props), [over({**props, **{k: v for k, (v, _must) in rule.props.items()}}) for rule in unsure[:50]]
+            does = look(base, scope)
+            return does._replace(gone=own.gone and base.get("display", "none") == "none" or does.gone, never=own.never, size=does.size or own.size,
+                                 ink=does.ink or own.ink, ground=does.ground or own.ground, small=own.small or does.small)
+        return over(props), [over(settle([*props.items(), *((k, v) for k, (v, _must) in rule.props.items())], self.scopes[scope])) for rule in unsure[:RULES_PER_KEY]]
