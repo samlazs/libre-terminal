@@ -41,7 +41,7 @@ for v in HANDSHAKE:
 # ---- 2026-07-28: no handshake, the version in every request
 c = Client(ui.port)
 r = c.rpc("server/discover", modern())["result"]
-check(r["resultType"] == "complete" and r["supportedVersions"][0] == MODERN and set(HANDSHAKE) < set(r["supportedVersions"])
+check(r["resultType"] == "complete" and r["supportedVersions"] == [MODERN]
       and r["capabilities"] == {"tools": {}} and r["ttlMs"] >= 0 and r["cacheScope"] in ("public", "private")
       and r["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "libre-terminal", "server/discover as the first message")
 r = c.rpc("tools/list", modern())["result"]

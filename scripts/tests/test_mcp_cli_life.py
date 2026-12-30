@@ -22,7 +22,7 @@ ui = Terminal({"snapshot": snapshot, "news": None, "board": None, "financials": 
 c = Client(ui.port)
 c.rpc("initialize", dict(HELLO, protocolVersion="2025-11-25"))
 c.tool("company_snapshot", {"symbol": "AAPL"})                 # everything imported
-for name, args, asked, views in (("market_news", {}, 1, 1), ("company_brief", {"symbol": "SLOW"}, 6, 5)):
+for name, args, asked, views in (("market_news", {}, 1, 1), ("company_brief", {"symbol": "SLOW"}, M.PLACES + 1, M.PLACES)):      # one of its six views answers
     ui.seen.clear(), ui.hung_up.clear()
     mid = c.ask("tools/call", {"name": name, "arguments": args}, mid=f"slow-{name}")
     check(until(lambda n=asked: len(ui.seen) >= n), f"{name}: the views were asked ({len(ui.seen)})")

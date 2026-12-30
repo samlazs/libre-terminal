@@ -24,6 +24,7 @@ Standard library only (plus the terminal's own modules).
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import csv
 import io
@@ -79,6 +80,7 @@ if __name__ == "__main__":
     sys.modules.setdefault("mcp_server", sys.modules[__name__])
 
 import local_paths
+import public_data
 from composite.core import contract
 from redact import redact, redact_obj
 from version import VERSION
@@ -90,6 +92,7 @@ MODERN_PROTOCOLS = ("2026-07-28",)                                              
 PROTOCOLS = HANDSHAKE_PROTOCOLS + MODERN_PROTOCOLS
 DEFAULT_PROTOCOL = "2024-11-05"                      # an initialize that names no version at all
 BATCH_PROTOCOLS = (None, "2024-11-05", "2025-03-26")  # JSON-RPC arrays left the protocol with 2025-06-18
+MAX_BATCH = 32                       # messages of one array
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 META_SERVER = "io.modelcontextprotocol/serverInfo"
@@ -99,6 +102,7 @@ META_KEYS = ("view", "status", "as_of", "as_of_na", "currency", "convention", "s
 _BODY_KEYS = {"results", "content", "figure", "data", "layout", "error", "detail"}
 _EXTRA_MAX = 4000                  # characters of JSON an extra field may take to be copied as is
 MAX_LIMIT = 500
+MAX_VIEW_BYTES = 16 * 1024 * 1024  # of one view's answer
 
 # Loopback only: no system or corporate proxy is ever asked for 127.0.0.1.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -120,7 +124,8 @@ class QueryError(Exception):
 
 def _log(msg: str) -> None:
     try:
-        print("libre-terminal mcp: " + redact(str(msg)), file=sys.stderr, flush=True)
+        import mcp_filter  # noqa: PLC0415
+        print("libre-terminal mcp: " + mcp_filter.clean_text(msg), file=sys.stderr, flush=True)
     except Exception:  # noqa: BLE001
         pass
 
@@ -197,23 +202,62 @@ def error_from_body(status: int, raw: bytes) -> QueryError:
     return QueryError(status, str(kind), redact(str(message)), redact_obj(sources))
 
 
-def query(view: str, params=None, *, port: int | None = None, timeout: float | None = None) -> dict:
+# ------------------------------------------------------------------ calls for another AI app
+OUTSIDE: contextvars.ContextVar = contextvars.ContextVar("mcp_outside", default=False)      # set by mcp_outside.call()
+PLACES = 4                         # reads of the terminal at once, for all the calls of this process together
+_places = threading.BoundedSemaphore(PLACES)
+
+
+@contextlib.contextmanager
+def place(deadline: float | None = None):
+    """A read of the terminal: one of the few places other apps have, taken in turn. The terminal's own calls need none."""
+    if not OUTSIDE.get():
+        yield
+        return
+    while not _places.acquire(timeout=0.05):
+        stop_if_cancelled()
+        if deadline is not None and time.monotonic() > deadline:
+            raise QueryError(0, "timeout", "Other questions of this app are still being answered; this one did not get its turn in time.")
+    try:
+        yield
+    finally:
+        _places.release()
+
+
+def caller_headers(name: str, value: str = "outside") -> dict:
+    """The header that tells the page server or the data service that another app asks (its places are apart from the page's)."""
+    return {name: value} if OUTSIDE.get() else {}
+
+
+def query(view: str, params=None, *, port: int | None = None, timeout: float | None = None, deadline: float | None = None) -> dict:
     """One /x/<view> answer from the running UI server, as the envelope dict. Raises ValueError for a bad view or
-    parameter name (before any request) and QueryError when the view or the server cannot answer."""
+    parameter name (before any request) and QueryError when the view or the server cannot answer. deadline: the
+    time.monotonic() by which the answer must be there, waiting for a place included."""
     url = view_url(view, params, port)
+    if OUTSIDE.get() and not public_data.view(view):
+        raise ValueError(f"The view '{view}' is not one that other apps can read.")
+    with place(deadline):
+        return _query(view, url, port, timeout if deadline is None else max(1.0, deadline - time.monotonic()))
+
+
+def _query(view: str, url: str, port: int | None, timeout: float | None) -> dict:
     port = int(port or default_ui_port())
     stop_if_cancelled()
     if timeout is None:
         timeout = contract.budget_for(view) + contract.CLIENT_MARGIN_S
     # No Origin / Sec-Fetch-Site header: a local script is same-origin for the server's guard.
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": f"libre-terminal-mcp/{VERSION}"})
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": f"libre-terminal-mcp/{VERSION}",
+                                               **caller_headers("X-LT-Caller")})
     try:
         with _OPENER.open(req, timeout=timeout) as r:
-            raw = r.read()
+            raw = r.read(MAX_VIEW_BYTES + 1)
             status = r.status
+        if len(raw) > MAX_VIEW_BYTES:
+            raise QueryError(502, "upstream", f"The answer of '{view}' is longer than {MAX_VIEW_BYTES // 1024 // 1024} MB. Ask for less: "
+                             "a shorter range or fewer names.")
     except urllib.error.HTTPError as e:
         try:
-            raw = e.read()
+            raw = e.read(1024 * 1024)
         except Exception:  # noqa: BLE001
             raw = b""
         raise error_from_body(e.code, raw) from None
@@ -1311,11 +1355,13 @@ class RpcError(Exception):
 
 
 class Session:
-    """What one connection agreed on: the handshake version of its initialize (None before it)."""
+    """What one connection agreed on: the handshake version of its initialize (None before it), or that its requests name the
+    version themselves."""
 
     def __init__(self, port: int | None = None):
         self.port = port                       # None: the terminal's port is looked up again for every call
         self.version: str | None = None
+        self.modern = False
 
 
 def _ok(mid, result) -> dict:
@@ -1356,10 +1402,10 @@ def _version_of(method: str, params: dict) -> str | None:
     asked = meta[META_VERSION]
     if not isinstance(asked, str):
         raise RpcError(-32602, f"{META_VERSION} must be text")
-    if asked not in PROTOCOLS:
+    if asked not in MODERN_PROTOCOLS:              # also the handshake versions: those are agreed on by initialize, never here
         raise RpcError(UNSUPPORTED_VERSION, "Unsupported protocol version",
-                       {"supported": list(reversed(PROTOCOLS)), "requested": asked[:80]})
-    if asked in MODERN_PROTOCOLS and not isinstance(meta.get(META_CAPABILITIES), dict):
+                       {"supported": list(reversed(MODERN_PROTOCOLS)), "requested": asked[:80]})
+    if not isinstance(meta.get(META_CAPABILITIES), dict):
         raise RpcError(-32602, f"{META_CAPABILITIES} is missing from params._meta")
     return asked
 
@@ -1380,14 +1426,16 @@ def _call_result(params: dict, session: Session) -> dict:
     try:
         if token:
             return _tool_result(call_tool(name, args, port=session.port), False)
-        return _tool_result(mcp_outside.clean(mcp_outside.call(name, args, port=session.port)), False)
+        import mcp_filter  # noqa: PLC0415
+        return _tool_result(mcp_filter.finish(mcp_outside.call(name, args, port=session.port), data=name != "calc"), False)
     except QueryError as e:
         out = e.to_dict()
     except (ValueError, RecursionError) as e:
         out = {"error": {"kind": "input", "status": 0, "message": redact(str(e))}, "sources": []}
     stop_if_cancelled()                        # a connection cut by the cancel is not an outage
     if not token:
-        out = mcp_outside.clean(out)
+        import mcp_filter  # noqa: PLC0415
+        out = mcp_filter.finish(out, data=out["error"]["kind"] != "input")
     return _tool_result(out, True)
 
 
@@ -1395,12 +1443,13 @@ def _answer(method: str, params: dict, session: Session) -> dict:
     asked = _version_of(method, params)
     modern = asked in MODERN_PROTOCOLS
     if method == "server/discover":
-        result = {"supportedVersions": list(reversed(PROTOCOLS)), "capabilities": {"tools": {}},
+        result = {"supportedVersions": list(reversed(MODERN_PROTOCOLS)), "capabilities": {"tools": {}},
                   "instructions": _instructions(), "ttlMs": LIST_TTL_MS, "cacheScope": "private"}
         modern = True
     elif method == "initialize":
         # An unknown version is answered with the newest one this handshake has; the client then decides.
         want = params.get("protocolVersion")
+        session.modern = False
         session.version = (want if want in HANDSHAKE_PROTOCOLS else
                            HANDSHAKE_PROTOCOLS[-1] if isinstance(want, str) and want else DEFAULT_PROTOCOL)
         result = {"protocolVersion": session.version, "capabilities": {"tools": {}}, "serverInfo": _server_info(),
@@ -1423,7 +1472,14 @@ def _answer(method: str, params: dict, session: Session) -> dict:
 
 
 def valid_id(mid) -> bool:
-    return isinstance(mid, (str, int)) and not isinstance(mid, bool)
+    return (isinstance(mid, str) and len(mid) <= 200) or (isinstance(mid, int) and not isinstance(mid, bool) and abs(mid) < 1 << 64)
+
+
+def _is_modern(msg) -> bool:
+    """Does this message name a protocol version without a handshake?"""
+    params = msg.get("params") if isinstance(msg, dict) else None
+    meta = params.get("_meta") if isinstance(params, dict) else None
+    return isinstance(meta, dict) and isinstance(meta.get(META_VERSION), str) and meta[META_VERSION] in MODERN_PROTOCOLS
 
 
 def handle_request(msg, *, port: int | None = None, session: Session | None = None):
@@ -1446,10 +1502,12 @@ def handle_request(msg, *, port: int | None = None, session: Session | None = No
             raise RpcError(-32602, "params must be an object")
         return _ok(mid, _answer(method, params, session or Session(port)))
     except RpcError as e:
-        return _err(mid, e.code, e.message, e.data)
+        import mcp_filter  # noqa: PLC0415
+        return _err(mid, e.code, mcp_filter.clean_text(e.message), e.data and mcp_filter.clean(e.data))
     except Cancelled:
         raise
     except Exception as e:  # noqa: BLE001
+        stop_if_cancelled()                    # what a cut connection breaks is not an error of this server
         _log(f"{method[:80]} failed: {type(e).__name__}: {e}")
         return _err(mid, -32603, f"Internal error ({type(e).__name__}); the details are in this server's log.")
 
@@ -1521,11 +1579,17 @@ class _Server:
             msg = json.loads(raw)
         except (ValueError, RecursionError):
             return self.send(_err(None, -32700, "Parse error"))
+        many = msg if isinstance(msg, list) else [msg]
+        if any(_is_modern(m) for m in many):
+            self.session.modern = True
         if isinstance(msg, list):
-            if self.session.version not in BATCH_PROTOCOLS:
-                return self.send(_err(None, -32600, f"Protocol {self.session.version} has no batches: one message a line"))
+            if self.session.modern or self.session.version not in BATCH_PROTOCOLS:
+                version = MODERN_PROTOCOLS[-1] if self.session.modern else self.session.version
+                return self.send(_err(None, -32600, f"Protocol {version} has no batches: one message a line"))
             if not msg:
                 return self.send(_err(None, -32600, "Invalid request"))
+            if len(msg) > MAX_BATCH:
+                return self.send(_err(None, -32600, f"At most {MAX_BATCH} messages in one batch"))
             return self._start(msg, batch=True)
         if isinstance(msg, dict) and msg.get("method") == "notifications/cancelled" and "id" not in msg:
             params = msg.get("params")
@@ -1579,20 +1643,29 @@ class _Server:
         while not self._slots.acquire(timeout=0.1):
             if self.gone or (lead is not None and not batch and lead.cancelled):
                 return
-        done = []
+        import mcp_filter  # noqa: PLC0415
+        done, left = [], mcp_filter.MAX_BYTES
         try:
-            for m, call in work:
+            for i, (m, call) in enumerate(work):
                 if call is not None and call.cancelled:
                     continue
-                token = _CALL.set(call)
+                token, room = _CALL.set(call), mcp_filter.ROOM.set(left // (len(work) - i))      # a batch is one line: its answers share it
                 try:
                     ans = handle_request(m, session=self.session)
                 except Cancelled:
                     continue
                 finally:
                     _CALL.reset(token)
-                if ans is not None:
-                    done.append((call, ans))
+                    mcp_filter.ROOM.reset(room)
+                if ans is None:
+                    continue
+                if batch and not turn_token():
+                    size = len(_dump(ans).encode("utf-8")) + 1
+                    if size > left - 300 * (len(work) - i - 1):
+                        ans = _err(ans.get("id"), -32603, "The answers of this batch are too long together; send this request alone")
+                        size = 300
+                    left = max(0, left - size)
+                done.append((call, ans))
         finally:
             self._slots.release()
         with self._lock:                            # from here on a cancel comes too late, as the protocol allows
@@ -1655,6 +1728,34 @@ def _lines(stdin):
             yield line
 
 
+class _CleanLog(io.TextIOBase):
+    """stderr of a server that other apps run and may keep: whatever is printed or traced goes through the last filter, line by line."""
+
+    def __init__(self, under):
+        self.under, self._part, self._lock = under, "", threading.RLock()
+
+    def write(self, text: str) -> int:
+        import mcp_filter  # noqa: PLC0415
+        with self._lock:
+            *lines, self._part = (self._part + text).split("\n")
+            if len(self._part) > 20_000:
+                lines, self._part = [*lines, self._part], ""
+            if lines and self.under is not None:
+                self.under.write("".join(mcp_filter.clean_text(x) + "\n" for x in lines))
+                self.under.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        if self.under is not None:
+            self.under.flush()
+
+    def fileno(self) -> int:
+        return self.under.fileno()
+
+    def writable(self) -> bool:
+        return True
+
+
 def serve_stdio(port: int | None = None, *, stdin=None, stdout=None) -> int:
     """Serve MCP over newline-delimited JSON-RPC on stdin/stdout until the client leaves. Only answers go to stdout.
     Without a port the terminal's one is looked up again for every call, so a restart on another port is followed."""
@@ -1670,6 +1771,8 @@ def serve_stdio(port: int | None = None, *, stdin=None, stdout=None) -> int:
         stdout.flush()
 
     # A workspace turn numbers its calls as they come, so they run one at a time there.
+    if not turn_token():
+        sys.stderr = _CleanLog(sys.stderr)
     srv = _Server(Session(int(port) if port else None), write, running=1 if turn_token() else MAX_RUNNING)
     _log(f"serving over stdio for the UI on http://127.0.0.1:{int(port or default_ui_port())}")
     socket.create_connection = _tracked_connect           # urllib and httpx both open their connections with it
@@ -1686,6 +1789,8 @@ def serve_stdio(port: int | None = None, *, stdin=None, stdout=None) -> int:
     finally:
         srv.finish(peer_gone)
         socket.create_connection = _connect
+        if isinstance(sys.stderr, _CleanLog):
+            sys.stderr = sys.stderr.under
     return 0
 
 
@@ -1722,6 +1827,7 @@ def self_test(port: int | None = None) -> dict:
     server = _own_server_check(port)
     link = mcp_outside.link(port)
     terminal = {"ok": link["state"] == "ok", "state": link["state"], "port": link["port"], "version": link.get("version"),
+                "this_folder": link.get("this_folder"),
                 "message": link["message"]}
     return {"ok": server["ok"] and terminal["ok"], "version": VERSION, "mcp_server": server, "terminal": terminal,
             "not_checked": ["whether another AI app is connected (ask that app to call a Libre Terminal tool)",
@@ -1735,7 +1841,7 @@ def self_test_text(r: dict) -> str:
         f"Libre Terminal {r['version']}: MCP self-test on this PC",
         f"  {mark[s['ok']]} MCP server: " + (f"installed, starts and answers ({s['tools']} tools, {s['seconds']} s)" if s["ok"]
                                               else f"did not answer correctly ({s['message']})"),
-        f"  {mark[t['ok']]} Terminal: " + (f"answers on port {t['port']} (version {t['version']}, this folder)" if t["ok"]
+        f"  {mark[t['ok']]} Terminal: " + (f"answers on port {t['port']} (version {t['version']}, {'this folder' if t['this_folder'] else 'it does not say from which folder'})" if t["ok"]
                                             else t["message"])
         + (f"\n         {t['message']}" if t["ok"] and t["message"] else ""),
         *(f"  [--]   Not checked: {x}" for x in r["not_checked"])]) + "\n"

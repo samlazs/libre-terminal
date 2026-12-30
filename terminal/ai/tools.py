@@ -844,9 +844,10 @@ def _v5_fetch(path: str, params: dict, *, port: int | None = None):
         raise ValueError("Not a data service route.")
     base = v5_base(port)
     url = base + path + "?" + urlencode({k: v for k, v in params.items() if v is not None})
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": f"libre-terminal-mcp/{VERSION}"})
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": f"libre-terminal-mcp/{VERSION}",
+                                               **M.caller_headers("X-Terminal-Pool")})
     try:
-        with M._OPENER.open(req, timeout=V5_TIMEOUT) as r:
+        with M.place(), M._OPENER.open(req, timeout=V5_TIMEOUT) as r:
             if getattr(r, "status", 200) == 204:
                 return {"results": []}
             raw = r.read(16 * 1024 * 1024)

@@ -76,7 +76,7 @@ def fake_boom(**_):
 
 
 composite.ROUTES.update({"snapshot": fake_snapshot, "consensus": fake_consensus, "valuation_bands": fake_bands,
-                         "policy_path_table": fake_policy, "boom_view": fake_boom, "financials": fake_financials,
+                         "policy_path_table": fake_policy, "boom_view": fake_boom, "style_box": fake_boom, "financials": fake_financials,
                          "news": fake_news})
 
 
@@ -154,7 +154,7 @@ check(any(p.get("options") for p in by["policy_path_table"]["params"]), "params 
 check(all(v["category"] and v["name"] for v in views["views"]), "every view has a name and category")
 res, few = call("list_views", {"category": "rates"})
 check(0 < len(few["views"]) < len(views["views"]) and all("rates" in v["category"].lower() for v in few["views"]), "category filter")
-open_views = [v["view"] for v in M.catalog() if v["view"] != "watchlist"]      # personal: not offered to other apps
+open_views = [v["view"] for v in M.catalog() if v["view"] not in ("watchlist", "data_status")]      # personal: not offered to other apps
 n_all = len(open_views)
 check(views["total"] == n_all and views["count"] == len(views["views"]) == min(n_all, 60) and views["offset"] == 0
       and views["has_more"] is (n_all > 60), f"list_views page: count, total, offset, has_more ({views['count']}/{views['total']})")
@@ -359,7 +359,7 @@ res, mn = call("market_news", {"limit": None})
 check(not res["isError"] and mn["view"] == "news", "market_news with limit=None uses default")
 
 # ---- errors: redacted, typed
-res, err = call("query_view", {"view": "boom_view"})
+res, err = call("query_view", {"view": "style_box"})
 text = res["content"][0]["text"]
 check(res["isError"] and "SECRETSECRET123" not in text and err["error"]["kind"] == "upstream" and err["error"]["status"] == 502, "server error redacted")
 qe = M.error_from_body(502, json.dumps({"error": {"kind": "upstream", "message": "bad apikey=SECRETSECRET123 here"},
@@ -450,7 +450,7 @@ for argv in ([LAUNCHER, "mcp", "--ui-port", str(port)], [str(ROOT / "terminal" /
 
 # ---- MCP config example
 cfg = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))
-check(list(cfg["mcpServers"])[0] == "libre-terminal" and "openbb" in cfg["mcpServers"], "config lists libre-terminal first and openbb")
+check(list(cfg["mcpServers"]) == ["libre-terminal"], "the example connects this terminal's own server and no other: the raw one can write files")
 lt = cfg["mcpServers"]["libre-terminal"]
 check(lt["type"] == "stdio" and any("mcp_server.py" in a for a in lt["args"]), "libre-terminal entry runs terminal/mcp_server.py")
 

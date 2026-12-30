@@ -514,10 +514,15 @@ def _clean_json(v):
     return v
 
 
+NO_FILES = contextvars.ContextVar("no_cache_files", default=False)    # set for a question of another AI app: it leaves no file behind
+
+
 def _write_json(path, obj):
     """Write a cache file atomically: a temporary name of this process and thread, then a rename, so a reader never
     sees half a file and two writers (a second process on the same local/) never share a temporary file. Best effort:
     a cache that cannot be written is fetched again next time."""
+    if NO_FILES.get():
+        return
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

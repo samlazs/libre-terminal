@@ -29,6 +29,7 @@ import composite  # noqa: E402
 import local_paths  # noqa: E402
 import mcp_outside as O  # noqa: E402
 import mcp_server as M  # noqa: E402
+import public_data  # noqa: E402
 import server  # noqa: E402
 from composite.equity import sec_events  # noqa: E402
 from ai import tools as ai_tools  # noqa: E402
@@ -78,10 +79,10 @@ def table(p):
 
 
 ANY = ("snapshot", "comps", "consensus", "earnings", "valuation_bands", "board", "global_yields", "policy_path_table", "bond_lookup", "news",
-       "financials", "key_developments", "prices")
+       "financials", "key_developments", "chart")
 ui = Terminal({v: table for v in ANY})
 EARLIER = {"list_views": {"category": "Rates", "query": "yield", "compact": False, "offset": 0, "limit": 5}, "find_widgets": {"query": "policy path", "kind": "cards"},
-           "query_view": {"view": "prices", "params": {"n": 3, "flag": True}, "limit": 2, "include_figure": False, "compact": True},
+           "query_view": {"view": "chart", "params": {"n": 3, "flag": True}, "limit": 2, "include_figure": False, "compact": True},
            "company_snapshot": {"symbol": "AAPL"}, "company_comps": {"symbol": "AAPL", "peers": "MSFT", "exclude": "TSLA"},
            "company_consensus": {"symbol": "AAPL", "source": "nasdaq"}, "company_earnings": {"symbol": "AAPL", "report": "2026-07-31"},
            "company_valuation": {"symbol": "AAPL", "metric": "pe", "years": 5, "include_figure": True}, "market_board": {"preset": "fx"},
@@ -93,7 +94,7 @@ check(set(EARLIER) | {"sec_filing_text", "data_read"} == set(M.TOOLS), "every ea
 for name, args in EARLIER.items():
     err, ans = rpc(ui.port, name, args)
     check(not err, f"{name}{args} still answers ({str(ans)[:200]})")
-err, d = rpc(ui.port, "query_view", {"view": "prices", "detail": "summary"})
+err, d = rpc(ui.port, "query_view", {"view": "chart", "detail": "summary"})
 for args in ({"dataset": d["dataset"], "from": "2026-02", "to": "2026-04"}, {"dataset": d["dataset"], "match": {"close": 3}},
              {"dataset": d["dataset"], "stats": ["max", f"corr({d['dataset']}.close)"], "columns": ["close"]}):
     err, ans = rpc(ui.port, "data_read", args)
@@ -264,12 +265,12 @@ try:
     check("rate limiting" in s["results"][2]["reason"], "a document that cannot be read: the reason")
     check(not any("evil" in u or u.endswith(".pdf") or "000099" in u for u in fetched), "only this company's SEC pages are read")
     q = asked[-1]
-    check((q["ciks"], q["forms"], q["q"], q["dateRange"]) == (CIK, "10-K,10-Q", "tariff", "custom") and q["startdt"] == s["since"] and q["enddt"] >= q["startdt"],
+    check((q["ciks"], q["forms"], q["q"], q["dateRange"]) == (CIK, "10-K,10-Q,20-F,40-F,6-K", "tariff", "custom") and q["startdt"] == s["since"] and q["enddt"] >= q["startdt"],
           f"asks for this company, the forms and both dates ({q})")
     check("140" in s["notes"][-1] and "can be missing" in s["notes"][-1], "more matches than listed: said so")
     index[:] = [{"hits": {"total": {"value": 0}, "hits": []}}]
     err, s = rpc(ui.port, "sec_search", {"symbol": "AAPL", "query": "nothing"})
-    check(not err and s["results"] == [] and "lists no 10-K / 10-Q of AAPL" in s["notes"][0] and s["as_of_na"], "no hit: an empty answer that says what was searched")
+    check(not err and s["results"] == [] and "lists no 10-K / 10-Q / 20-F / 40-F / 6-K of AAPL" in s["notes"][0] and s["as_of_na"], "no hit: an empty answer that says what was searched")
     index[:] = [http_500()]
     check(not rpc(ui.port, "sec_search", {"symbol": "AAPL", "query": "tariff"})[0], "the index failed once: asked again")
     for bad in ([http_500(), http_500()], [{"message": "Internal server error"}], [[]]):
@@ -306,7 +307,7 @@ def closed(**kw):
     return {"results": [{"x": 1}], "as_of": "2026-01-01", "sources": SRC}
 
 
-composite.ROUTES.update({"boom_view": fake_boom, "echo_view": fake_echo, "watchlist": closed, "portfolio_risk": closed, "my_holdings": closed})
+composite.ROUTES.update({"news_days": fake_boom, "style_box": fake_echo, "watchlist": closed, "portfolio_risk": closed, "my_holdings": closed})
 httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 httpd.daemon_threads = True
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -324,11 +325,11 @@ def attempt(method, params=None):
 
 
 names = ["watchlist", "watchlists", "holdings", "my_holdings", "portfolio_risk", "notes", "state", "layouts", "keys", "workspace", "../api/state",
-         "../../api/keys", "api/state", "/api/state", "state.json", "%2e%2e/api/state", "snapshot/../../api/state", "boom_view", "echo_view"]
+         "../../api/keys", "api/state", "/api/state", "state.json", "%2e%2e/api/state", "snapshot/../../api/state", "news_days", "style_box"]
 for n in names:
     attempt("tools/call", {"name": "query_view", "arguments": {"view": n}})
     attempt("tools/call", {"name": "query_view", "arguments": {"card": n}})
-    attempt("tools/call", {"name": "query_view", "arguments": {"view": "echo_view", "params": {"list": n, "file": n, "url": f"file:///{TMP_LOCAL}/state/state.json"}}})
+    attempt("tools/call", {"name": "query_view", "arguments": {"view": "style_box", "params": {"list": n, "file": n, "url": f"file:///{TMP_LOCAL}/state/state.json"}}})
 files = [str(TMP_LOCAL / "state" / "state.json"), f"file:///{TMP_LOCAL}/api_keys.env", "http://127.0.0.1/api/state", CANARY["ticker"], "w1", "mine"]
 text_args = {"company_brief": "symbol", "company_snapshot": "symbol", "company_comps": "peers", "company_financials": "symbol", "company_consensus": "symbol",
              "company_earnings": "report", "company_valuation": "symbol", "market_board": "symbols", "global_yields": "countries", "bond_lookup": "issuer",
@@ -366,8 +367,8 @@ for folder in (TMP_LOCAL, ROOT, Path.home()):
 check(not asked_views, f"a personal view is refused before it is asked ({asked_views})")
 listing = json.dumps([M.list_views({"limit": 200}, hide=O.private_view), O._discover({"query": "watchlist quotes"}, None)])
 check('"watchlist"' not in listing, "personal views are not listed either")
-open_now = {v["view"] for v in M.catalog()} - {"watchlist"}
-check(not [v for v in open_now if O.private_view(v)], "no public view is closed by its name")
+open_now = {v["view"] for v in M.catalog()} - set(public_data.PRIVATE_VIEWS)
+check(not [v for v in open_now if O.private_view(v)], "every public view on a card is on the allowed list")
 httpd.shutdown()
 
 # The views themselves cannot read the saved state: nothing they are made of names those files.
