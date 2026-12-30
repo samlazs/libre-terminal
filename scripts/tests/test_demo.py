@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from unittest.mock import patch
 
-from _browser import CAPTURE, REPORT, browser_error, find_browser
+from _browser import CAPTURE, REPORT, browser_error, find_browser, headless
 from _common import ROOT, browser_server, check, done
 
 import build_demo as bd  # noqa: E402
@@ -508,19 +508,8 @@ threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 def _run_edge(url_suffix: str, width: int, height: int, budget_ms: int) -> tuple[int, list[str]]:
     profile = tempfile.mkdtemp(prefix="demo-edge-")
-    cmd = [
-        browser,
-        "--headless=new",
-        "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-extensions",
-        f"--window-size={width},{height}",
-        f"--user-data-dir={profile}",
-        f"--virtual-time-budget={budget_ms}",
-        "--dump-dom",
-        f"http://127.0.0.1:{port}/libre-terminal/{url_suffix}",
-    ]
+    cmd = headless(profile, "--disable-renderer-backgrounding", "--disable-background-timer-throttling", f"--window-size={width},{height}",
+                   f"--virtual-time-budget={budget_ms}", "--dump-dom", f"http://127.0.0.1:{port}/libre-terminal/{url_suffix}")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
         dom = r.stdout or ""

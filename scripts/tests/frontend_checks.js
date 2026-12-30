@@ -1740,9 +1740,9 @@ window.__fcPromise = (async function (T) {
     var wBan = document.getElementById("warm-banner"), wSt = document.getElementById("warm-status");
     try {
       T.paintWarm({ phase: "landing", done: 2, total: 4, current: "Market news" });
-      ok(wBan && !wBan.classList.contains("hidden") && /2\/4/.test(wBan.textContent) && wSt && !wSt.classList.contains("hidden"), "paintWarm shows banner & sidebar status during landing phase");
+      ok(wBan && wBan.classList.contains("hidden") && wSt && !wSt.classList.contains("hidden") && /2\/4/.test(wSt.textContent), "paintWarm says in the sidebar only how far the first data is");
       T.paintWarm({ phase: "background", bg_done: 1, bg_total: 4 });
-      ok(wBan.classList.contains("hidden") && !wSt.classList.contains("hidden") && /1\/4/.test(wSt.textContent), "paintWarm hides banner and shows subtle sidebar pill in background phase");
+      ok(wBan.classList.contains("hidden") && !wSt.classList.contains("hidden") && /1\/4/.test(wSt.textContent), "paintWarm goes on in the sidebar while more data is loaded");
       T.paintWarm({ phase: "ready" });
       ok(wBan.classList.contains("hidden") && wSt.classList.contains("hidden"), "paintWarm clears indicators when ready");
       T.paintWarm({ phase: "idle" });
@@ -2177,7 +2177,7 @@ window.__fcPromise = (async function (T) {
       && /about 2 minutes/.test(T.classifyError("Too Many Requests", 429, { source: "Nasdaq", provider: "nasdaq" }).hint),
       "rate-limit hint uses the backend's ~Ns cooldown when given (480s -> 8 minutes, 45s -> 45 seconds)");
 
-    // Hidden-tab needPlotResize: ResizeObserver while 0x0 defers Plotly.Plots.resize until visible check()
+    // A chart follows its own box: nothing while it is 0x0, one resize when it is seen again with another size, none when the size is the same
     var rsStage = document.createElement("div");
     rsStage.style.cssText = "position:fixed;left:0;top:0;width:520px;height:360px;visibility:hidden";
     document.body.appendChild(rsStage);
@@ -2202,28 +2202,32 @@ window.__fcPromise = (async function (T) {
         hasFreeOnTab: function () { return false; }, onChange: function () {}, onRemove: function () {}, relayout: function () {}
       });
       rsStage.appendChild(rsCard.node);
-      rsCard.node.style.height = "300px";
+      rsCard.node.style.cssText += ";width:100%;height:300px";        // a box of its own; else it is as wide as what is in it
       rsCard.check();
       await new Promise(function (r) { setTimeout(r, 80); });
       var plotEl = rsCard.node.querySelector(".plot");
       ok(plotEl && plotEl.data && plotEl.data.length === 1, "chart rendered for hidden-tab resize test");
+      ok(!plotEl._responsiveChartHandler, "a chart leaves no listener on the window");
       if (window.Plotly && window.Plotly.Plots) {
         window.Plotly.Plots.resize = function (gd) { rsCalls++; return origPlotResize.call(window.Plotly.Plots, gd); };
       }
       // An observer speaks only after the browser has drawn a frame, and virtual time can run past a frame that a slow
       // computer has not drawn yet. Requests hold virtual time, so wait with them until a second observer has seen 0x0.
-      var rsHidden = false;
-      var rsProbe = new ResizeObserver(function (seen) { rsHidden = seen[seen.length - 1].contentRect.width === 0; });
-      rsProbe.observe(rsCard.node);
-      rsStage.style.display = "none";
-      for (var rsTry = 0; !rsHidden && rsTry < 1000; rsTry++) await (await origFetch("/api/config", { cache: "no-store" })).text();
-      rsProbe.disconnect();
-      ok(rsHidden, "the browser reported the hidden card as 0x0");
-      await new Promise(function (r) { setTimeout(r, 200); });       // the card's own observer waits 120 ms
-      var callsWhileHidden = rsCalls;
-      rsStage.style.display = "";
-      rsCard.check();
-      ok(callsWhileHidden === 0 && rsCalls >= 1, "hidden-tab 0x0 ResizeObserver defers Plotly resize until visible check()");
+      var rsBox = async function (width) {                           // hidden (0) or this wide; the resizes it made
+        var n = rsCalls, there = false, look = new ResizeObserver(function (seen) { there = (seen[seen.length - 1].contentRect.width > 0) === (width > 0); });
+        rsStage.style.display = width ? "" : "none";
+        if (width) rsStage.style.width = width + "px";
+        look.observe(rsCard.node);
+        for (var i = 0; !there && i < 1000; i++) await (await origFetch("/api/config", { cache: "no-store" })).text();
+        look.disconnect();
+        ok(there, "the browser reported the card as " + (width ? "in front" : "0x0"));
+        await new Promise(function (r) { setTimeout(r, 400); });     // the observer waits 120 ms, Plotly another 100
+        return rsCalls - n;
+      };
+      var callsWhileHidden = await rsBox(0), rsWide = await rsBox(700);
+      var rsSame = await rsBox(0) + await rsBox(700);
+      ok(callsWhileHidden === 0 && rsWide === 1 && rsSame === 0, "a hidden chart is fitted once when it is seen in another size, and not when nothing changed: " + [callsWhileHidden, rsWide, rsSame]);
+      ok(Math.abs(plotEl._fullLayout.width - plotEl.clientWidth) <= 1, "and fills its box: " + plotEl._fullLayout.width + " of " + plotEl.clientWidth);
       rsCard.destroy();
     } finally {
       if (window.Plotly && window.Plotly.Plots && origPlotResize) window.Plotly.Plots.resize = origPlotResize;
@@ -2923,7 +2927,12 @@ window.__fcPromise = (async function (T) {
       cCard.refresh(true);
       await new Promise(function (r) { setTimeout(r, 40); });
       var allBtns = [].map.call(cCard.node.querySelectorAll(".w-strip button"), function (b) { return b.textContent; });
-      ok(allBtns.indexOf("GAAP") < 0 && allBtns.indexOf("Non-GAAP") < 0, "failed fetch clears stale controls-driven strip pills");
+      ok(allBtns.indexOf("GAAP") >= 0 && /Refresh failed/.test(cCard.node.textContent), "a refresh that fails keeps the answer and the pills it drives");
+      cCard.item.params.symbol = "8306.T"; failNext = true;
+      cCard.refresh(true);
+      await new Promise(function (r) { setTimeout(r, 40); });
+      allBtns = [].map.call(cCard.node.querySelectorAll(".w-strip button"), function (b) { return b.textContent; });
+      ok(allBtns.indexOf("GAAP") < 0 && allBtns.indexOf("Non-GAAP") < 0, "a failed fetch for another choice clears stale controls-driven strip pills");
     } finally {
       cCard.destroy(); cardStage.remove(); window.fetch = origFetch;
     }
@@ -5385,7 +5394,7 @@ window.__fcPromise = (async function (T) {
       ok(await until(function () { return it.call === null; }) && card.node.querySelectorAll(".tr").length === 1, "one reader in the card");
       ctx.setPref = plain; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q4 2026-11-02" };
       card.refresh(true);
-      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");
+      ok(await until(function () { return it.call === null && /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");   // the words stay while they are asked again
       ok(it.call === null, "which ends the pick");
       report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0; answer = yahoo;
       card.refresh(true);
@@ -5450,9 +5459,11 @@ window.__fcPromise = (async function (T) {
       ok(opened() === 4, "and an open list of calls stays open, with the new call in it"); T.closePop();
       status = 404; answer = { error: { kind: "not_covered", message: "No earnings call transcript for TST." }, sources: [] };
       card.refresh(true);
+      ok(await until(function () { return /Refresh failed/.test(card.node.textContent); }) && card.node.querySelector(".tr-turn"), "a refusal by hand leaves the call that is being read");
+      report.value = "2026-04-30"; card.refresh(true);              // another report: there is no answer to keep
       ok(await until(function () { return card.node.querySelector(".msg .tr-listen a"); }) && card.node.querySelectorAll(".msg .tr-listen a").length === 2 && /No earnings call transcript/.test(card.node.textContent), "without an answer, the links to listen stay");
       ok(!card.node.querySelector(".msg .btn"), "nothing to go back to without a pick");
-      it.call = { symbol: "TST", report: "", call: "abc" }; card.refresh(true);
+      report.value = ""; it.call = { symbol: "TST", report: "", call: "abc" }; card.refresh(true);
       ok(await until(function () { return card.node.querySelector(".msg .btn"); }), "a pick that fails offers the way back");
       status = 200; answer = yahoo; T.clearAllCaches();
       card.node.querySelector(".msg .btn").click();

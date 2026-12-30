@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from _browser import browser_error, find_browser
+from _browser import browser_error, find_browser, headless
 from _common import ROOT, check, done, make_tmp_dir
 
 STATIC = ROOT / "terminal" / "static"
@@ -31,6 +31,8 @@ for name in ("app.css", "glass.css", "kit.css"):
     plain = re.sub(r"\[[^\]]*\]|url\([^)]*\)", "", re.sub(r"([^{};]*)\{", lambda m: "{" if ":" not in m[1] or "#" in m[1] else m[0], sheet))
     odd = re.findall(r":[^;{}]*?(#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?)\([^)]*\))", plain)
     check(not odd, f"{name}: every colour has a name in tokens.css: {odd[:4]}")
+    odd = [rule.strip()[:60] for rule, inside in re.findall(r"([^{}]+)\{([^{}]*)", sheet) if "var(--mono)" in inside and not re.search(r"code|pre\b|\.mono|\.copy-text|relay-list|chat-export|npub", rule)]
+    check(not odd, f"{name}: the typewriter face is for code, keys and addresses, never for figures or names: {odd[:4]}")
 
 # ---- a control shows a word or an icon of the repository's own set, never a typed sign
 SIGN = "✕×⋯↻⚙⤢⤓✎▾▸▴‹›＋☰⧉★☆✓⌕🗑"
@@ -54,7 +56,7 @@ if not browser:
 
 # ---- every kind of button in every place
 PLACES = {"card head": '<div class="w"><div class="w-head"><div class="w-tools">%s</div></div></div>', "card strip": '<div class="w"><div class="w-strip">%s</div></div>',
-          "card body": '<div class="w"><div class="w-body">%s</div></div>', "top bar": '<div id="topbar">%s</div>', "tabs": '<div id="tabs" class="tabs">%s</div>',
+          "card body": '<div class="w"><div class="w-body">%s</div></div>', "top bar": '<div id="topbar">%s</div>', "line above the cards": '<div class="banner"><div>%s</div></div>', "tabs": '<div id="tabs" class="tabs">%s</div>',
           "sidebar": '<div id="sidebar">%s</div>', "dialog": '<div class="modal">%s</div>', "menu": '<div class="pop">%s</div>',
           "AI drawer": '<div id="ai-drawer">%s</div>', "chat": '<div id="chat-drawer">%s</div>', "agent bar": '<div class="ai-ws"><div class="ai-ws-bar">%s</div></div>'}
 FIELDS = '<input type="text" value="Word"><input type="search" value="Word"><input type="number" value="1"><input type="date"><select><option>Word</option></select>'
@@ -86,7 +88,7 @@ loose = "section * { visibility: visible !important; } .w, #sidebar, .modal, .po
 tmp = make_tmp_dir("controls-")
 (tmp / "page.html").write_text(f"<!doctype html><html><head><meta charset='utf-8'><style>{css}\n{loose}</style></head><body>{page}<pre id='out'>none</pre><script>{script}</script></body></html>", encoding="utf-8")
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", f"--user-data-dir={profile}", "--dump-dom", (tmp / "page.html").as_uri()]
+cmd = headless(profile, "--dump-dom", (tmp / "page.html").as_uri())
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 finally:
@@ -104,7 +106,7 @@ for look in ("pro", "glass"):
                 ("weight is 400, 500 or 600", [s for s in here if s[8] not in ("400", "500", "600")]),
                 ("corner is one of the five", [s for s in here if s[7] not in CORNERS[look]]),
                 ("height is 24, 26 or 28", [s for s in here if not set(s[2].split()) & set(content) and round(s[3], 2) not in (24, 26, 28)]),
-                ("24 px to press at least", [s for s in here if s[3] + s[5] < 24 and s[2] not in ("link-btn", "rg-btn", "comp-excl-btn", "chat-ticker", "news-n") and not s[2].startswith(("chat-inline-link", "chat-author"))]),
+                ("24 px to press at least", [s for s in here if s[3] + s[5] < 24 and not (place == "line above the cards" and set(s[2].split()) & set(content)) and s[2] not in ("link-btn", "rg-btn", "comp-excl-btn", "chat-ticker", "news-n") and not s[2].startswith(("chat-inline-link", "chat-author"))]),
                 ("nothing of the browser's own button left", [s for s in here if s[12] or s[10] in ("outset", "inset")]),
                 ("greyed by ink, not see-through", [s for s in here if s[11] and s[9] != "1"])):
             check(not wrong, f"{look}, {place}: {what}: {[s[2:9] for s in wrong[:3]]}")

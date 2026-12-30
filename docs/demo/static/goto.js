@@ -395,7 +395,7 @@ window.T.gotoCommands = function (page) {
         var dataMatchesPhrase = mn && mn.jump && hits.some(function (e) { return at(e) >= 0; });
         shown = equityCusip ? secs.concat(direct, local) : dataMatchesPhrase ? local.concat(direct, secs)
           : direct.concat(dataFirst ? local.concat(secs) : secs.concat(local));
-        foot = (secFor === q || yielded(q) ? "" : "Looking up securities… · ") + hits.length + " dashboards and datasets · ↑↓ move · Enter opens";
+        foot = (yielded(q) ? "" : secFor !== q ? "Looking up securities… · " : secRows.local ? "Companies from the list on this computer · " : "") + hits.length + " dashboards and datasets · ↑↓ move · Enter opens";
       }
       if (hl >= shown.length) hl = 0;
       var list = el("div", { class: "pop-list goto-list" });
@@ -405,7 +405,7 @@ window.T.gotoCommands = function (page) {
         row.addEventListener("mousedown", function (ev) { ev.preventDefault(); pick(e); });
         list.appendChild(row);
       });
-      if (!shown.length) list.appendChild(el("div", { class: "pop-foot" }, secFor === q ? "Nothing matches. Try fewer words." : "Searching…"));
+      if (!shown.length) list.appendChild(el("div", { class: "pop-foot" }, secFor !== q ? "Searching…" : secRows.local && T.starting() ? "Not in the list on this computer. The worldwide search follows as soon as the data service is ready." : "Nothing matches. Try fewer words."));
       var nb = el("div", null, [list, el("div", { class: "pop-foot" }, foot)]);
       T.popover(input, nb, { width: 680, onClose: function () { if (box === nb) box = null; } });
       box = nb;
@@ -417,7 +417,10 @@ window.T.gotoCommands = function (page) {
         if (my !== seq || input.value.trim() !== q) return;
         secRows = rows; secFor = q;
         if (wantPick) { wantPick = false; draw(); if (shown[0]) pick(shown[0]); return; }
-        if (document.activeElement === input) draw();
+        if (document.activeElement !== input) return;
+        draw();
+        // not in the list: asked worldwide by itself once the data service is there
+        if (rows.local && !rows.length && T.starting()) setTimeout(function () { if (my === seq && document.activeElement === input) lookup(); }, 2000);
       });
     }
     var lookupLater = T.debounce(lookup, 140);
@@ -433,7 +436,7 @@ window.T.gotoCommands = function (page) {
       }
     }
     input.addEventListener("input", function () { hl = 0; wantPick = false; draw(); lookupLater(); });
-    input.addEventListener("focus", function () { index = null; draw(); });
+    input.addEventListener("focus", function () { index = null; T.sec.ready(); draw(); });
     input.addEventListener("blur", function () { setTimeout(function () { if (document.activeElement !== input) { wantPick = false; close(); } }, 120); });
     input.addEventListener("keydown", function (e) {
       if (e.key === "ArrowDown" && shown.length) { moveHl(Math.min(hl + 1, shown.length - 1)); e.preventDefault(); }

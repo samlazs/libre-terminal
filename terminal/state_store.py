@@ -171,6 +171,19 @@ def preserve(path, data):
         raise
 
 
+def keep_damaged(directory, data):
+    """The damaged file under a name of its own. The same damage, met again because the repair had to wait, is kept once."""
+    for path in directory.glob("state.corrupt-*.json"):
+        with suppress(OSError):
+            if path.stat().st_size == len(data) and path.read_bytes() == data:
+                return path
+    path = directory / f"state.corrupt-{time.time_ns()}.json"
+    preserve(path, data)
+    if path.read_bytes() != data:
+        raise OSError("damaged copy mismatch")
+    return path
+
+
 def remember(path, write):
     marker = path.parent.parent / ".state-initialized"
     if not marker.exists():
@@ -373,9 +386,20 @@ def snapshot_before_update(directory, scope, old, write, *, kind="update", what=
         raise
 
 
+_numbers = {}  # folder of the copies -> the highest running number this program has seen or given there
+
+
+def _next_number(directory):
+    """Higher than that of every copy, also of one whose manifest another program holds just now."""
+    rows, root = _manifests(directory), str(recovery(directory))
+    known = max((doc.get("seq", 0) for _, doc in rows if doc), default=0)
+    _numbers[root] = 1 + max(known + sum(doc is None for _, doc in rows), _numbers.get(root, 0))
+    return _numbers[root]
+
+
 def _copy(directory, scope, old, write, kind, folder, what, session):
     key, target = folder.name, folder / "state"
-    seq = 1 + max((doc.get("seq", 0) for _, doc in _manifests(directory) if doc), default=0)
+    seq = _next_number(directory)
     target.mkdir(mode=0o700)
     complete = kind in FULL
     files = _inventory(directory, complete)

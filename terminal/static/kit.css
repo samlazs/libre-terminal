@@ -23,6 +23,8 @@
     &:is(.btn, .metric-apply, .ai-jump) { flex-shrink: 0; background: var(--c-fill); border-color: var(--c-line); color: var(--text); }
     /* in a bar a button stands without an edge: the row itself holds it together */
     :where(#topbar, .ai-ws-bar, .side-power, .ai-preview, .ai-sb-head, .chat-toolbar, .chat-contact-btns) &:is(.btn):where(:not(.primary)) { --c-edge: transparent; background: none; border-color: transparent; color: var(--text-2); }
+    /* in a line above the cards it takes the ink of that line */
+    :where(.banner) &:is(.btn):where(:not(.primary)) { background: none; border-color: color-mix(in srgb, currentColor 45%, transparent); color: inherit; }
     &:hover { background: var(--c-hover); color: var(--text); }
     &:active { background: var(--c-press); }
     &[aria-expanded=true] { background: var(--c-hover); color: var(--text); }
@@ -87,7 +89,7 @@
   .group { height: var(--c-h); gap: 0; padding: 0 0 0 9px; border: 1px solid var(--c-line); border-radius: var(--c-r); background: var(--field); box-shadow: none;
     label { color: var(--muted); font-size: var(--t-sm); letter-spacing: 0; text-transform: none; }
     :is(input, .dd-btn) { height: 100%; border: 0; border-radius: var(--c-r); background-color: transparent; font-weight: 600; font-size: var(--t-body); line-height: calc(var(--c-h) - 2px); }
-    input { width: 104px; font-family: var(--mono); color: var(--text); }
+    input { width: 104px; color: var(--text); }
     &:hover { border-color: var(--border-ctl); }
     &:focus-within { border-color: var(--accent); }
     :is(input, .dd-btn):focus { outline: 0; }

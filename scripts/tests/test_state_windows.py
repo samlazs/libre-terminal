@@ -6,7 +6,7 @@ import subprocess
 import threading
 
 from _common import TMP_LOCAL, browser_server, check, done
-from _browser import find_browser
+from _browser import headless
 import server
 
 PAGE = b"""<!doctype html><title>starting</title><body><script>
@@ -468,11 +468,9 @@ srv.rejected = 0
 srv.sets = set()
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 try:
-    result = subprocess.run([find_browser(), "--headless=new", "--disable-gpu", "--disable-extensions",
-                             "--no-first-run", "--disable-background-networking", "--disable-background-timer-throttling",
-                             "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
-                             f"--user-data-dir={TMP_LOCAL / 'profile'}", "--virtual-time-budget=30000", "--dump-dom",
-                             f"http://127.0.0.1:{srv.server_port}/probe"], timeout=90, capture_output=True, check=True)
+    result = subprocess.run(headless(TMP_LOCAL / 'profile', "--disable-background-networking", "--disable-background-timer-throttling",
+                                     "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1", "--virtual-time-budget=30000", "--dump-dom",
+                                     f"http://127.0.0.1:{srv.server_port}/probe"), timeout=90, capture_output=True, check=True)
 finally:
     srv.shutdown()
     srv.server_close()

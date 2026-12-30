@@ -63,7 +63,7 @@
     S, paintStatus, notice, $, el, findDashboard,
     curTab, openDashboard, openTab, openDefault, paintTitle, paintTabs,
     paintGroups, paintSidebar, paintFold, paintEmpty, checkAll, showItem,
-    routeItem, replaceCard, currentFrame, dialog
+    routeItem, replaceCard, currentFrame, dialog, loadBackend
   }, layouts);
   T.addressHistory = function () { return !S.stateBroken && S.state.ui.addr === true; };
   T.setAddressHistory = function (on) {
@@ -157,6 +157,7 @@
       b.up = false;
       watchBackend(b);
     }
+    if (b.up) b.asking = b.starting = false;
     paintStatus();
     if (b.up) backendArrived(b);
   }
@@ -187,9 +188,9 @@
         replaceCard(c.item);
         replaced = true;
       } else if (c.backend === b.id || (c.item && c.item.backend === b.id)) {
-        if (c.isFrame || (c.def && (c.def.type === "iframe" || c.def.type === "html"))) c.refresh(true);
+        if (b.id !== "x" && (c.isFrame || (c.def && (c.def.type === "iframe" || c.def.type === "html")))) c.refresh(true);
         else c.retryIfFailed();
-      }
+      } else if (c.backend === "x" || b.id === "x") c.retryIfFailed();              // the terminal's own views read the data service too
     });
     if (replaced) { paintGroups(); paintEmpty(); }
   }
@@ -204,7 +205,7 @@
     if (!b) return;
     b._watchGen = (b._watchGen || 0) + 1;
     if (b._watchTimer) { clearTimeout(b._watchTimer); b._watchTimer = null; }
-    b.watching = false;
+    b.watching = b.asking = b.starting = false;
   }
   /**
    * A backend stopped answering (crash, restart, not started yet): say so once in the banner, poll it, and when it
@@ -214,45 +215,46 @@
     b.service = s ? s.state : "running"; b.serviceWhy = s && s.why || "";
     b.blocked = b.service === "blocked" ? s : null;
     if (s && s.port && b.url && String(s.port) !== String(new URL(b.url).port)) b.service = "moved";
+    b.starting = !!(s && s.starting) && b.service === "running";
   }
   function watchBackend(b) {
     if (!b || b.watching || S.restarting) return;
-    b.watching = true;
+    b.watching = b.asking = true;                                       // asking: why it is away is not known yet, so nothing is said
     var gen = (b._watchGen = (b._watchGen || 0) + 1);
     var tries = 0;
     /** Its port belongs to another program, or it was started on a port this page does not know: only a new start changes that. */
     function apart() { return b.service === "blocked" || b.service === "moved"; }
     /** Is the launcher still restarting this backend? "stopped" = its supervisor gave up: stop polling and say so. */
     function supervised() {
-      if (tries % 4 !== 1 && !apart()) return Promise.resolve(b.service || "running");
+      if (tries % 4 !== 0 && !apart()) return Promise.resolve(b.service || "running");
       return fetchT("/api/services", 4000).then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) {
         if (!b.watching || b._watchGen !== gen || S.restarting) return b.service || "running";
         takeService(b, j && j[b.id]);
         return b.service;
       }, function () { return b.service || "running"; });
     }
-    (function poll() {
+    /** What the launcher says about it, on screen. False: it gave up, and so does this page. */
+    function told() {
+      var before = b.service;
+      return supervised().then(function (state) {
+        if (!b.watching || b._watchGen !== gen || S.restarting) return false;
+        b.asking = false;
+        var waits = S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; });
+        if (state === "stopped") b.watching = false;
+        if (before !== state && waits && (/^(not started|moved|blocked|stopped)$/.test(state) || before === "blocked")) openTab(S.tabId);
+        paintStatus();
+        return state !== "stopped";
+      });
+    }
+    function poll() {
       b._watchTimer = setTimeout(function () {
         b._watchTimer = null;
         if (!b.watching || b._watchGen !== gen || S.restarting) return;
         tries++;
         (apart() ? Promise.resolve(false) : fetchT(b.url + "/", 4000).then(function (r) { return r.ok || r.status < 500; }, function () { return false; })).then(function (ok) {
           if (!b.watching || b._watchGen !== gen || S.restarting) return;
-          if (!ok) {
-            var before = b.service;
-            return supervised().then(function (state) {
-              if (!b.watching || b._watchGen !== gen || S.restarting) return;
-              if (before !== state && (state === "not started" || state === "moved" || state === "blocked" || before === "blocked") && S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; })) openTab(S.tabId);
-              if (state === "stopped") {                              // the launcher gave up: no more polling
-                b.watching = false; paintStatus();
-                if (S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; })) openTab(S.tabId);
-                return;
-              }
-              paintStatus();
-              poll();
-            });
-          }
-          b.service = "running";
+          if (!ok) return told().then(function (on) { if (on) poll(); });
+          b.service = "running"; b.asking = b.starting = false;
           var hadDefs = !!(S.widgets[b.id] && Object.keys(S.widgets[b.id]).length);
           (hadDefs ? Promise.resolve() : loadBackend(b)).then(function () {
             if (b._watchGen !== gen || S.restarting) return;
@@ -261,78 +263,153 @@
             else if (!b.up) watchBackend(b);
           });
         });
-      }, b.service === "not started" ? 60000 : tries < 12 ? 5000 : 15000);
-    })();
+      }, b.service === "not started" ? 60000 : b.starting ? 2000 : tries < 12 ? 5000 : 15000);
+    }
+    told().then(function (on) { if (on) poll(); });
   }
+  /** A service is away: the data service, or "x", the page server itself. */
   function backendDown(bid) {
     var b = S.byId[bid];
-    if (!b || !b.url) return;
-    if (b.up !== false) { b.up = false; paintStatus(); }
+    if (!b || T.DEMO) return;
+    if (b.up !== false) b.up = false;
     watchBackend(b);
+    paintStatus();
+  }
+  /** An answer of the page server says that a service it needs is away: look, because this page may not know it yet. */
+  function backendDoubt(bid) {
+    var b = S.byId[bid];
+    if (!b || !b.url || b.up === false || b.doubted) return;
+    b.doubted = true;
+    fetchT(b.url + "/", 4000).then(null, function () { backendDown(bid); }).then(function () { b.doubted = false; });
+  }
+  /** Change what stands above the cards without moving what is being read further down. */
+  function steady(change) {
+    var wrap = $("canvas-wrap"), top = wrap.getBoundingClientRect().top;
+    change();
+    if (wrap.scrollTop > 0) wrap.scrollTop += wrap.getBoundingClientRect().top - top;
+  }
+  // ---------- one fault, one message: a source that fails several cards is named once, above them ----------
+  var faults = new Map(), faultsSaid = {}, faultTimer = null;            // card -> {source, limited, kept, retry(), say(said)}
+  function sourceFault(card, fault) {
+    if (fault) { faults.set(card, fault); fault.say(hasOwn(faultsSaid, fault.source)); }
+    else if (!faults.delete(card)) return;
+    clearTimeout(faultTimer);
+    faultTimer = setTimeout(paintStatus, 400);                          // the cards of one source fail within moments
+  }
+  function faultLines() {
+    var by = new Map(), was = faultsSaid, lines = [];
+    faults.forEach(function (f) { by.set(f.source, (by.get(f.source) || []).concat(f)); });
+    faultsSaid = {};
+    by.forEach(function (list, source) {
+      if (list.length < 2) return;
+      faultsSaid[source] = 1;
+      var kept = list.some(function (f) { return f.kept; }), limited = list.some(function (f) { return f.limited; });
+      lines.push(el("div", null, [source + (limited ? " is limiting requests" : " is not answering") + ": " + list.length + " cards wait for it." +
+        (kept ? " Answers already on screen stay, with their own time. " : " "),
+        limited ? null : el("button", { class: "btn", type: "button", onclick: function (e) { e.target.disabled = true; e.target.textContent = "Trying again…"; list.forEach(function (f) { f.retry(); }); } }, "Try again")]));      // lt-allow: pressed once; the next answer draws or removes this line
+    });
+    faults.forEach(function (f) { var on = hasOwn(faultsSaid, f.source); if (on !== hasOwn(was, f.source)) f.say(on); });
+    return lines;
   }
   function paintStatus() {
     var box = $("backend-status"); box.textContent = "";
     box.className = "be-wrap"; box.title = "Data status: sources that are down upstream and API keys that are not set";
     box.onclick = function () { openDashboard(STATUS[0], STATUS[1]); };
-    var down = [], stopped = [], absent = [], restarting = [], blocked = [], moved = [];
+    var down = [], stopped = [], absent = [], blocked = [], moved = [], away = false;
     S.backends.forEach(function (b) {
-      var st = b.up ? b.count + " widgets" : b.up === false ? (b.service === "restarting" ? "restarting…" : b.service === "stopped" ? "stopped" : b.service === "not started" ? "not started" : b.service === "blocked" ? "port in use" : b.service === "moved" ? "reload the page" : "offline") : "connecting…";
-      box.appendChild(el("div", { class: "be " + (b.up ? "up" : b.up === false ? "down" : ""), title: (b.url || "this server") + (b.serviceWhy ? " · " + b.serviceWhy : "") }, [el("i"), b.name, el("span", { class: "n" }, st)]));
-      if (b.up === false) (b.service === "restarting" ? restarting : b.service === "stopped" ? stopped : b.service === "not started" ? absent : b.service === "blocked" ? blocked : b.service === "moved" ? moved : down).push(b.service === "blocked" ? b : b.name);
+      var st = b.up ? b.count + " widgets" : b.up === false ? (b.service === "restarting" ? "restarting…" : b.service === "stopped" ? "stopped" : b.service === "not started" ? "not started" : b.service === "blocked" ? "port in use" : b.service === "moved" ? "reload the page" : b.starting ? "starting…" : b.asking ? "connecting…" : "offline") : "connecting…";
+      box.appendChild(el("div", { class: "be " + (b.up ? "up" : startsNow(b) ? "wait" : b.up === false && !b.asking ? "down" : ""), title: (b.url || "this server") + (b.serviceWhy ? " · " + b.serviceWhy : "") }, [el("i"), b.name, el("span", { class: "n" }, st)]));
+      if (b.up !== false || b.asking || startsNow(b)) return;             // a start is no warning: paintWarm says it
+      if (!b.url) { away = true; return; }
+      (b.service === "stopped" ? stopped : b.service === "not started" ? absent : b.service === "blocked" ? blocked : b.service === "moved" ? moved : down).push(b.service === "blocked" ? b : b.name);
     });
     var ban = $("banner"), parts = (S.notices || []).map(function (t) { return el("div", null, t); });
     if (S.recovery) parts.unshift(S.recovery);
     if (S.saveProblem) parts.push(el("div", null, S.saveProblem));
     function are(list) { return list.join(" and ") + (list.length > 1 ? " are" : " is"); }
-    if (restarting.length) parts.push(el("div", null, "Restarting data services… Cards reload automatically when ready."));
+    if (away) parts.push(el("div", null, ["The terminal itself is not answering. What is on screen stays and goes on by itself when it is back. If it stays away, double-click ", el("code", null, "Start.cmd"), " (or start.sh)."]));
     blocked.forEach(function (b) {
       parts.push(el("div", null, [b.name + " cannot start: " + b.serviceWhy + ". Close that program and start the terminal again, or use another port: open a command prompt in the terminal's folder and run ",
         el("code", null, b.blocked && b.blocked.command || "Start.cmd"), ". Until then the cards that need it stay empty."]));
     });
     if (moved.length) parts.push(el("div", null, are(moved) + " on another port since this page was opened. Reload the page to use it."));
-    if (down.length) parts.push(el("div", null, [are(down) + " not answering (starting or restarting). Its cards load by themselves when it is back; if it stays down for minutes, double-click ", el("code", null, "Start.cmd"), " (or start.sh). Logs: local/logs."]));
+    if (down.length) parts.push(el("div", null, [are(down) + " not answering. Its cards load by themselves when it is back; if it stays down for minutes, double-click ", el("code", null, "Start.cmd"), " (or start.sh). Logs: local/logs."]));
     if (stopped.length) parts.push(el("div", null, [are(stopped) + " stopped: it crashed repeatedly and the launcher no longer restarts it, so this page has stopped waiting for it. Look at local/logs, then start the terminal again with ", el("code", null, "Start.cmd"), " (or start.sh) and reload this page."]));
     if (absent.length) parts.push(el("div", null, [are(absent) + " not running (not started by the launcher). Its cards stay empty; start the terminal with ", el("code", null, "Start.cmd"), " (or start.sh)."]));
-    ban.classList.toggle("hidden", !parts.length);
-    ban.textContent = "";
-    parts.forEach(function (p) { ban.appendChild(p); });
+    parts = parts.concat(faultLines());
+    steady(function () {
+      ban.classList.toggle("hidden", !parts.length);
+      if (S.recovery || ban.contains(document.activeElement) || parts.map(function (p) { return p.textContent; }).join() !== [].map.call(ban.children, function (p) { return p.textContent; }).join()) {
+        ban.textContent = "";                                            // the same words are not read out again
+        parts.forEach(function (p) { ban.appendChild(p); });
+      }
+      paintWarm(S.warm);
+    });
   }
+  function startsNow(b) { return b.up === false && (b.starting || b.service === "restarting"); }
+  /** "starting" or "restarting" while the data service does, for the cards that wait meanwhile; else "". */
+  T.starting = function () {
+    var b = (S.backends || []).filter(startsNow)[0];
+    return !b ? "" : b.service === "restarting" ? "restarting" : "starting";
+  };
   /** A message that stays in the banner for this page (unreadable layout file, restored copy, dashboards missing). */
   function notice(text) {
     S.notices = (S.notices || []).concat([text]);
     paintStatus();
   }
+  /** The start in one calm line: the services that are starting, above the cards; then how far the data is, in the sidebar. */
   function paintWarm(w) {
     S.warm = w || null;
     var ban = $("warm-banner"), st = $("warm-status");
     if (!ban || !st) return;
-    var waits = S.backends.some(function (b) { return b.up === false && b.service === "blocked"; });      // what is still missing does not come by itself
-    if (!w || w.phase === "idle" || w.phase === "ready" || waits) {
-      ban.classList.add("hidden"); ban.textContent = "";
-      st.classList.add("hidden"); st.textContent = "";
-      return;
+    function say(box, text) {
+      if (box.textContent === text && box.classList.contains("hidden") === !text) return;
+      box.classList.toggle("hidden", !text); box.textContent = "";
+      if (text) box.append(el("div", { class: "spin sm" }), el("span", null, text));
     }
-    if (w.phase === "landing") {
-      ban.classList.remove("hidden"); ban.textContent = "";
-      ban.appendChild(el("div", { class: "spin sm" }));
-      ban.appendChild(el("span", null, "Preparing initial market data and charts (" + (w.done || 0) + "/" + (w.total || 0) + " ready" + (w.current ? " · " + w.current : "") + "). Cards and graphs appear automatically as they finish."));
-      st.classList.remove("hidden"); st.textContent = "";
-      st.appendChild(el("div", { class: "spin sm" }));
-      st.appendChild(el("span", null, "Warming initial data (" + (w.done || 0) + "/" + (w.total || 0) + ")…"));
-      return;
-    }
-    ban.classList.add("hidden"); ban.textContent = "";
-    st.classList.remove("hidden"); st.textContent = "";
-    st.appendChild(el("div", { class: "spin sm" }));
-    st.appendChild(el("span", null, "Warming background caches (" + (w.bg_done || 0) + "/" + (w.bg_total || 0) + ")…"));
+    var starts = S.backends.filter(startsNow), again = starts.some(function (b) { return b.service === "restarting"; });
+    say(ban, starts.length ? "The data service is " + (again ? "restarting" : "starting") + ", which takes about a minute. Cards fill by themselves as soon as it is ready." : "");
+    var away = S.backends.some(function (b) { return b.up === false; });       // then nothing is loaded ahead either
+    say(st, away || !w ? "" : w.phase === "landing" ? "Loading first data (" + (w.done || 0) + "/" + (w.total || 0) + ")…"
+      : w.phase === "background" ? "Loading more data (" + (w.bg_done || 0) + "/" + (w.bg_total || 0) + ")…" : "");
   }
   T.paintWarm = paintWarm;
-  function pollWarmStatus() {
-    fetchT("/api/warm", 4000).then(function (r) { return r.ok ? r.json() : null; }).then(function (w) {
-      if (!w) return;
-      paintWarm(w);
-      if (w.phase === "landing" || w.phase === "background") setTimeout(pollWarmStatus, 2000);
-    }).catch(function () {});
+  var warmTimer = null;
+  /** Until the first data is there. One answer that does not come does not end it, and a hidden page does not ask. */
+  function pollWarmStatus(misses) {
+    clearTimeout(warmTimer);
+    if (document.hidden) return;                                        // comeBack goes on
+    fetchT("/api/warm", 4000).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (w) {
+      clearTimeout(warmTimer);
+      misses = w ? 0 : (misses || 0) + 1;
+      if (w) paintWarm(w);
+      if (w ? w.phase === "landing" || w.phase === "background" : misses < 6) warmTimer = setTimeout(function () { pollWarmStatus(misses); }, w ? 2000 : 5000);
+      else if (!w) paintWarm(null);
+    });
+  }
+
+  // ---------- coming back ----------
+  /**
+   * The page is seen again: another window or tab was in front, the computer slept, the network was away. What became due meanwhile
+   * is asked once and only where it is seen (check() of a card); woken: also what failed, because the network was away with it.
+   */
+  function comeBack(woken) {
+    if (document.hidden || !S.booted || navigator.onLine === false) return;
+    if (woken) S.cards.slice().forEach(function (c) { c.retryIfFailed(); });
+    checkAll();
+    pollWarmStatus();
+    T.newerDashboards();
+  }
+  var WAKE_EVERY = 30000;
+  function watchReturn() {
+    var last = Date.now(), woken = false, back = T.debounce(function () { var w = woken; woken = false; comeBack(w); }, 250);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) back(); });
+    window.addEventListener("online", function () { woken = true; back(); });
+    setInterval(function () {                                           // asleep with the page in front: nothing tells it, but the clock jumped
+      var gap = Date.now() - last;
+      last += gap;
+      if (gap > WAKE_EVERY + 45000 && !document.hidden) { woken = true; back(); }
+    }, WAKE_EVERY);
   }
 
   // ---------- widget index (same data function across providers / backends) ----------
@@ -1359,12 +1436,12 @@
     if (!def || !b) return T.missingWidget(item, remove, b);
     return T.widget({
       item: item, def: def, backend: b, scroller: $("canvas-wrap"), initialLive: initialLive, initialPlace: initialPlace,
-      groupOf: groupOf, groupsOf: groupsOf, groupRef: groupRef, setGroup: setGroup, broadcast: broadcast, siblings: siblings, swapChoice: swapChoice, backendDown: backendDown, setPref: setPref,
+      groupOf: groupOf, groupsOf: groupsOf, groupRef: groupRef, setGroup: setGroup, broadcast: broadcast, siblings: siblings, swapChoice: swapChoice, backendDown: backendDown, backendDoubt: backendDoubt, sourceFault: sourceFault, setPref: setPref,
       alternatives: alternatives, pickSource: pickSource, overrides: overrides, setView: setView, colsel: colsel, setCols: setCols, member: function (it) { var m = memberOf(it); return m ? m.member : null; },
       hasFreeOnTab: function (it) { var tab = curTab(); return !!(tab && (tab.items || []).some(function (o) { return o !== it && !o.needsKey && !o._nocover && !o._keyBlocked; })); },
       conceptTitle: function (it) { var m = memberOf(it); return m ? S.concepts[m.id].title || null : null; },
       onChange: touch, onRemove: remove,
-      relayout: function () { S.grid.layout(false); }
+      relayout: function () { S.grid.layout(false); checkAll(); }
     });
   }
   function showItem(item, saved) {
@@ -1452,6 +1529,7 @@
     return true;
   };
   /** Let each card decide whether it is close enough to the viewport to load. */
+  T.uncovered = checkAll;                      // the Agent Workspace opened over the page, or closed
   function checkAll() { S.cards.forEach(function (c) { c.check(); }); }
   function paintEmpty() {
     var e = $("empty"), tab = curTab();
@@ -2038,7 +2116,7 @@
         if (!document.querySelector(".modal-bg")) { e.preventDefault(); withAI(function (ai) { ai.toggleDrawer(); }); }
       }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector(".modal-bg")) openLibrary(); }
-      else if (e.key === "Escape") { var mx = document.querySelector(".w.max"); if (mx && !document.querySelector(".modal-bg")) { mx.classList.remove("max"); S.grid.layout(false); } }
+      else if (e.key === "Escape") { var mx = document.querySelector(".w.max"); if (mx && !document.querySelector(".modal-bg")) { mx.classList.remove("max"); S.grid.layout(false); checkAll(); } }
       else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector(".modal-bg")) {
         if (e.key === "?") { e.preventDefault(); openHelp(); }
         else if (e.key === "/") { e.preventDefault(); var g = $("goto"); if (g) { g.focus(); g.select(); } }
@@ -2130,7 +2208,7 @@
       S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
       if (T.appearance) T.appearance.restore();
       if (!gr.ok) notice(S.noSet = (gen && gen.detail) || "The built-in dashboards could not be loaded.");
-      sets.show(gen, gr.ok && gr.headers.get("X-Dashboards") || "missing");
+      sets.show(gen, gr.ok && gr.headers.get("X-Dashboards") || "missing", gr.headers.get("ETag"));
       T.colSpec = function (wid) { return S.columns[wid] || null; };
       T.titleOf = function (wid) { return S.titles[wid] || null; };     // plain-language card names (build_dashboards TITLES)
       if (!S.stateBroken) {
@@ -2175,7 +2253,9 @@
     }
     S.booted = true;
     safely(function () { paintSidebar(); T.previewInitial(window.location.search); pollWarmStatus(); });
+    T.newerDashboards = sets.look;
     sets.look();
+    watchReturn();
   }
   T.bootReady = boot();
 })(window.T);

@@ -1,11 +1,13 @@
 """Live windows on one saved file: the page helpers, the test boards and the service behind them (test_state_share, test_state_restore)."""
+import html
 import json
 import re
 import subprocess
 import threading
+import time
 
 from _common import TMP_LOCAL, browser_server
-from _browser import find_browser
+from _browser import headless
 import server
 
 HEAD = r"""<!doctype html><title>starting</title><body><script>
@@ -60,10 +62,10 @@ HEAD = r"""<!doctype html><title>starting</title><body><script>
     t.all(".lib-item").find(r => r.textContent.includes(name)).click();
   }
   let pages = [];
-  async function scenario(name, run) {
+  async function scenario(name, run, limit) {
     try {
       await fetch("/reset", {method: "POST"});
-      await Promise.race([run(), wait(8000).then(() => { throw Error("did not end"); })]);
+      await Promise.race([run(), wait(limit || 8000).then(() => { throw Error("did not end"); })]);
       passed.push(name);
     } catch (e) { failed.push(name + ": " + e.message); }
     pages.forEach(t => { t.writer.close(); t.frame.remove(); });
@@ -73,6 +75,7 @@ HEAD = r"""<!doctype html><title>starting</title><body><script>
 
 """
 TAIL = r"""  document.title = failed.length ? "FAILED " + failed.join(" || ") + " PASSED " + passed.length : "passed " + passed.length;
+  await fetch("/report", {method: "POST", body: document.title});
 })().catch(e => { document.title = "failure " + e.message + " " + e.stack; });
 </script>"""
 
@@ -127,6 +130,9 @@ class Handler(server.Handler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path == "/report":
+            REPORT.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            return self._json(200, {})
         if self.path == "/reset":
             begin()
             return self._json(200, {})
@@ -144,6 +150,7 @@ class Handler(server.Handler):
 
 
 SEEN = set()
+REPORT = []
 turn = [0]
 
 
@@ -164,17 +171,28 @@ def run(cases):
     begin()
     srv = browser_server(server.ThreadingHTTPServer, Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    REPORT.clear()
+    dump = TMP_LOCAL / "dump.html"
     try:
-        result = subprocess.run([find_browser(), "--headless=new", "--disable-gpu", "--disable-extensions", "--no-first-run",
-                                 "--disable-background-networking", "--disable-background-timer-throttling", "--window-size=1400,900",
-                                 "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
-                                 f"--user-data-dir={TMP_LOCAL / 'profile'}", "--virtual-time-budget=150000", "--dump-dom",
-                                 f"http://127.0.0.1:{srv.server_port}/probe"], timeout=150, capture_output=True, check=True)
+        with open(dump, "wb") as out:
+            browser = subprocess.Popen(headless(TMP_LOCAL / 'profile', "--disable-background-networking", "--disable-background-timer-throttling",
+                                                "--window-size=1400,900", "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1", "--virtual-time-budget=150000",
+                                                "--dump-dom", f"http://127.0.0.1:{srv.server_port}/probe"), stdout=out, stderr=subprocess.DEVNULL)
+            end = time.monotonic() + 150
+            while not REPORT and browser.poll() is None and time.monotonic() < end:
+                time.sleep(0.1)
+            if browser.poll() is None:                                 # the report is in: the rest of the virtual time is of no use
+                browser.kill()
+            try:
+                browser.wait(20)
+            except subprocess.TimeoutExpired:                          # a busy disk holds its end up; what it said is here
+                if not REPORT:
+                    raise
     finally:
         srv.shutdown()
         srv.server_close()
-    title = re.search(r"<title>(.*?)</title>", result.stdout.decode(errors="replace"), re.S)
-    report = title[1] if title else "missing browser report"
+    title = re.search(r"<title>(.*?)</title>", dump.read_text(encoding="utf-8", errors="replace"), re.S)
+    report = REPORT[0] if REPORT else html.unescape(title[1]) if title else "missing browser report"
     for part in report.split(" || "):
         print("  " + part)
     return report

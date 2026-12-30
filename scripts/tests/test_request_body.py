@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-from _browser import find_browser
+from _browser import find_browser, headless
 from _common import browser_server, check, done
 
 browser = find_browser()
@@ -153,9 +153,8 @@ class Srv(server.ThreadingHTTPServer):
 httpd = browser_server(Srv, Handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-proc = subprocess.Popen([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                         "--disable-background-timer-throttling", "--remote-debugging-port=0", f"--user-data-dir={profile}",
-                         f"http://127.0.0.1:{httpd.server_address[1]}/__p.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+proc = subprocess.Popen(headless(profile, "--disable-background-timer-throttling", "--remote-debugging-port=0",
+                                 f"http://127.0.0.1:{httpd.server_address[1]}/__p.html"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     came = got_answer.wait(60)
     time.sleep(0.5)

@@ -5,6 +5,60 @@ window.T = window.T || {};
   "use strict";
   var DEFAULT_TIMEOUT = 30000;
 
+  // A browser opens six connections to one address and lets everything else wait. Cards and streams (an answer of the assistant, the
+  // chat's open question for news) share four of the terminal's own, so saving, search and service status always find one free.
+  // A data service has its own six: five for cards, because bursts make sources (Yahoo especially) return nothing.
+  var OWN = 4, SERVICE = 5, STREAMS = 3, STREAM = /^\/api\/(ai\/chat|chat\/feed\?.*)$/, STREAMED = {};
+  var slots = {};
+  /**
+   * A place for one request to `host` ("self": this server). rank() is read each time a place comes free: 0 = the user looks at it or
+   * asked for it, 1 = loaded ahead, 2 = a refresh by the clock. The last two leave one place for the first.
+   * Returns {lease} at once, or {wait: Promise<lease>}; an abort leaves the queue.
+   */
+  function take(host, rank, signal) {
+    var s = slots[host] = slots[host] || { n: 0, low: 0, streams: 0, q: [] }, entry = { rank: rank };
+    if (signal && signal.aborted) return { wait: Promise.reject(aborted()) };
+    var lease = !s.q.some(function (e) { return fits(host, s, e); }) && fits(host, s, entry) ? start(s, entry) : null;
+    if (lease) return { lease: lease };
+    return { wait: new Promise(function (res, rej) {
+      function gone() { var i = s.q.indexOf(entry); if (i >= 0) s.q.splice(i, 1); rej(aborted()); }
+      entry.run = function (l) { if (signal) signal.removeEventListener("abort", gone); res(l); };
+      if (signal) signal.addEventListener("abort", gone, { once: true });
+      s.q.push(entry);
+    }) };
+  }
+  function aborted() { var e = new Error("aborted"); e.name = "AbortError"; return e; }
+  function rankOf(entry) { return entry.rank === STREAMED ? 0 : typeof entry.rank === "function" ? entry.rank() : 0; }
+  function fits(host, s, entry) {
+    var most = host === "self" ? OWN : SERVICE;
+    if (s.n >= most) return false;
+    return entry.rank === STREAMED ? s.streams < STREAMS : rankOf(entry) === 0 || s.low < most - 1;
+  }
+  function start(s, entry) {
+    var lease = { stream: entry.rank === STREAMED, low: rankOf(entry) > 0 };
+    s.n++; if (lease.stream) s.streams++; if (lease.low) s.low++;
+    return lease;
+  }
+  function release(host, lease) {
+    var s = slots[host], best;
+    s.n--; if (lease && lease.stream) s.streams--; if (lease && lease.low) s.low--;
+    do {
+      best = null;
+      s.q.forEach(function (e) { if (fits(host, s, e) && (!best || rankOf(e) < rankOf(best))) best = e; });
+      if (best) { s.q.splice(s.q.indexOf(best), 1); best.run(start(s, best)); }
+    } while (best);
+  }
+  /** take() as a promise, for a request that waits for its turn before its time limit begins. */
+  function acquire(host, signal, rank) { var p = take(host, rank, signal); return p.lease ? Promise.resolve(p.lease) : p.wait; }
+  T.places = { acquire: acquire, release: release, slots: slots, max: SERVICE, own: OWN };
+  function hostOf(url) { var m = /^https?:\/\/[^/]+/.exec(url); return m ? m[0] : "self"; }
+  T.places.hostOf = hostOf;
+  /** One request of a card and its text, in turn with the others: {response, text}. */
+  T.inTurn = async function (url, opts, rank) {
+    var host = hostOf(url), lease = await acquire(host, opts && opts.signal, rank);
+    try { var r = await T.request(url, opts); return { response: r, text: await r.text() }; } finally { release(host, lease); }
+  };
+
   var READS = ["text", "json", "blob", "arrayBuffer", "formData", "bytes"];
 
   /**
@@ -15,11 +69,19 @@ window.T = window.T || {};
    * connection is closed. A body nobody reads is closed at the timeout.
    */
   T.request = function (url, opts) {
-    opts = opts || {};
+    if (!STREAM.test(String(url))) return send(url, opts || {});
+    var signal = opts && opts.signal, place = take("self", STREAMED, signal), go = function (lease) {
+      return send(url, opts || {}, function () { release("self", lease); });
+    };
+    return place.lease ? go(place.lease) : place.wait.then(go);
+  };
+  /** ended: called once, when the connection is free again. */
+  function send(url, opts, ended) {
     var ms = opts.timeout == null ? DEFAULT_TIMEOUT : +opts.timeout;
     var ctl = new AbortController(), timedOut = false, timer = null, outer = opts.signal;
     function relay() { ctl.abort(); }
     function done() {
+      if (ended) { ended(); ended = null; }
       if (timer) clearTimeout(timer);
       if (outer) outer.removeEventListener("abort", relay);
     }
@@ -44,7 +106,7 @@ window.T = window.T || {};
       if (r.body && typeof r.body.getReader === "function") watchReader(r.body, done, fail);
       return r;
     }, fail);
-  };
+  }
   /** A reader of the body ends the wait when the stream does: at its end, on an error, or when the caller cancels it. */
   function watchReader(body, done, fail) {
     var get = body.getReader;
@@ -87,6 +149,7 @@ window.T = window.T || {};
     err.status = status;
     if (j && typeof j === "object") {
       err.userMessage = j.user_message === true;
+      if (typeof j.waits_for === "string") err.waitsFor = j.waits_for;       // the service this answer needs and did not reach
       if (Array.isArray(j.sources)) err.sources = j.sources;
       if (j.error && typeof j.error.kind === "string") { err.errorKind = j.error.kind; err.retryAfter = +j.error.retry_after || 0; err.retryable = j.error.retryable === true; }
     }
@@ -123,7 +186,7 @@ window.T = window.T || {};
 
   // A successful empty result has no known cause. Only label classified failures.
   T.emptyReason = function (box, reason) {
-    var state = { key: "Missing optional API key", upstream: "Upstream failure", covered: "Out-of-coverage instrument" }[reason];
+    var state = { key: "API key missing", upstream: "No answer right now", covered: "Not covered" }[reason];
     if (!state) return;
     box.dataset.empty = reason;
     var heading = document.createElement("b");

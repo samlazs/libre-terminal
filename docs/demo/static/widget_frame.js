@@ -482,9 +482,10 @@
     }
     /** The buttons of the header, drawn again without taking the focus from the one in use. */
     function drawTools() {
-      var f = tools.querySelector(".w-filter"), typing = f && document.activeElement === f, at = typing ? f.selectionStart : 0;
-      T.keepFocus(tools, paintTools, typing ? function () { var n = tools.querySelector(".w-filter"); if (n) { n.focus({ preventScroll: true }); n.setSelectionRange(at, at); } return null; } : null);
+      var f = tools.querySelector(".w-filter"), typing = f && document.activeElement === f, at = typing ? f.selectionStart : 0, to = typing ? f.selectionEnd : 0;
+      T.keepFocus(tools, paintTools, typing ? function () { var n = tools.querySelector(".w-filter"); if (n) { n.focus({ preventScroll: true }); n.setSelectionRange(at, to); } return null; } : null);
     }
+    var filterSoon = T.debounce(function () { if (card.tv) card.tv.setFilter(card.filterVal); }, 180);
     var moreItems = [], headButtons = [];
     /** A narrow header keeps Reload and "⋯" in view: what does not fit beside the title goes into the "⋯" menu. */
     function fitTools() {
@@ -502,7 +503,7 @@
       tools.textContent = "";
       var isTable = def.type === "table" || (def.type === "chart" && item.view === "table");
       if (card.tv && isTable && item.view !== "chart" && !item.compact) {
-        var f = el("input", { type: "search", class: "w-filter", placeholder: "Filter rows…", "aria-label": "Filter rows", title: "Filter rows", value: card.filterVal, oninput: T.debounce(function () { card.filterVal = f.value; card.tv.setFilter(card.filterVal); }, 180) });
+        var f = el("input", { type: "search", class: "w-filter", placeholder: "Filter rows…", "aria-label": "Filter rows", title: "Filter rows", value: card.filterVal, oninput: function () { card.filterVal = f.value; filterSoon(); } });      // known at once, so a table that comes meanwhile has it
         tools.appendChild(f);
         // "My list": rows of the active watchlist only (a view choice, never a layout edit)
         if (card.tv.hasSymbolCol && card.tv.hasSymbolCol() && !def.symbolList && def.widgetId !== SCATTER) {
@@ -612,6 +613,7 @@
         tools.appendChild(aiTag);
       }
       var reloadBtn = tool("Reload", "Reload", function () { refresh(true); }, false, "reload");
+      reloadBtn.classList.add("w-reload");                                      // turns while it is asked (.asking)
       tools.appendChild(reloadBtn);
       var big = node.classList.contains("max");
       if (card.narrowNow) more.push({ label: big ? "Restore" : "Maximize (Esc to restore)", onClick: toggleMax });

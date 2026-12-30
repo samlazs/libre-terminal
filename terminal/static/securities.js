@@ -9,10 +9,37 @@
 
   // ---------- lookup ----------
   T.sec = {};
-  /** Securities matching a ticker or a name (Yahoo Finance: worldwide stocks, ETFs, indices, FX, futures, crypto). */
+  var PATIENCE = 600;      // ms a reader waits for the worldwide search before the list on this computer answers
+  var here = null;         // the list on this computer, ready to be searched
+  /** Reads the list on this computer ahead of the first letter. */
+  T.sec.ready = function () {
+    if (!T.search) return Promise.resolve(null);           // the preview on the web has no list
+    return here = here || T.search.load().then(function (text) {
+      if (!text) { here = null; return null; }
+      return T.search.index(null, T.search.companies(text));
+    });
+  };
+  /** The same rows from the list on this computer; `local` says so. No guess at what was meant. */
+  function listed(q) {
+    return T.sec.ready().then(function (ix) {
+      return ix ? T.search.find(ix, q, {}).rows.filter(function (r) { return r.open.symbol && !r.guess && !r.choose && ix.companies.at.has(r.open.symbol); })
+        .map(function (r) { return { symbol: r.open.symbol, name: r.open.name, type: r.open.type, type_label: r.kind }; }) : [];
+    }).catch(function () { return []; }).then(function (rows) { rows.local = true; return rows; });
+  }
+  /**
+   * Securities matching a ticker or a name, for a box someone types in: worldwide from Yahoo Finance. The list on this
+   * computer answers while the data service starts, when it fails, and when it takes longer than a reader waits.
+   */
   T.sec.search = function (q) {
     q = String(q || "").trim();
     if (!q) return Promise.resolve([]);
+    if (T.starting && T.starting()) return listed(q);
+    return new Promise(function (done) {
+      var late = setTimeout(function () { listed(q).then(function (rows) { if (rows.length) done(rows); }); }, PATIENCE);
+      worldwide(q).then(function (rows) { clearTimeout(late); done(rows); }, function () { clearTimeout(late); listed(q).then(done); });
+    });
+  };
+  function worldwide(q) {
     var k = q.toLowerCase();
     if (!found[k]) {
       found[k] = T.request("/x/search?query=" + encodeURIComponent(q), { timeout: 20000 })
@@ -23,10 +50,10 @@
           // an exact ticker goes first
           return rows.filter(function (r) { return r.symbol === up; }).concat(rows.filter(function (r) { return r.symbol !== up; }));
         })
-        .catch(function () { delete found[k]; return []; });
+        .catch(function (e) { delete found[k]; throw e; });
     }
     return found[k];
-  };
+  }
   /** FRED series matching an ID or words, for a box that takes a series ID. Rows are shaped as T.sec.search gives them. */
   T.sec.searchSeries = function (q) {
     var k = "series:" + String(q || "").trim().toLowerCase();

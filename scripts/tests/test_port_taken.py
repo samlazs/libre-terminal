@@ -11,7 +11,7 @@ import tempfile
 import threading
 from unittest.mock import patch
 
-from _browser import find_browser
+from _browser import find_browser, headless
 from _common import browser_server, check, done
 
 browser = find_browser()
@@ -100,8 +100,7 @@ def seen(then):
     NOTE.write_text(json.dumps({"why": f"port {port} is used by another program", "port": port, "command": COMMAND}), encoding="utf-8")
     profile = tempfile.mkdtemp(prefix="terminal-edge-")
     try:
-        r = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=2560,1440",
-                            f"--user-data-dir={profile}", "--virtual-time-budget=60000", "--dump-dom", f"http://127.0.0.1:{httpd.server_address[1]}/"],
+        r = subprocess.run(headless(profile, "--window-size=2560,1440", "--virtual-time-budget=60000", "--dump-dom", f"http://127.0.0.1:{httpd.server_address[1]}/"),
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
     finally:
         shutil.rmtree(profile, ignore_errors=True)

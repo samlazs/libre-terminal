@@ -1245,6 +1245,18 @@
       isTransposed: function () { return state.transposed && canTranspose; },
       setTranspose: function (b) { state.transposed = !!b; render(); },
       setFilter: function (q) { state.filter = q || ""; render(); },
+      /** What the reader did to this table and where they are in it, for a table of newer rows that takes its place (setView). */
+      view: function () {
+        return { field: state.sortField, dir: state.sortDir, then: state.then, out: excl.map(peerName), drawn: rendered, top: wrap.scrollTop, left: wrap.scrollLeft };
+      },
+      setView: function (v) {
+        if (!v.field || baseCols.some(function (c) { return c.field === v.field; })) { state.sortField = v.field; state.sortDir = v.dir; state.then = v.then; }
+        excl = peerRows.filter(function (r) { return v.out.indexOf(peerName(r)) >= 0; });
+        if (excl.length) recomputeStats();
+        render();
+        while (rendered < v.drawn && rendered < view.rows.length) appendChunk();
+        wrap.scrollTop = v.top; wrap.scrollLeft = v.left;
+      },
       redraw: function () { var y = wrap.scrollTop, x = wrap.scrollLeft; render(); wrap.scrollTop = y; wrap.scrollLeft = x; },
       filteredRows: filtered,
       /** "My list": the table has a symbol column; show only the rows of these symbols (null: all rows). Never a layout edit. */
@@ -1327,9 +1339,37 @@
     };
   }
 
+  // Every chart follows its own box, through one observer. Plotly's own way ("responsive") is a listener on the window for each chart:
+  // it stayed behind with the chart after a change of page, missed a box that changed alone, and drew twice when both changed.
+  var drawnAt = new WeakMap(), late = new Set(), lateTimer = null;
+  function sizeOf(node) { return node.clientWidth + "x" + node.clientHeight; }
+  var boxes = new ResizeObserver(function (seen) {
+    seen.forEach(function (e) {
+      if (!e.target.isConnected) { boxes.unobserve(e.target); late.delete(e.target); }
+      else late.add(e.target);
+    });
+    clearTimeout(lateTimer);
+    lateTimer = setTimeout(fitCharts, 120);                             // once, when an edge that is dragged stands still
+  });
+  /** Two charts a frame, so that a change of the page's width does not stop it. A hidden one is drawn when it has a size again. */
+  function fitCharts() {
+    var n = 0;
+    late.forEach(function (node) {
+      if (n >= 2) return;
+      late.delete(node);
+      if (!node.data || !node.clientWidth || !node.clientHeight || drawnAt.get(node) === sizeOf(node)) return;
+      n++;
+      drawnAt.set(node, sizeOf(node));
+      Promise.resolve().then(function () { return window.Plotly.Plots.resize(node); }).catch(function () { drawnAt.delete(node); });      // hidden or gone in between
+    });
+    if (late.size) requestAnimationFrame(fitCharts);
+  }
+  T.followBox = function (node) { drawnAt.set(node, sizeOf(node)); boxes.observe(node); };
+
   T.plot = function (node, data, layout) {
     if (!window.Plotly) { node.textContent = "Chart library failed to load."; return; }
-    return window.Plotly.react(node, data, layout, { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] });
+    T.followBox(node);
+    return window.Plotly.react(node, data, layout, { displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] });
   };
 
   /**
@@ -1397,7 +1437,7 @@
   }
 
   /** Render a Plotly figure produced by the backend, re-skinned for this surface. */
-  T.plotFigure = function (node, fig) {
+  T.plotFigure = function (node, fig, about) {     // about: what the figure answers; drawn again for the same, zoom and hidden lines stay
     printCaption(node, []);
     if (typeof fig === "string") { try { fig = JSON.parse(fig); } catch (e) { node.textContent = "Invalid chart payload."; return; } }
     if (!fig || !Array.isArray(fig.data) || !fig.data.length) { node.textContent = "No chart data returned for these settings."; return; }
@@ -1428,7 +1468,35 @@
       if (!layout.hovermode || layout.hovermode === "closest") layout.hovermode = layout.hovermode || "x unified";
       layout.spikedistance = -1;
     }
+    if (about) {
+      layout.uirevision = about;
+      var named = {};
+      fig.data.forEach(function (t) {              // a line is known by its name, so one more line does not hide another
+        var id = [t.type, t.name].join("|");
+        named[id] = (named[id] || 0) + 1;
+        // letters and digits only: Plotly puts it in CSS selectors (a colour bar), where any other character breaks the chart
+        if (!t.uid) t.uid = (id + "|" + named[id]).replace(/[^A-Za-z0-9]/g, function (c) { return "_" + c.charCodeAt(0).toString(36); });
+      });
+    }
     return T.plot(node, fig.data, layout);
+  };
+
+  /** Zoom and hidden lines of a drawn chart, and the same on a chart drawn anew (null: nothing was changed by hand). */
+  T.chartView = function (gd) {
+    var full = gd && gd._fullLayout, out = { axes: {}, off: [] };
+    if (!full) return null;
+    Object.keys(full).forEach(function (k) {
+      if (/^[xy]axis\d*$/.test(k) && full[k].autorange === false && Array.isArray(full[k].range)) { out.axes[k + ".range"] = full[k].range.slice(); out.axes[k + ".autorange"] = false; }
+    });
+    (gd._fullData || []).forEach(function (t) { if (t.visible === "legendonly") out.off.push(t.name); });
+    return Object.keys(out.axes).length || out.off.length ? out : null;
+  };
+  T.setChartView = function (gd, was) {
+    if (!was || !gd || !gd.data || !window.Plotly) return;
+    var off = [];
+    gd.data.forEach(function (t, i) { if (was.off.indexOf(t.name) >= 0) off.push(i); });
+    if (off.length) window.Plotly.restyle(gd, { visible: "legendonly" }, off);
+    if (Object.keys(was.axes).length) window.Plotly.relayout(gd, was.axes);
   };
 
   /** The data behind a rendered Plotly chart as CSV: one row per x value, one column per series. */

@@ -294,6 +294,12 @@ window.T.layoutWorkspace = function (page, layouts) {
   });
   var sets = T.dashboardSet({
     S: S, writer: function () { return writer; }, serialize: function () { return T.serializeState(); }, notice: notice, paint: function () { paintStatus(); paintSidebar(); },
+    /** Something is open or being typed that a redrawn dashboard would take away. */
+    busy: function () {
+      var at = document.activeElement;
+      return !!document.querySelector(".modal-bg, .menu, .pop") || !!at && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName) && !!at.closest("#canvas, #groups");
+    },
+    definitions: function () { return Promise.all(S.backends.filter(function (b) { return b.up; }).map(page.loadBackend)); },
     migrate: migrateSaved, cardPrefs: function (st) { return hasUidPrefs(st); }, takeIn: function (st) { desk.takeIn(st, true); },
     reopen: function () { var f = S.cur && currentFrame(); if (!f || !openDashboard(f.dash, f.tab, true, f.groups, f, f.refs)) openDefault(); }
   });

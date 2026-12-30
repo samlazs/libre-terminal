@@ -1762,7 +1762,8 @@
       if (!window.Plotly || !any) { plot.textContent = any ? "Chart library not available." : "No data rows."; drawn = true; return; }
       drawn = true;
       spec = chartSpec(it, getComputedStyle(document.documentElement));
-      try { window.Plotly.newPlot(plot, spec.data, spec.layout, { responsive: true, displaylogo: false, displayModeBar: false }); }
+      T.followBox(plot);
+      try { window.Plotly.newPlot(plot, spec.data, spec.layout, { displaylogo: false, displayModeBar: false }); }
       catch (e) { plot.textContent = "The chart could not be drawn."; }
     }
     return { node: node, draw: draw, destroy: function () { if (drawn && window.Plotly && plot.data) { try { window.Plotly.purge(plot); } catch (e) { /* gone */ } } } };
@@ -2051,6 +2052,7 @@
   }
   function openWorkspace(wsId) {
     if (!A.view) A.view = buildWorkspace();
+    if (T.uncovered) T.uncovered();
     syncWsSwitch(true);
     A.view.paint();
     var p = Promise.all([loadStatus(), loadList()]);
@@ -2067,6 +2069,7 @@
     var v = A.view;
     A.view = null;
     v.destroy();
+    if (T.uncovered) T.uncovered();
   }
 
   // ---------- settings ----------

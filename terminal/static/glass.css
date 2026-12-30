@@ -27,6 +27,7 @@
 [data-style] #canvas-wrap { scroll-padding-top: var(--stack, 0px); }
 [data-style] .w-head, [data-style] .w-strip, [data-style] .w-params { background: var(--head); }
 [data-style] .w-title { font-size: var(--t-body); letter-spacing: -.1px; }
+[data-style] .w:not(.narrow) .w-title { min-width: 0; }
 [data-style] :is(.w-src .k, .w-src .dd) { color: var(--muted); }
 [data-style] .w-body iframe, [data-style] .w-body .frame-wait { background: var(--solid); }
 [data-style] .w-foot:hover { --muted: var(--text-2); }
@@ -47,9 +48,6 @@
 [data-style] .tv td.ind { color: var(--text-2); }
 [data-style] .tv tr:is(.hl, .tot) td, [data-style] .tv tr:is(.hl, .tot) td.pin { background: var(--selected); }
 [data-style] .tv tr.sec td, [data-style] .tv tr.sec:hover td { background: var(--stick-head); color: var(--text-2); font-weight: 600; }
-/* figures in the even-width face, so digits line up down a column; small cards keep the narrower one */
-[data-style] .w:not(.xs, .narrow) .tv tr:not(:has(svg, img, button, input)) td { vertical-align: baseline; }
-[data-style] .w:not(.xs, .narrow) .tv td.n { font-family: var(--mono); font-size: var(--t-sm); }
 [data-style] .tv td:is(.pos, .neg):not(.heat) { font-weight: 600; }
 [data-style] .tv tr.sub td { border-top: 1px solid var(--border); }
 [data-style] .tv tr.rg-sec td { background: var(--stick-head); font-weight: 600; }
@@ -58,7 +56,6 @@
 [data-style] .md.snap table:first-of-type { background: var(--head); }
 [data-style] .md.snap td:nth-child(odd) { color: var(--muted); }
 [data-style] .md.snap td:nth-child(even) { font-weight: 600; }
-[data-style] .w:not(.narrow) .md.snap table:first-of-type td:nth-child(even) { font-family: var(--mono); }
 /* the row under the pointer: a raised ground needs the lighter red, and an edge that is not colour alone */
 [data-style] .tv tr:hover td.pin { background: var(--hover-solid, var(--surface-2)); box-shadow: inset 2px 0 var(--accent), 1px 0 var(--hair); }
 [data-style] .tv tr:is(:hover, .hl, .tot, .pinrow) td:is(.neg, .imp-high) { color: var(--down-hi); }

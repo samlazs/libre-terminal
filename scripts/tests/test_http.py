@@ -41,13 +41,16 @@ for url, want in ((C.V5 + "/equity/price/quote?symbol=AAPL&provider=yfinance", "
                   ("https://search.cnbc.com/rs/search/combinedcms/view.xml?id=1", "default"),
                   ("https://quote.cnbc.com/news", "default"), ("https://ts-api.cnbc.com/other", "default"),
                   ("https://quote.cnbc.com.evil.example/quote-html-webservice/x", "default"),
-                  ("https://news.google.com/rss/search?q=x", "google_news"), ("https://www.ecb.europa.eu/rss/press.html", "default"),
+                  ("https://news.google.com/rss/search?q=x", "google_news"), ("https://www.eia.gov/dnav/pet/hist_xls/WCESTUS1w.xls", "eia"), ("https://www.ecb.europa.eu/rss/press.html", "default"),
                   ("https://apps.fas.usda.gov/psdonline/downloads/psd_grains_pulses_csv.zip", "usda_fas")):
     check(H.provider_of(url) == want, f"provider_of {url[:60]} -> {want}")
 FIELDS = {"timeout", "attempts", "retry_on", "max_concurrency", "min_interval", "cooldown_on_429", "down_for", "ua"}
 check(all(set(p) - {"backend_gate", "connect"} == FIELDS for p in H.PROVIDERS.values()), "every policy states every field")
 check({k: p["connect"] for k, p in H.PROVIDERS.items() if "connect" in p} == {"multpl": 3, "usda_fas": 5},
       "only multpl.com and apps.fas.usda.gov set a short connect timeout")
+import news  # noqa: E402
+check(H.PROVIDERS["eia"]["ua"].startswith("Python-urllib/") and "LibreTerminal/" in H.PROVIDERS["eia"]["ua"] and news.HOST_UA["www.eia.gov"] == H.PROVIDERS["eia"]["ua"],
+      "www.eia.gov is asked under the name it lets in, by cards and news alike")
 check(H.PROVIDERS["usda_fas"] == dict(timeout=35, connect=5, attempts=1, retry_on=(), max_concurrency=2, min_interval=0.0,
                                       cooldown_on_429=300, down_for=120, ua=H.DEFAULT_UA),
       "usda_fas policy: bounded single try with 5s connect timeout and 2 min outage gate")
@@ -93,6 +96,26 @@ with no_retry_delays(), fake_clock():
         except C.CompositeError:
             pass
         check(rec.calls == 2, "another upstream provider behind the backend is still asked")
+    # ---- the data service puts a source's "too many requests" into a 500: held back like the refusal itself, and remembered (cached)
+    limited = C.V5 + "/equity/price/historical?symbol=AAPL&provider=tiingo"
+    with fault("http5xx", code=500, body={"detail": "Too Many Requests. Rate limited. Try after a while."}) as rec:
+        kinds = []
+        for i in range(3):
+            try:
+                C.cached(("wrapped", 1), 60, lambda: C.http_json(limited, timeout=5))
+            except C.CompositeError as e:
+                kinds.append(e.kind)
+        try:
+            C.http_json(limited + "&start_date=2026-01-01", timeout=5)
+        except C.CompositeError as e:
+            kinds.append((e.kind, e.retry_after))
+    check(kinds == ["rate_limited"] * 3 + [("rate_limited", 30)] and rec.calls == 1, f"a wrapped 429: asked once, then remembered for every card of that source ({kinds}, {rec.calls} requests)")
+    with fault("http5xx", code=500, body={"detail": "Unexpected error at 0x429 while parsing"}) as rec:
+        try:
+            C.http_json(C.V5 + "/equity/price/historical?symbol=AAPL&provider=intrinio", timeout=5)
+        except C.CompositeError as e:
+            kinds = [e.kind]
+        check(kinds == ["upstream"] and not H._cool.get("backend:intrinio"), f"any other 500 is a fault of the source ({kinds})")
     with fault("http429", retry_after=5000):
         try:
             C.fetch("https://api.nasdaq.com/api/x", parse="json")

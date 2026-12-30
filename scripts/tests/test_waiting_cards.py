@@ -83,7 +83,7 @@ CASES = r"""
   function seen(t, why, word) {
     const r = line(t).getBoundingClientRect(), b = banner(t).getBoundingClientRect(), at = t.doc.elementFromPoint(r.left + 12, r.top + r.height / 2);
     assert(r.width > 60 && r.right <= 1300 && r.top >= 0 && r.bottom < 200 && line(t).contains(at), "the line is seen: " + JSON.stringify(r) + (at && at.outerHTML.slice(0, 80)));
-    assert(line(t).textContent.startsWith(word || "Not saved, retrying") && line(t).className === "unsaved" && buttons(t) === "Retry,Download draft", "the line says " + line(t).textContent);
+    assert(line(t).textContent.startsWith(word || "Not saved yet") && line(t).className === "unsaved" && buttons(t) === (word ? "Retry,Download draft" : "Download draft"), "the line says " + line(t).textContent);
     assert(b.height > 10 && b.width > 600 && why.test(banner(t).textContent), "the banner says " + banner(t).textContent);
   }
   const PREPARING = /still being prepared.*kept on this page and saved as soon as/;
@@ -213,13 +213,13 @@ CASES = r"""
   });
   await scenario("a file that another program holds looks the same", async () => {
     const t = await open(), look = () => { const l = line(t), c = t.frame.contentWindow.getComputedStyle(l), r = l.getBoundingClientRect(), b = banner(t).getBoundingClientRect();
-      return [l.textContent, l.className, c.color, c.borderColor, r.top, r.right, r.width, b.left, b.width, banner(t).className].join(); };
+      return [/^Not saved/.test(l.textContent), l.className, c.color, c.borderColor, r.top, r.right, b.left, b.width, banner(t).className].join(); };
     rename(t, "Mine now"); await waiting(t); const one = look();
     await built({busy: true}); await until(() => /Another program/.test(banner(t).textContent), "the file is held"); await until(() => /^Not saved/.test(line(t).textContent), "waits on");
-    assert(look() === one, "same place, words and buttons: " + one + " / " + look());
+    assert(look() === one, "same place and look: " + one + " / " + look());
     const n = await again(t); await until(() => /Another program/.test(banner(n).textContent), "still held");
     assert(/Mine now/.test(tabs(n)), "kept through a reload here too");
-    await set({busy: false}); line(n).querySelector("button").click(); await saved(n);
+    await set({busy: false}); assert(buttons(n) === "Retry,Download draft", "with a way to ask at once: " + line(n).textContent); line(n).querySelector("button").click(); await saved(n);
     assert((await over()).name === "Mine now", "saved");
   });
   await scenario("Stop while a change waits", async () => {
@@ -239,7 +239,7 @@ CASES = r"""
     t.request = (url, ...x) => /x\/one/.test(url) ? new Promise(() => {}) : ask(url, ...x);
     for (const [src, says] of [[null, "Test"], [["SEC", "Yahoo Finance"], "SEC · Yahoo Finance"]]) {
       if (src) card.item.src = src;
-      card.refresh(true); assert(words() === "Loading…", "at first: " + words());
+      card.setParamValue("period", says); assert(words() === "Loading…", "at first: " + words());
       await wait(700); assert(words() === "Waiting for " + says + "…", "after five seconds: " + words());
       await wait(1100); assert(words() === "Still waiting for " + says + ". The card fills by itself when the answer is there.", "after fifteen: " + words());
     }

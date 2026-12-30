@@ -236,14 +236,12 @@ def parse_feed(body):
 
 
 # Hosts that refuse a browser user agent from a non-browser client (HTTP 403) but serve the plain one.
-PLAIN_UA_HOSTS = {"www.bankofcanada.ca"}
-PLAIN_UA = "Mozilla/5.0 (compatible; terminal-ui)"
+HOST_UA = {"www.bankofcanada.ca": "Mozilla/5.0 (compatible; terminal-ui)", "www.eia.gov": C.PYTHON_UA}
 
 
 def _get(url, ua=C.BROWSER_UA, gnews=False):
     """One feed under its outbound policy (Google News: one query at a time, 2.5 s apart; composite/core/http.py)."""
-    if urllib.parse.urlsplit(url).netloc in PLAIN_UA_HOSTS:
-        ua = PLAIN_UA
+    ua = HOST_UA.get(urllib.parse.urlsplit(url).netloc, ua)
     return C.fetch(url, provider="google_news" if gnews else None, parse="bytes", timeout=_FEED_TIMEOUT, ua=ua)
 
 
