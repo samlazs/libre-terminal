@@ -2100,8 +2100,16 @@ window.__fcPromise = (async function (T) {
       if (window.Plotly && window.Plotly.Plots) {
         window.Plotly.Plots.resize = function (gd) { rsCalls++; return origPlotResize.call(window.Plotly.Plots, gd); };
       }
+      // An observer speaks only after the browser has drawn a frame, and virtual time can run past a frame that a slow
+      // computer has not drawn yet. Requests hold virtual time, so wait with them until a second observer has seen 0x0.
+      var rsHidden = false;
+      var rsProbe = new ResizeObserver(function (seen) { rsHidden = seen[seen.length - 1].contentRect.width === 0; });
+      rsProbe.observe(rsCard.node);
       rsStage.style.display = "none";
-      await new Promise(function (r) { setTimeout(r, 200); });
+      for (var rsTry = 0; !rsHidden && rsTry < 1000; rsTry++) await (await origFetch("/api/config", { cache: "no-store" })).text();
+      rsProbe.disconnect();
+      ok(rsHidden, "the browser reported the hidden card as 0x0");
+      await new Promise(function (r) { setTimeout(r, 200); });       // the card's own observer waits 120 ms
       var callsWhileHidden = rsCalls;
       rsStage.style.display = "";
       rsCard.check();
