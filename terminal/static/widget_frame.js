@@ -405,7 +405,7 @@
         var where = (T.S && T.S.cur ? T.S.cur.name + " › " + T.S.tabId + " › " : "") + (title.textContent || def.name) + " (" + def.widgetId + ")";
         var blob = new Blob([JSON.stringify({ ref: c.ref, where: where, detail: T.redact(c.detail).slice(0, 2000) })], { type: "application/json" });
         if (navigator.sendBeacon) navigator.sendBeacon("/api/clientlog", blob);
-      } catch (e) { /* reporting is best effort */ }
+      } catch (e) { }  // lt-allow: reporting is best effort
     }
     /** Says which source answered empty (P4: a blank copper curve read as a fault here, not "Yahoo has no copper curve"). */
     function noData() {

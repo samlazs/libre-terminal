@@ -373,12 +373,12 @@ window.T.layoutWorkspace = function (page, layouts) {
   function remember() {
     if (S.previewing) return;
     var v = S.cur ? { id: S.cur.id, tab: S.tabId } : null;
-    try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch (e) { /* private mode: keep it in memory */ }
+    try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch (e) { }  // lt-allow: private mode: S.lastSeen keeps it in memory
     S.lastSeen = v;
   }
   function lastSeen() {
     if (S.lastSeen !== undefined) return S.lastSeen;
-    try { var v = JSON.parse(localStorage.getItem(LAST_KEY) || "null"); if (v && v.id) return v; } catch (e) { /* ignore */ }
+    try { var v = JSON.parse(localStorage.getItem(LAST_KEY) || "null"); if (v && v.id) return v; } catch (e) { }  // lt-allow: unreadable: the saved state says where
     return S.state.last || null;
   }
 
