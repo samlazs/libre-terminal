@@ -96,7 +96,7 @@ def test_two_windows_mark():
             try:
                 gate.wait(0.3)
             except threading.BrokenBarrierError:
-                pass
+                pass  # lt-allow: the other window did not come: the test goes on alone
         return v
     svc.store.get_meta = slow
     done_first = threading.Event()

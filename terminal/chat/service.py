@@ -344,7 +344,7 @@ class ChatService(UnreadMixin):
                     with self._state_lock:
                         self._late_security = None
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
-            pass
+            pass  # lt-allow: tidying is tried again at the next unlock and at the end
 
     @staticmethod
     def _active(entry: dict) -> bool:

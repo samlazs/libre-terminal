@@ -318,7 +318,7 @@ class ChatStore:
             try:
                 (self.dir / name).unlink()
             except FileNotFoundError:
-                pass
+                pass  # lt-allow: already gone is what was asked
 
     def _drop_leftover(self, *names: str) -> None:
         """Remove files whose content is saved elsewhere; one that is in use now goes another time."""
@@ -326,7 +326,7 @@ class ChatStore:
             try:
                 self._drop(name)
             except OSError:
-                pass
+                pass  # lt-allow: a leftover in use goes at the next start
 
     def _read(self, name: str) -> bytes:
         """The file, asked again for a moment while another program (a virus scanner) keeps it closed to readers."""
@@ -344,11 +344,11 @@ class ChatStore:
         try:
             fd = os.open(self.dir, os.O_RDONLY)
         except OSError:
-            return
+            return  # lt-allow: a folder that cannot be synced is as safe as before
         try:
             os.fsync(fd)
         except OSError:
-            pass
+            pass  # lt-allow: a folder that cannot be synced is as safe as before
         finally:
             os.close(fd)
 
@@ -359,7 +359,7 @@ class ChatStore:
                 if time.time() - old.stat().st_mtime >= age:
                     old.unlink()
             except OSError:
-                pass
+                pass  # lt-allow: a leftover in use goes at the next start
 
     @staticmethod
     def _create_only(tmp: Path, path: Path) -> None:
@@ -444,7 +444,7 @@ class ChatStore:
         try:
             return self._mark(fmt, self._read(IDENTITY_DPAPI if fmt == "dpapi" else IDENTITY_NIP49))
         except FileNotFoundError:
-            return None
+            return None  # lt-allow: no file means no identity, a documented answer
 
     def identity_changed(self) -> bool:
         """True when another program saved an identity here since this one last opened or saved it."""
@@ -524,9 +524,9 @@ class ChatStore:
                 self._create_only(self.dir / name, self.dir / (f"{name}.kept" + (f"-{n}" if n > 1 else "")))
                 return
             except FileExistsError:
-                continue
+                continue  # lt-allow: the name is taken: the next one is tried
             except OSError:
-                return
+                return  # lt-allow: in use: the file stays where it is, never lost
 
     def load_identity(self, passphrase: str | None = None) -> bytes | None:
         """The stored secret key, None when there is none; ValueError when locked or the passphrase is wrong."""
@@ -646,7 +646,7 @@ class ChatStore:
                 try:
                     self._open_dpapi(self._read(ROOMS_DPAPI))
                 except ValueError:
-                    return
+                    return  # lt-allow: nothing opened, so nothing may be removed
             elif not self._opens(ROOMS_SEALED, sk):
                 own = next((n for n in (self._staged_name(sk), ROOMS_NEXT) if self._opens(n, sk)), None)
                 if own is None:
@@ -679,7 +679,7 @@ class ChatStore:
                 try:
                     return self._open_sealed(self._read(name), sk)
                 except FileNotFoundError:
-                    continue
+                    continue  # lt-allow: the next file is tried, and none opening raises
                 except ValueError:
                     continue
             raise ValueError("room secrets do not open")
@@ -693,7 +693,7 @@ class ChatStore:
         try:
             return self.read_room_secrets(sk)
         except (OSError, ValueError):
-            return None
+            return None  # lt-allow: None is the documented answer; the service then reports the rooms locked or unreadable
 
     # ------------------------------------------------------------------ settings
     def load_settings(self) -> dict:

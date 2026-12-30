@@ -231,7 +231,7 @@ def test_two_windows_create():
                 try:
                     gate.wait(0.5)
                 except threading.BrokenBarrierError:
-                    pass
+                    pass  # lt-allow: the other window did not come: the test goes on alone
                 return v
             s.store.identity_format = slow
 

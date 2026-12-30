@@ -92,7 +92,7 @@ class UnreadMixin:
             try:
                 tags = json.loads(r["tags_json"])
             except ValueError:
-                continue
+                continue  # lt-allow: a row without readable tags mentions nobody
             n += isinstance(tags, list) and any(isinstance(t, list) and len(t) >= 2 and t[0] == "p" and t[1] == me
                                                 for t in tags)
         return n
@@ -110,7 +110,7 @@ class UnreadMixin:
                 m = self._room_mentions(entry["id"])
                 return m, m
         except RuntimeError:
-            pass
+            pass  # lt-allow: the store is closed: the page is going away
         return 0, 0
 
     def _dm_unread(self) -> int:
