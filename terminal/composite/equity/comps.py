@@ -443,10 +443,36 @@ def multiple(field, raw, what=None):
     return C.banded(field, v, what) if field in C.BANDS else v
 
 
+def _forward_pe(m, ccy, sym):
+    raw = C.num(m.get("forward_pe"))
+    if raw is None:
+        return None, None
+    if raw <= 0:
+        return None, "Forward P/E not meaningful: expected earnings zero or negative"
+    major, scale = C.MINOR_UNITS.get(ccy, (ccy, 1))
+    reporting = m.get("currency")
+    if major and major == C.MINOR_UNITS.get(reporting, (reporting,))[0]:
+        return multiple("fwd_pe", raw, sym), None
+    # An ADR estimate may already be per receipt in the trading currency. Confirm
+    # that directly with the next fiscal year's estimate for this exact listing.
+    price = C.num(m.get("current_price"))
+    if sym and price and price > 0 and major:
+        def estimates():
+            return C.api(C.V5, "yfinance/estimates/earnings", provider="yfinance", symbol=sym)
+        rows = C._safe(lambda: C.cached(("forward_eps", sym), 900, estimates), missing="Yahoo forward EPS")
+        for r in rows or []:
+            if r.get("period") == "+1y" and r.get("currency") == major and (C.num(r.get("mean")) or 0) > 0:
+                return multiple("fwd_pe", price * scale / r["mean"], sym), None
+    return None, "Forward P/E left blank: expected earnings in the trading currency unverified"
+
+
 def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
     non-finite or outside its band is blank with a note naming `what` (the symbol)."""
     out = C._ev_figures(m, ccy, fx)
+    out["fwd_pe"], why = _forward_pe(m, ccy, what)
+    if why:
+        out["note"] = ". ".join(filter(None, (out["note"], why)))
     book, pb, roe = (C.num(m.get(k)) for k in ("book_value", "price_to_book", "return_on_equity"))
     out["roe"] = roe
     reason = None
@@ -606,6 +632,10 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
             continue
         bank = is_bank((prof.get(s) or {}).get("industry"))
         ccy = q.get("currency")
+        if ccy and (ccy in C.MINOR_UNITS or ccy != m.get("currency")) and not m.get("current_price"):
+            quote = C._first("equity/price/quote", s, provider="yfinance")
+            if quote.get("currency") == ccy:
+                m = dict(m, current_price=quote.get("last_price"))
         e = C._ev_parts(m, ccy, fx, s, bank=bank)         # EV rebuilt in one currency (ADRs, dollar reporters listed abroad)
         reporting = m.get("currency")
         if not ccy or not reporting:
@@ -616,7 +646,7 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         rows.append({
             "name": name, "symbol": s, "currency": ccy, "report_currency": reporting,
             "mcap_usd": e["mcap_usd"], "ev_usd": e["ev_usd"],
-            "pe": multiple("pe", m.get("pe_ratio"), s), "fwd_pe": (fpe := multiple("fwd_pe", m.get("forward_pe"), s)),
+            "pe": multiple("pe", m.get("pe_ratio"), s), "fwd_pe": (fpe := e["fwd_pe"]),
             "peg": peg(fpe, m.get("earnings_growth"), s),
             "ev_ebitda": e["ev_ebitda"], "ev_sales": e["ev_sales"], "pb": e["pb"],
             "gross_margin": m.get("gross_margin"), "ebitda_margin": m.get("ebitda_margin"), "op_margin": m.get("operating_margin"), "net_margin": m.get("profit_margin"),

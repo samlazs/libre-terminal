@@ -286,11 +286,12 @@ def snapshot(symbol="AAPL", **_):
             cut = desc[:560].rfind(". ")
             desc = desc[:cut + 1] if cut > 200 else desc[:560] + "…"
         dy = C.num(m.get("dividend_yield"))
+        m = dict(m, current_price=last)
         try:                                               # EV rebuilt in the trading currency (see _ev_parts)
-            e_ = C._ev_parts(m, ccy, C._usd_rates({ccy, m.get("currency")} - {None}))
+            e_ = C._ev_parts(m, ccy, C._usd_rates({ccy, m.get("currency")} - {None}), sym)
         except C.CompositeError:
             e_ = C._ev_parts(dict(m, currency=None), ccy, {})
-        m = dict(m, enterprise_value=e_["ev_q"], enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"], return_on_equity=e_["roe"])
+        m = dict(m, forward_pe=e_["fwd_pe"], enterprise_value=e_["ev_q"], enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"], return_on_equity=e_["roe"])
         bank = C.is_bank(p.get("industry_category"))
         lo, hi = q.get("year_low"), q.get("year_high")
         e_date, e_end = C._date_span(cal.get("earnings_date"))

@@ -271,4 +271,15 @@ for ticker, close, payments, yld in (("NWG.L", 602.2, (23, 12), 5.81), ("FSR.JO"
         C._sym_hist_save(ticker, "1d", "2025-12-31", h[ticker], h.divs.get(ticker))
         check(C._sym_hist_load(ticker, "1d") is None, "never persist incomplete cash")
 
+
+teva = dict(currency="USD", forward_pe=47.4)
+check(C._ev_parts(teva, "ILA", {})["fwd_pe"] is None, "unverified forward EPS currency")
+check(C._ev_parts(dict(teva, forward_pe=-.4), "USD", {})["fwd_pe"] is None, "loss is not a multiple")
+check(C._ev_parts(teva, "USD", {})["fwd_pe"] == 47.4, "same-currency control")
+
+
+with patch.object(C, "api", return_value=[dict(period="+1y", currency="USD", mean=4.92581)]):
+    check(round(C._ev_parts(dict(currency="GBP", current_price=49.26, forward_pe=10), "USD", {}, "GSK")["fwd_pe"], 1)
+          == 10, "ADR earnings per receipt named in dollars")
+
 done("number_rules")
