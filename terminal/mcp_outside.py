@@ -496,7 +496,7 @@ def _company_brief(args: dict, port: int | None) -> dict:
                        "currency": size.get("currency") or size_ans.get("currency"), **_dated(size_ans)}
         for k, said in (("market_cap", r"Market cap\b.*left blank"), ("enterprise_value", r"(Market cap and )?enterprise value left blank")):
             if out["size"][k] is None:
-                miss(f"size.{k}", _said(size_ans, said) or "The source gives no value.")
+                miss(f"size.{k}", _said(size_ans, said) or (_about_ev(me) if k == "enterprise_value" else "") or "The source gives no value.")
 
     income, cash = use("income"), use("cash")
     if income is not None:
@@ -527,7 +527,9 @@ def _nothing(sym: str, got: dict, heard: dict) -> M.QueryError:
     """The error for a brief without a single figure: what refused, or that no source knows the company."""
     why = next((e for _ans, e in got.values() if isinstance(e, M.QueryError) and e.kind not in ("not_covered", "input")), None)
     part = next((n for n in heard if n.startswith("Partial answer")), "")
-    if why is not None or part:
+    size = got["size"][0]
+    known = size is not None and size.get("status") in (None, "ok") and not size.get("stale")     # answered in full, and holds nothing:
+    if (why is not None or part) and not known:                 # then a price that failed is no passing trouble of the source
         return M.QueryError(why.status if why else 502, why.kind if why else "upstream",
                             f"No figures for {sym}: {why.message if why else part + '.'}")
     return M.QueryError(404, "not_covered", f"The terminal's sources have no figures for {sym}. It may be delisted, or the ticker may need its "

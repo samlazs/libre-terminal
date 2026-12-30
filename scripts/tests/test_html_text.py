@@ -46,6 +46,18 @@ CASES = {
     'order': '<div><div style="display:none">a</div>OK',
     'fs': '<i style="font-size:0.5em">OK</i>',
     'op2': '<i style="opacity:0.9">OK</i>',
+    'size_own': '<div style="font-size:0">HID<div>HID<span style="font-size:9pt">OK</span>HID</div></div>',
+    'size_share': '<div style="font-size:0"><i style="font-size:2em">HID</i></div>OK',
+    'size_class': '<style>.z{font-size:0}.t{font-size:10pt}</style><div class=z>HID<p class=t>OK</p>HID</div>',
+    'size_short': '<i style="font:0/0 a">HID</i><i style="font:bold 9pt/12pt Times">OK</i>',
+    'size_font': '<div style="font-size:0">HID<font size=2>OK</font></div>',
+    'size_cut': '<p><b style="font-size:0">x</p>HID</b>OK',
+    'size_table': '<!DOCTYPE html><div style="font-size:0"><table><td>HID</table></div>OK',
+    'size_table_old': '<div style="font-size:0">HID<table><td>OK</table></div>',
+    'seen_again': '<div style="visibility:hidden">HID<i style="visibility:visible">OK</i>HID</div>',
+    'must': '<i style="display:none!important;display:inline">HID</i>OK',
+    'none_inside': '<div style="display:none"><i style="font-size:9pt;visibility:visible;display:block">HID</i></div>OK',
+    'zeros': '<i style="opacity:.00;">HID</i><i style="font-size:+0.0em">HID</i><i style="opacity:0.05">OK</i>',
 }
 for name, page in CASES.items():
     text = html_to_text(page)
@@ -85,6 +97,9 @@ BROKEN = {
     'nl': lambda n: '\n' * (2000000 // n),
     'pp': lambda n: '<p>' * (500000 // n),
     'cls': lambda n: '<i class="' + 'a ' * (1000000 // n) + '">',
+    'fonts': lambda n: '<i style="font:' + ' ' * (1000000 // n) + 'x">',
+    'fonts2': lambda n: '<i style="' + 'font:0 a;' * (200000 // n) + '">',
+    'fonts3': lambda n: '<div style="font-size:0"><p><b style="font-size:0">' * (40000 // n) + '</p>' * (40000 // n),
 }
 
 

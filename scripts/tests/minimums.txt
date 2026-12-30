@@ -102,7 +102,7 @@ test_harness 57 57 57
 test_health 90 90 90
 test_health_sources 16 16 16
 test_heatmap 32 32 32
-test_html_text 67 67 67
+test_html_text 82 82 82
 test_http 71 71 71
 test_imf_fiscal 65 65 65
 test_insiders 137 137 137
@@ -124,7 +124,7 @@ test_mcp_cli_life 33 33 33
 test_mcp_cli_outside 305 305 305
 test_mcp_cli_protocol 66 66 66
 test_mcp_cli_safe 153 153 153
-test_mcp_cli_truth 69 69 69
+test_mcp_cli_truth 72 72 72
 test_mct 82 82 82
 test_medium 37 37 37
 test_multpl 114 114 114

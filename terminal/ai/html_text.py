@@ -31,11 +31,9 @@ _ATTR = re.compile(r"[\s/]*(?:(>)|([^\s/>][^\s/>=]*)(\s*=\s*)?)")
 _BARE = re.compile(r"[^\s>]*")
 _COMMENT_END = re.compile(r"--!?>")
 _SHORT = re.compile(r"</?[A-Za-z][^<>]{0,2000}>")
-_ZERO = r"(?:0+(?:\.0*)?|\.0+)"
 _CSS_COMMENT, _CSS_ESCAPE = re.compile(r"/\*.*?(?:\*/|\Z)", re.S), re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|(.))", re.S)
-_HIDES = re.compile(r"(?:^|[;{\s])(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|mso-hide\s*:\s*all|content-visibility\s*:\s*hidden"
-                    r"|font-size\s*:\s*" + _ZERO + r"(?:[a-z]{2,4}|%)?\s*(?:!|;|\Z)|opacity\s*:\s*" + _ZERO + r"%?\s*(?:!|;|\Z)"
-                    r"|(?:text-indent|left|top)\s*:\s*-\s*\d{4,})", re.I)
+_FAR = re.compile(r"-\s*\d{4,}")
+_GIVEN = re.compile(r"[\d.]+(?:px|pt|pc|cm|mm|in|q|rem|vw|vh)|(?:x{1,3}-)?(?:small|large)|medium")     # a font size of its own, not a share of the one around
 _SELECTOR = re.compile(r"([a-z][a-z0-9:-]*)?([.#][\w-]+)?", re.I)
 
 
@@ -46,25 +44,53 @@ def _css(text: str) -> str:
     return _CSS_ESCAPE.sub(char, _CSS_COMMENT.sub("", text))
 
 
-def _hides(style: str) -> bool:
-    """Do these declarations hide the element? The last word on display counts: "display:none; display:block" shows it."""
-    style = _css(style)
-    if not _HIDES.search(style):
-        return False
-    shown = re.findall(r"(?:^|;)\s*display\s*:\s*([a-z-]+)", style, re.I)
-    rest = re.sub(r"(?:^|(?<=;))\s*display\s*:[^;]*", "", style, flags=re.I)
-    return bool(shown and shown[-1].lower() == "none") or bool(_HIDES.search(rest))
+_NOTHING = (False, None, None)
 
 
-def _sheet(css: str, hidden: set) -> None:
-    """What the rules of one <style> hide, by the last part of a plain selector: tag, .class, #id or tag.class. Rules inside
+def _zero(value: str) -> bool:
+    number = value.rstrip("abcdefghijklmnopqrstuvwxyz%")
+    return "0" in number and not number.strip("+-0.")
+
+
+def _effect(style: str) -> tuple:
+    """What these declarations do to the element: (hidden with all it holds, text of no size, text not visible). The last two are
+    handed down until an element inside sets its own: True, False, or None when nothing is said."""
+    if ":" not in style:
+        return _NOTHING
+    said: dict = {}
+    for line in _css(style).lower().split(";"):
+        name, _colon, value = line.partition(":")
+        name, value, must = name.strip(), value.split("!", 1)[0].strip(), "!" in value and "important" in value
+        if must or not said.get(name, ("", False))[1]:              # the last word counts, an !important one before the others
+            said[name] = value, must
+    get = lambda name: said[name][0] if name in said else ""  # noqa: E731
+    gone = (get("display") == "none" or get("mso-hide") == "all" or get("content-visibility") == "hidden" or _zero(get("opacity"))
+            or any(_FAR.match(get(k)) for k in ("text-indent", "left", "top")))
+    tiny = None
+    for name, value in ((k, v[0]) for k, v in said.items() if k in ("font", "font-size")):
+        for word in value.replace("/", " / ").split()[:12]:
+            if _zero(word) or _GIVEN.fullmatch(word):
+                tiny = _zero(word)
+                break
+    seen = get("visibility")
+    return gone, tiny, None if seen not in ("hidden", "collapse", "visible") else seen != "visible"
+
+
+def _merge(first: tuple, then: tuple) -> tuple:
+    return first[0] or then[0], first[1] if then[1] is None else then[1], first[2] if then[2] is None else then[2]
+
+
+def _sheet(css: str, rules: dict) -> None:
+    """What the rules of one <style> do, by the last part of a plain selector: tag, .class, #id or tag.class. Rules inside
     @media and the like say what another device shows: left out."""
     css, i, depth, rule = _css(css), 0, 0, []
     for m in re.finditer(r"[{}]", css):
         head, i = css[i:m.start()], m.end()
         if m.group() == "}":
-            if depth == 1 and rule and _hides(head):
-                hidden.update(rule)
+            does = _effect(head) if depth == 1 and rule else _NOTHING
+            if does != _NOTHING:
+                for name in rule:
+                    rules[name] = _merge(rules.get(name, _NOTHING), does)
             depth = max(0, depth - 1)
         else:
             depth += 1
@@ -101,7 +127,7 @@ def _tag(s: str, i: int):
                 bare = _BARE.match(s, at)
                 value, at = bare.group(), bare.end()
         key = m.group(2).lower()
-        if key in ("style", "hidden", "class", "id"):              # the first one counts, as in a browser
+        if key in ("style", "hidden", "class", "id", "size"):              # the first one counts, as in a browser
             attrs.setdefault(key, html.unescape(value))
 
 
@@ -110,28 +136,36 @@ class _Open:
 
     def __init__(self):
         self.stack, self.where, self.hidden = [], {}, 0
+        self.tiny = self.unseen = False     # handed down from the elements around: text of no size, text not visible
         self.again: dict = {}               # a hidden <b> cut off by the end of its block goes on after it, until </b>: {name: [depth]}
 
     def last(self, name: str) -> int:
         at = self.where.get(name)
         return at[-1] if at else -1
 
-    def push(self, name: str, hides: bool) -> None:
+    @property
+    def shows(self) -> bool:
+        return not (self.hidden or self.tiny or self.unseen)
+
+    def push(self, name: str, does: tuple) -> None:
+        hides, tiny, unseen = does
         kinds = (name,) + (("*scope",) if name in _SCOPE else ()) + (("*block",) if name in _BLOCK else ())
         for k in kinds:
             self.where.setdefault(k, []).append(len(self.stack))
-        self.stack.append((kinds, hides))
+        self.stack.append((kinds, hides, bool(hides or tiny or unseen), self.tiny, self.unseen))
         self.hidden += hides
+        self.tiny = self.tiny if tiny is None else tiny
+        self.unseen = self.unseen if unseen is None else unseen
 
     def cut(self, at: int, own: bool = False) -> None:
         """Close everything from `at` on. own: the element at `at` by its own end tag."""
         while len(self.stack) > at:
-            kinds, hides = self.stack.pop()
+            kinds, hides, any_way, self.tiny, self.unseen = self.stack.pop()
             depth = len(self.stack)
             for k in kinds:
                 self.where[k].pop()
             self.hidden -= hides
-            if hides and kinds[0] in _AGAIN and not (own and depth == at):
+            if any_way and kinds[0] in _AGAIN and not (own and depth == at):
                 self.again.setdefault(kinds[0], []).append(depth)
                 self.hidden += 1
             elif kinds[0] in _SCOPE:                    # nothing goes on out of a table cell
@@ -171,8 +205,8 @@ def _raw_end(s: str, name: str, i: int, ends: dict) -> int:
     return m.start() if m else len(s)
 
 
-def _hiding_styles(s: str) -> set:
-    hidden: set = set()
+def _styles(s: str) -> dict:
+    rules: dict = {}
     i, ends = 0, {}
     start = re.compile(r"<style(?=[\s/>])", re.I)
     while m := start.search(s, i):
@@ -180,28 +214,29 @@ def _hiding_styles(s: str) -> set:
         if i < 0:
             break
         stop = _raw_end(s, "style", i, ends)
-        _sheet(s[i + 1:stop], hidden)
+        _sheet(s[i + 1:stop], rules)
         i = stop
-    return hidden
+    return rules
 
 
 def visible(raw: str, markdown: bool = False):
     """Pieces of the page's visible text, a line break or a space where a tag stood. markdown: text that only holds some tags; a
     "<" that starts none ("below <NAV") is text there, and lines stay as they are."""
     s, i, size, ends, tree = raw, 0, len(raw), {}, _Open()
-    sheet = _hiding_styles(s)
+    sheet = _styles(s)
+    old = not re.search(r"(?i)<!doctype\s+html", s[:4000])              # without a doctype a table starts with a font size of its own
     while i < size:
         j = s.find("<", i)
         if j < 0:
             j = size
-        if j > i and not tree.hidden:
+        if j > i and tree.shows:
             yield s[i:j]
         if j >= size:
             return
         if not (_SHORT if markdown else _NAME).match(s, j):
             after = s[j + 1:j + 2] if not markdown or s.startswith("<!--", j) else ""
             if after not in ("!", "?", "/"):                                    # "< 5%"
-                if not tree.hidden:
+                if tree.shows:
                     yield "<"
                 i = j + 1
                 continue
@@ -224,17 +259,22 @@ def visible(raw: str, markdown: bool = False):
             tree.close(name)
             continue
         tree.begin(name)
-        words = ["." + c for c in attrs.get("class", "").lower().split()] + (["#" + attrs["id"].strip().lower()] if attrs.get("id") else [])
-        hides = name in _DROP or "hidden" in attrs or _hides(attrs.get("style", "")) or \
-            (bool(sheet) and any(w in sheet for w in [name, *words, *(name + w for w in words)]))
+        does = (name in _DROP or "hidden" in attrs, False if (name == "table" and old) or attrs.get("size") and name == "font" else None, None)
+        if sheet:
+            words = ["." + c for c in attrs.get("class", "").lower().split()] + (["#" + attrs["id"].strip().lower()] if attrs.get("id") else [])
+            for w in (name, *words, *(name + w for w in words)):
+                if w in sheet:
+                    does = _merge(does, sheet[w])
+        if "style" in attrs:
+            does = _merge(does, _effect(attrs["style"]))
         if name in _RAW:
             stop = _raw_end(s, name, i, ends)
-            if not hides and not tree.hidden:
+            if not does[0] and tree.shows:
                 yield s[i:stop]
             i = stop
             continue
         if name not in _VOID and not (s[i - 2:i] == "/>" and (name == "svg" or name.startswith("ix:"))):
-            tree.push(name, hides)
+            tree.push(name, does)
 
 
 def html_to_text(raw: str) -> str:

@@ -86,6 +86,10 @@ err, br, why = brief("RIVN", comps={"results": [dict(full, symbol="RIVN", curren
 check(why["multiples.company: pe"].startswith("P/E for RIVN left blank: earnings") and why["multiples.company: rev_growth"] == "The source gives no value."
       and why["multiples.company: ev_ebitda, ev_sales"].startswith("EV and P/B left out") and "P/E for LCID" in why["multiples.peer_median: pe"],
       f"a loss, a missing figure and a missing exchange rate keep their own reasons ({why})")
+NO_RATE = "EV and P/B left out: reported in TWD, no exchange rate"
+err, br, why = brief("TSM", snapshot={"results": [{"symbol": "TSM", "market_cap": 9e11, "enterprise_value": None, "currency": "USD"}]},
+                     comps={"results": [dict(full, symbol="TSM", currency="USD", note=NO_RATE + "; same industry", **blank), dict(full, symbol="P"), dict(full, _stat="median")]})
+check(why["size.enterprise_value"] == NO_RATE, f"a blank enterprise value: the reason of the peer table when the size block has none ({why})")
 err, br, why = brief("ANY", comps={"results": [dict(full, symbol="ANY", currency="USD", pe=None, note="same industry"), dict(full, symbol="P"), dict(full, _stat="median")]})
 check(why["multiples.company: pe"] == "The source gives no value.", "a note about something else is no reason")
 
@@ -107,6 +111,10 @@ empty = dict(snapshot={"results": [{"symbol": "SIVB"}], "currency": None}, board
 err, ans, _w = brief("SIVB", **empty)
 check(err and ans["error"]["kind"] == "not_covered" and "delisted" in ans["error"]["message"], f"a delisted company: an error, not an empty brief ({ans})")
 err, ans, _w = brief("SIVB", **dict(empty, board=None))
+check(err and ans["error"]["kind"] == "not_covered" and "Yahoo refused" not in ans["error"]["message"], f"no price for a company its source answers for with nothing: not a passing trouble ({ans})")
+err, ans, _w = brief("SIVB", **dict(empty, board=None, snapshot=dict(empty["snapshot"], status="partial", notes=["Partial answer: no data from Yahoo Finance profile"])))
+check(err and ans["error"]["kind"] == "upstream", f"half an answer says nothing about the company ({ans})")
+err, ans, _w = brief("SIVB", **dict(empty, board=None, snapshot=None))
 check(err and ans["error"]["kind"] == "upstream" and "Yahoo refused" in ans["error"]["message"], f"a source that refused is not taken for one without data ({ans})")
 
 # ---- SEC search: foreign companies, and one document that fails
