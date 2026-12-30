@@ -5,6 +5,7 @@ from unittest.mock import patch
 from _common import check, done
 import composite as C
 import valuation as V
+import run_backend as backend
 from composite.equity import statement_fx
 
 
@@ -111,5 +112,16 @@ with patch.object(C, "_today", return_value=day), patch.object(C, "history", ret
     fx = C._usd_rates(["IDR", "JPY", "EUR", "GBx", "CAD", "DKK"])
     check(abs(fx["IDR"] - 1.0662/19694.42) < 1e-12 and fx["JPY"] == 1/161.83, "precise inverse")
     check(fx["EUR"] == 1.0711 and abs(fx["GBx"]-.012782)<1e-9 and "CAD" not in fx and "DKK" not in fx, "direct and stale")
+
+
+
+def fund(pe, pb, ps, cf):
+    return backend.fund_multiples(dict(price_to_earnings=pe, price_to_book=pb, price_to_sales=ps, price_to_cashflow=cf))
+
+
+check(list(fund(.1, 1.25, 1.43, .2).values()) == [10, .8, .7, 5], "deep value yield row")
+check(list(fund(24.7, 5.3, .8, None).values()) == [24.7, 5.3, .8, None], "Vanguard in multiples")
+check(list(fund(1/24.7, 1/5.3, 0, float("inf")).values()) == [24.7, 5.3, None, None], "Vanguard yields")
+check(fund(None, .8, .5, .2)["price_to_book"] is None, "no P/E, no inference")
 
 done("number_rules")

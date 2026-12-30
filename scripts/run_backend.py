@@ -1033,14 +1033,18 @@ FUND_MULTIPLES = ("price_to_earnings", "price_to_book", "price_to_sales", "price
 def fund_multiples(row: dict) -> dict:
     """Yahoo's fund holdings statistics carry the portfolio "Price/Earnings", "Price/Book", "Price/Sales" and
     "Price/Cashflow" as yields (earnings / price): VFIAX 0.0426, 0.1959, 0.2818, 0.0611 (2026-11-18), i.e. P/E 23.5,
-    P/B 5.1, P/S 3.5, P/CF 16.4 for the S&P 500, the figures Yahoo's own fund page shows. A yield above 0 and below 1
-    becomes the multiple 1/x; a value of 1 or more is already a multiple and is kept; zero or negative (no earnings)
-    has no meaningful multiple and is blanked (review A2)."""
+    P/B 5.1, P/S 3.5, P/CF 16.4. P/E determines the convention for the entire row."""
+    def positive(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+
     out = dict(row)
+    pe = row.get("price_to_earnings")
     for k in FUND_MULTIPLES:
-        v = out.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
-            out[k] = None if v <= 0 else (round(1 / v, 2) if v < 1 else v)
+        if k in row:
+            v = row[k]
+            out[k] = (round(1 / v, 2) if pe < 1 else v) if positive(pe) and positive(v) else None
+    if not positive(pe) and any(positive(row.get(k)) for k in FUND_MULTIPLES):
+        out["valuation_note"] = "Fund multiples unavailable: no positive P/E to identify the units."
     return out
 
 
