@@ -282,4 +282,15 @@ with patch.object(C, "api", return_value=[dict(period="+1y", currency="USD", mea
     check(round(C._ev_parts(dict(currency="GBP", current_price=49.26, forward_pe=10), "USD", {}, "GSK")["fwd_pe"], 1)
           == 10, "ADR earnings per receipt named in dollars")
 
+
+avgo = [dict(period_ending=d, diluted_eps=eps, weighted_average_diluted_shares_out=n, net_income=100)
+        for d, eps, n in [("2024-02-04", 4.20, 460), ("2024-05-05", 4.42, 460),
+                          ("2024-08-04", -.40, 4650), ("2024-11-03", .90, 4650)]]
+fields = ["diluted_eps", "weighted_average_diluted_shares_out", "net_income"]
+mixed = F._combine([(r, 1) for r in avgo], avgo, fields)
+check([mixed[k] for k in fields] == [None, None, 400], "no mixed split basis")
+with patch.object(V, "_splits", return_value=[("2024-07-12", 10)]):
+    adjusted = F._combine([(r, 1) for r in avgo], avgo, fields, symbol="AVGO")
+    check(round(adjusted["diluted_eps"], 3) == 1.362 and adjusted[fields[1]] == 4625, "AVGO split once")
+
 done("number_rules")
