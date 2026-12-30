@@ -214,15 +214,16 @@ def warm(force: bool = False, when_up: bool = False):
         _warm_state["waiting"] = when_up
 
     def run():
+        up = True
         if when_up:
-            _wait_for_v5(gen)
+            up = _wait_for_v5(gen)
             with _warm_lock:
                 if gen != _warm_gen:
                     return
                 _warm_state["waiting"] = False
         landing_jobs = (
             ("overview_boards", _warm_overview_boards),
-            ("tv_chart", lambda: _warm_tv_chart("^GSPC")),
+            ("tv_chart", lambda: up and _warm_tv_chart("^GSPC")),     # only the data service draws it; its port may belong to another program
             ("market_news", _warm_market_news),
             ("global_yields", _warm_global_yields),
         )
@@ -240,7 +241,7 @@ def warm(force: bool = False, when_up: bool = False):
         bg_jobs = (
             ("global_indices", _warm_global_indices),
             ("rates_extra", _warm_rates_extra),
-            ("tv_chart_aapl", lambda: _warm_tv_chart("AAPL")),
+            ("tv_chart_aapl", lambda: up and _warm_tv_chart("AAPL")),
             ("geo_energy", _warm_geo_energy),
         )
         try:

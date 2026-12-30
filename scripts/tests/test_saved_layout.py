@@ -131,7 +131,7 @@ check(shown == "bundled" and same and not saves and "The dashboards are still be
 
 def put(state, name):
     """One save as an open page sends it, whatever this server remembers."""
-    req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/state", json.dumps(state).encode(), {"Content-Type": "application/json", "X-Dashboards": name}, method="PUT")
+    req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/state", json.dumps(state).encode(), {"Content-Type": "application/json", **({"X-Dashboards": name} if name else {})}, method="PUT")
     try:
         with urllib.request.urlopen(req) as r:
             return r.status
@@ -147,7 +147,7 @@ for again in (False, True):
         server._dashboards.__init__(*args)                      # the page server was started anew and has served nothing yet
     before = server.STATE_FILE.read_bytes()
     now = json.loads(before)
-    check([put({**now, **ROWS}, name) for name in ("earlier", "bundled", "missing")] == [400] * 3 and server.STATE_FILE.read_bytes() == before,
+    check([put({**now, **ROWS}, name) for name in ("earlier", "bundled", "missing", None)] == [400] * 4 and server.STATE_FILE.read_bytes() == before,
           f"two tabs{', new page server' if again else ''}: a card changed on another set than the built one is refused, the file is untouched")
     check(put({**now, "private": {**now["private"], "notes": {"AAPL": "x"}}}, "earlier") == 200, "a note from there is saved")
     check(put({**json.loads(server.STATE_FILE.read_bytes()), **ROWS}, "built") == 200, "and so is the card from the built set")

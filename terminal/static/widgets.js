@@ -2433,11 +2433,11 @@
     var name = item.title || item.name || String(item.widgetId || "Card").replace(/_(obb|custom_obb)$/, "").replace(/_/g, " ").replace(/^\w/, function (c) { return c.toUpperCase(); });
     var node = el("div", { class: "w" });
     if (item.uid) node.dataset.uid = String(item.uid);
+    var apart = down && (backend.service === "blocked" || backend.service === "moved");         // the banner says what to do
     var head = el("div", { class: "w-head" }, [el("span", { class: "w-title", title: name }, name), el("span", { class: "w-sub" }, down && !apart ? "waiting for the data backend" : ""),
       el("div", { class: "w-tools" }, el("button", { class: "icon-btn", type: "button", title: "Remove from dashboard", onclick: onRemove }, "✕"))]);
     node.appendChild(head);
     var stopped = down && (backend.service === "stopped" || backend.service === "not started");
-    var apart = down && (backend.service === "blocked" || backend.service === "moved");         // the banner says what to do
     var msg = (!backend && item.backend === "v4")
       ? el("div", { class: "msg center" }, [el("span", null, "This card uses the optional legacy V4 backend."), el("div", { class: "hint" }, "Start with Start.cmd --with-v4 (after Install.cmd --with-v4), or remove the card with ✕.")])
       : apart

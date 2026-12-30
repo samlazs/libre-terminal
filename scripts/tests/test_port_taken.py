@@ -89,7 +89,7 @@ port = other.server_address[1]
 httpd = browser_server(Srv, Handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 COMMAND = f"Start.cmd --v5-port {port + 100}"
-COMING = re.compile(r"starting|restarting|load by themselves|loads? by itself|appear automatically|as soon as|Warming|Preparing", re.I)
+COMING = re.compile(r"starting|restarting|load by themselves|loads? by itself|appear automatically|as soon as|waiting for the data|Warming|Preparing", re.I)
 config = dict(server.CONFIG, backends=[dict(b, url=f"http://127.0.0.1:{port}") if b["id"] == "v5" else b for b in server.CONFIG["backends"]])
 
 
@@ -127,7 +127,7 @@ with patch.object(server, "V5_PORT", str(port)), patch.object(server, "CONFIG", 
     for when, s in (("at once", first), ("after 12 s", later)):
         check(f"port {port} is used by another program" in s["banner"] and s["command"] == COMMAND, f"{when}: the banner names the cause and the command ({s['banner']})")
         check(not COMING.search(s["banner"] + s["warm"] + s["side"]) and s["service"] == "blocked" and "port in use" in s["side"], f"{when}: nothing says that data is coming ({s['banner']} | {s['warm']} | {s['side']})")
-        check(not re.search(r"backend is starting|data service is starting", s["cards"]), f"{when}: no card says so either")
+        check(not re.search(r"backend is starting|data service is starting|waiting for the data", s["cards"]), f"{when}: no card says so either")
     check(freed["service"] == "running" and freed["up"] is True and "cannot start" not in freed["banner"], f"the page goes on by itself when the data service was started after all ({freed})")
     first, later, moved = seen(start_elsewhere)
     check(not asked and moved["service"] == "moved" and "Reload the page" in moved["banner"] and "cannot start" not in moved["banner"], f"started on another port: the page says to reload it, and the other program was asked nothing ({asked[:3]}, {moved['banner']})")

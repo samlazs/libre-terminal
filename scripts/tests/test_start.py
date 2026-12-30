@@ -376,7 +376,7 @@ with all_of(warming(fail=("market_news",))), patch.object(W, "_v5_up", lambda: u
             (RUN / "v5.json").unlink()
         with patch.object(W, "NOT_STARTED_S", 0.3):
             W.warm(when_up=True)
-            check(until(lambda: W.warm_status()["phase"] == "ready", 4) and len(ran) == 8, f"a data service that {what} is not waited for")
+            check(until(lambda: W.warm_status()["phase"] == "ready", 4) and len(ran) == 6 and "tv_chart" not in ran, f"a data service that {what} is not waited for, nor asked for a chart ({ran})")
     W._reset_warm_state()
 
 # ---------------------------------------------------------------- the launcher: the page first

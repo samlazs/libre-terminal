@@ -21,7 +21,7 @@ assert file.is_relative_to(TMP_LOCAL)
 
 def request(data=None, base="", operation="a", action="save", path="/api/state", delta=False):
     c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=6)
-    headers = {"Content-Type": "application/json", "X-State-Base": base, "X-State-Op": operation, "X-State-Action": action}
+    headers = {"Content-Type": "application/json", "X-State-Base": base, "X-State-Op": operation, "X-State-Action": action, "X-Dashboards": "built"}
     if delta:
         headers["X-State-Delta"] = "1"
     c.request("PUT" if data is not None else "GET", path, json.dumps(data) if data is not None else None, headers)
