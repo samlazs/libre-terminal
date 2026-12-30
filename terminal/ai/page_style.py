@@ -60,8 +60,6 @@ _OFFSETS = frozenset("left top right bottom inset inset-inline inset-block inset
 _MARGINS = frozenset("margin margin-left margin-top margin-right margin-bottom margin-inline margin-block margin-inline-start margin-block-start text-indent".split())
 _PADS = frozenset("padding padding-left padding-top padding-right padding-inline padding-block padding-inline-start padding-inline-end padding-block-start "
                   "border-left-width border-top-width".split())
-_SIDES = ("margin", "margin-left", "margin-right", "margin-inline", "margin-inline-start", "padding", "padding-left", "padding-right", "padding-inline",
-          "padding-inline-start", "padding-inline-end")
 _BOX = ("width", "height", "max-width", "max-height", "inline-size", "block-size", "max-inline-size", "max-block-size", "line-height")
 _WORDS = frozenset("display visibility position overflow overflow-x overflow-y content-visibility contain float -webkit-text-security".split())    # never a function
 _TURNS = ("transform", "-webkit-transform", "-ms-transform")
@@ -287,7 +285,9 @@ class Look(NamedTuple):
     scale: float = 1.0
     at: tuple = (0.0, 0.0, False)   # px it is moved right and down; from where it would stand anyway?
     placed: bool = False            # it stands where its style says, over whatever is there
-    apart: bool = False             # it does not stand in the line of the words before and after it
+    apart: bool = False             # it does not stand in the line of the words before it
+    ends: bool = False              # nor in that of the words after it
+    flows: bool = False             # its style puts it in the line, whatever tag it is
     small: bool = False             # a box no picture can be seen in
     scope: int = 0                  # the variables that hold in it
 
@@ -386,6 +386,20 @@ def _ground(props: dict):
     return colour(ground) if ground and ground not in _SHARES and ground not in ("initial", "currentcolor") else None
 
 
+def _room(props: dict) -> tuple:
+    """(is there room to the left of it, to the right)? A later letter of the same word may follow a side without room."""
+    left = right = False
+    for k in ("margin", "padding"):
+        around, along = props.get(k, "").split(), props.get(k + "-inline", "").split()
+        at_right = around[1:2] or around[:1]
+        for words, side in ((around[3:4] or at_right, "left"), (at_right, "right"), (along[:1], "left"), (along[1:2] or along[:1], "right"),
+                            ([props.get(k + "-left", "")], "left"), ([props.get(k + "-right", "")], "right"),
+                            ([props.get(k + "-inline-start", "")], "left"), ([props.get(k + "-inline-end", "")], "right")):
+            if any((px := _px(w)) and abs(px) > 1 for w in words):
+                left, right = left or side == "left", right or side == "right"
+    return left, right
+
+
 def look(props: dict, scope: int = 0) -> Look:
     """The effect of {property: value}."""
     get = props.get
@@ -404,11 +418,13 @@ def look(props: dict, scope: int = 0) -> Look:
     ink = fill and fill not in _SHARES and colour(fill) or ink
     if "text" in (get("background-clip"), get("-webkit-background-clip")):      # the letters are cut out of the background
         ink = UNKNOWN
-    sides = any((px := _px(w)) and abs(px) > 1 for k in _SIDES for w in get(k, "").split())
+    left, right = _room(props)
+    shown = get("display", "")
+    alone = shown not in ("", "inline", "contents", *_INITIAL) or get("position") in ("absolute", "fixed") or get("float", "none") not in _INITIAL
     return Look(get("display") == "none" or get("content-visibility") == "hidden" or get("-webkit-text-security", "none") not in _INITIAL or _clipped(props) or _outside(props),
                 False, size, None if not seen or seen in _INITIAL else seen in ("hidden", "collapse"), ink, _ground(props), alpha, _shrunk(props), _moved(props),
                 get("position") in ("absolute", "fixed"),
-                sides or get("display", "inline") not in ("inline", "contents", *_INITIAL) or get("position") in ("absolute", "fixed") or get("float", "none") not in _INITIAL,
+                left or alone, right or alone, shown in ("inline", "contents") and not alone,
                 _tiny({k: v for k, v in props.items() if k != "line-height"}, 1.5), scope)
 
 

@@ -95,8 +95,17 @@ class _Entry:
         return state._replace(gone=True) if self.shut else state
 
     @property
+    def flows(self) -> bool:
+        """A block that its style puts in the line: <div style="display:inline">, also in the middle of a number."""
+        return self.name in _BLOCK and all(does.flows for does in (self.spec[0], *self.spec[1]))
+
+    @property
     def apart(self) -> bool:
-        return not _in_line(self.name) or self.spec[0].apart or any(maybe.apart for maybe in self.spec[1])
+        return not (_in_line(self.name) or self.flows) or any(does.apart for does in (self.spec[0], *self.spec[1]))
+
+    @property
+    def ends(self) -> bool:
+        return not (_in_line(self.name) or self.flows) or any(does.ends for does in (self.spec[0], *self.spec[1]))
 
 
 def _inside(state: State, spec: tuple) -> State:
@@ -163,7 +172,7 @@ class _Tree:
         while len(self.stack) > at:
             e = self.stack.pop()
             self.state = e.before
-            self.gap = self.gap or e.apart
+            self.gap = self.gap or e.ends
             for k in e.kinds:
                 self.where[k].pop()
             if e.name in _MARKER:
@@ -189,7 +198,7 @@ class _Tree:
         e = self.stack[at]
         for k in e.kinds:
             self.where[k].remove(at)
-        self.gap = self.gap or e.apart
+        self.gap = self.gap or e.ends
         e.kinds, e.spec, e.shut, state = (), (Look(scope=e.before.scope), []), False, e.before
         for n in range(at, len(self.stack)):
             e = self.stack[n]
@@ -420,15 +429,18 @@ class _Reader(_Parser):
         small = tag == "img" and any(re.fullmatch(r"\s*[01](?:\.\d*)?(?:px)?\s*", attrs.get(k) or "") for k in ("width", "height"))
         return Look("hidden" in attrs, tag in _DROP, size, None, ink, ground, small=small)
 
-    def _between(self, tag: str) -> str:
+    def _marks_around(self) -> tuple:
+        return tuple((e.name, e.marks) for e in self.tree.stack[-60:] if e.kinds) if self.sheet.inner else ()
+
+    def _between(self, tag: str, flows: bool = False) -> str:
         """What stands in the text where the tag stood: nothing within a line, so that a number split over some tags stays one."""
-        gap, self.tree.gap = self.tree.gap or not _in_line(tag), False
-        return "\n" if tag in _BREAK and not self.markdown else " " if gap else ""
+        gap, self.tree.gap = self.tree.gap or not (_in_line(tag) or flows), False
+        return "\n" if tag in _BREAK and not flows and not self.markdown else " " if gap else ""
 
     def _picture(self, attrs: dict) -> None:
         """An <img> nobody sees goes with the words that stand for it (alt), which a converter would print."""
         state, words = self.tree.text(), attrs.get("alt") or attrs.get("title") or ""
-        does, unsure = self.sheet.looks("img", attrs, self._own("img", attrs), (), state.scope)
+        does, unsure = self.sheet.looks("img", attrs, self._own("img", attrs), self._marks_around(), state.scope)
         self.tree.layers = self.tree.layers or state.placed or does.placed
         if words.strip() and not all(state.inside(x).in_place and not x.small for x in (does, *unsure)):
             start = self.parsed + self.tag_at
@@ -444,8 +456,7 @@ class _Reader(_Parser):
         a = dict(reversed(attrs))                       # the first one counts, as in a browser
         if inside:
             state = self.tree.state
-            around = tuple((e.name, e.marks) for e in self.tree.stack[-60:] if e.kinds) if self.sheet.inner else ()
-            self.tree.push(tag, self.sheet.looks(tag, a, self._own(tag, a), around, state.scope), shut=tag == "details" and "open" not in a)
+            self.tree.push(tag, self.sheet.looks(tag, a, self._own(tag, a), self._marks_around(), state.scope), shut=tag == "details" and "open" not in a)
             if self.sheet.inner:
                 self.tree.stack[-1].marks = marks_of(a)
             if tag == "body":
@@ -454,7 +465,7 @@ class _Reader(_Parser):
             self.tree.layers = self.tree.layers or self.tree.state.placed and self.tree.stack[-1].spec[0].ground not in (None, (255, 255, 255, 1.0))
         elif tag == "img":
             self._picture(a)
-        self.pieces[at] = self._between(tag)
+        self.pieces[at] = self._between(tag, inside and self.tree.stack[-1].flows)
 
     def handle_startendtag(self, tag, attrs):           # <div/> is a <div> for a browser
         self.handle_starttag(tag, attrs, closed=True)
@@ -462,8 +473,10 @@ class _Reader(_Parser):
             self.set_cdata_mode(tag)
 
     def handle_endtag(self, tag):
+        at = self.tree.last(tag)
+        flows = at >= 0 and self.tree.stack[at].flows
         self.tree.close(tag)
-        self.pieces.append(self._between(tag))
+        self.pieces.append(self._between(tag, flows))
 
 
 def _read(raw: str, markdown: bool) -> tuple:

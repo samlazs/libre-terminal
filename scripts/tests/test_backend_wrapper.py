@@ -689,6 +689,11 @@ try:
     check(filing.get_main_document_content() is page and Statements.loads == 1, "a page is cleaned once for all its sections")
     block = Statements("b")
     check(block._clean_html_to_text(b"<p>Note</p><i hidden>HID</i>") == "Note" and block._terminal_hidden.parts == 1, "a text block of the XBRL file: the same")
+    blocks = Statements("b2")
+    blocks._clean_html_to_text("<div style='opacity:0'>" + "Filler of a first block " * 25 + "</div>")
+    later = blocks._clean_html_to_text("<p>" + "Seen by all. " * 90 + "</p><span style='opacity:0'>HID</span>")
+    check("HID" not in later and "Seen by all" in later and blocks._terminal_hidden.kept > 200 and blocks._terminal_hidden.parts == 1,
+          f"text kept in one block of the XBRL file leaves the next ones filtered and counted ({blocks._terminal_hidden})")
     check(Statements("").get_main_document_content() is None, "no page stays no page")
     PAGE = '<img src="p1.jpg" alt=""><div style="color:#fff;font-size:1pt">' + "<p>Item 1 Sales rose. </p>" * 60 + "</div>"
     picture = Statements("c")

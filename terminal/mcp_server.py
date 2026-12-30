@@ -1428,7 +1428,9 @@ def _call_result(params: dict, session: Session) -> dict:
         if token:
             return _tool_result(call_tool(name, args, port=session.port), False)
         import mcp_filter  # noqa: PLC0415
-        return _tool_result(mcp_filter.finish(mcp_outside.call(name, args, port=session.port), data=name != "calc"), False)
+        out = mcp_outside.call(name, args, port=session.port)
+        # a sum of typed numbers is ours alone; one that read a table brings its sources and row names along
+        return _tool_result(mcp_filter.finish(out, data=name != "calc" or bool(out.get("sources") or out.get("results"))), False)
     except QueryError as e:
         out = e.to_dict()
     except (ValueError, RecursionError) as e:

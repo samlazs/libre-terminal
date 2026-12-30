@@ -1165,10 +1165,10 @@ def install_filing_hidden_text(applied: list):
         if html and html is not pages.get(self._url, ("",))[0]:
             if isinstance(html, bytes):
                 html = html.decode("utf-8", "ignore")
-            left = self.__dict__.get("_terminal_hidden") or LeftOut()
-            if not left.kept:                           # a page whose text was kept is kept in its parts too
-                html, more = without_hidden(html)       # a part of the page, or a text block of the XBRL file
-                if not self.__dict__.get("_terminal_counted"):
+            left, whole = self.__dict__.get("_terminal_hidden") or LeftOut(), self.__dict__.get("_terminal_counted")
+            if not (whole and left.kept):               # a page whose text was kept is kept in its parts too; blocks of the XBRL file each stand alone
+                html, more = without_hidden(html)
+                if not whole:
                     self.__dict__["_terminal_hidden"] = left.plus(more)
         return to_text(self, html, keep_tables=keep_tables)
 

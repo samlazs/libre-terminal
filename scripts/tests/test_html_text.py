@@ -194,6 +194,8 @@ for name, tag in {"no size": '<img src="a" width="0" height="0" alt="HID">', "on
 page = '<p style="font-size:0"><img src="a.jpg" width="600" height="300" alt="Sales by region"></p><p style="color:#fff"><img src="b.jpg" alt="Logo"></p><img src="line.gif" height="1">'
 check(without_hidden(page) == (page, LeftOut()), "a picture in a line without letters is seen, and one without a description has nothing to hide")
 
+check("HID" not in without_hidden('<style>div > * {display:none}</style><div><img src="x.png" alt="HID"></div>')[0], "a picture that a rule for all in a box hides goes with its description")
+
 # ---- a number split over several tags stays one number, and two numbers stay two
 for page, want in {
     '<p>Exhibit <span>10.4</span><span>5</span></p>': 'Exhibit 10.45',
@@ -206,6 +208,19 @@ for page, want in {
     '<span style="display:inline-block">12</span><span>34</span>': '12 34',
     '<span>12</span><span style="padding-left:20pt">34</span>': '12 34',
     '<style>.c{float:left}</style><span class="c">12</span><span class="c">34</span>': '12 34',
+    '<div style="display:inline">March 31, 202<div style="display:inline">5</div></div>': 'March 31, 2025',      # Toyota's 20-F of 2026
+    '<style>.i{display:inline}</style><div>Note 3<p class="i">5</p>: 1<div class="i">50</div></div>': 'Note 35: 150',
+    '<div style="display:contents">20<div style="display:contents">25</div></div>': '2025',
+    '<div>12</div><div>34</div>': '12 34',
+    '<div style="display:inline">12</div><div>34</div>': '12 34',
+    '<div style="display:inline;float:left">12</div><div style="display:inline;float:left">34</div>': '12 34',
+    '<div style="display:inline;margin-right:9pt">12</div><div style="display:inline">34</div>': '12 34',
+    '<style>div{display:inline}@media print{div{display:block}}</style><div>12</div><div>34</div>': '1234',
+    '4,600<sup style="display:inline">1</sup>': '4,600 1',
+    'a <span style="padding-left:7.52pt">low</span><span>er value</span>': 'a lower value',
+    '<span style="padding:0 9pt 0 0">12</span><span>34</span>': '12 34',
+    '<span style="margin:0 0 0 9pt">1</span><span>2</span>': '12',
+    '<span>12</span><span style="margin:0 9pt">34</span>': '12 34',
 }.items():
     for form, text in (("page", html_to_text(page)), ("section", tools._clean_filing_text(page)[0])):
         check(" ".join(text.split()) == want, f"{form}: {page} reads {want!r} ({text!r})")
