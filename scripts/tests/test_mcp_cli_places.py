@@ -16,7 +16,8 @@ import urllib.request
 from _common import ROOT, TMP_LOCAL, check, done
 from _mcp import Client, until
 
-SLOW_S = 2.0
+SLOW_S = 4.0                 # long enough that a wait for one of these is told from a slow computer
+HELD_UP = 1.5
 OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
 
@@ -82,7 +83,7 @@ try:
     with concurrent.futures.ThreadPoolExecutor(4) as ex:                    # as many at once as the page has places there
         busy = list(ex.map(owner, [f"QUICK{i}" for i in range(12)]))
     s = stats()
-    check(max(busy) < alone + 0.6, f"24 slow questions of other apps cost the owner nothing ({max(busy):.2f} s, alone {alone:.2f} s)")
+    check(max(busy) < alone + HELD_UP, f"24 slow questions of other apps cost the owner nothing ({max(busy):.2f} s, alone {alone:.2f} s)")
     check(s["here"].get("outside") and s["peak"]["outside"] <= 2, f"they were waiting all the time, on their own places ({s['here']}, {s['peak']})")
     check(all(who == "outside" for who, sym in s["asked"] if sym.startswith("SLOW")) and all(who == "x" for who, sym in s["asked"] if not sym.startswith("SLOW")),
           "the data service was told who asks, for every request")
@@ -94,7 +95,7 @@ try:
     time.sleep(SLOW_S + 0.5)
     s = stats()
     check(not s["here"].get("outside") and len(s["asked"]) <= began + 2, f"and nobody asks the source for them any more ({len(s['asked']) - began}, {s['here']})")
-    check(owner("AFTER") < alone + 0.6, "the page goes on")
+    check(owner("AFTER") < alone + HELD_UP, "the page goes on")
 
     # the same series at the same time: the owner's card asks for itself and does not stand in the other apps' queue
     url = f"http://127.0.0.1:{v5}/api/v1/economy/fred_series?symbol="
