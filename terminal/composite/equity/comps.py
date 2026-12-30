@@ -641,6 +641,8 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
                         _METRICS.popitem(last=False)
         if not attempt and len(met) < len(syms):
             time.sleep(1.5)                   # Yahoo's client sometimes drops symbols when several requests run at once
+    from ..core.series import year_price_returns
+    yearly = year_price_returns([s for s in syms if met.get(s, {}).get("price_return_1y") is not None])
     meta = C._meta(syms)
     try:
         prof = C._profiles(syms)
@@ -681,7 +683,7 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
             "gross_margin": m.get("gross_margin"), "ebitda_margin": m.get("ebitda_margin"), "op_margin": m.get("operating_margin"), "net_margin": m.get("profit_margin"),
             "rev_growth": m.get("revenue_growth"), "eps_growth": m.get("earnings_growth"), "roe": e["roe"], "nd_ebitda": nd,
             "div_yield": dy / 100 if dy is not None else None,                  # Yahoo now reports the dividend yield in percent
-            "beta": m.get("beta"), "ret_1y": m.get("price_return_1y"), "_hl": s == sym,
+            "beta": m.get("beta"), "ret_1y": yearly.get(s), "_hl": s == sym,
             "note": e["note"],
         })
         if bank:

@@ -187,7 +187,7 @@ def widgets():
         _col("nd_ebitda", "ND/EBITDA", tip="Net debt over EBITDA, derived from Yahoo's enterprise value: (EV - market cap) / EBITDA. Negative = net cash.", **mult),
         _lvl("div_yield", "Div. yield", "Dividend yield."),
         _col("beta", "Beta", tip="Beta against the local market (Yahoo).", decimalPlaces=2),
-        _pct("ret_1y", "1Y return", "Price return over the last twelve months.", heat=False),
+        _pct("ret_1y", "1Y price return", "First to last close in the last twelve months, excluding distributions.", heat=False),
         _col("currency", "Ccy", "text", "Trading currency.", hide=True), _col("note", "Note", "text"),
     ]
     comp_fields = {c["field"]: c for c in comps_cols}
@@ -832,7 +832,7 @@ def _stage3():
                  _col("sharpe", "Sharpe", tip="Mean excess return over the average 3-month T-bill, annualised, divided by annualised volatility.", decimalPlaces=2),
                  _col("max_dd", "Max drawdown", tip="Largest fall from a running high in the window, daily closes, percent.", decimalPlaces=1, suffix="%"),
                  _col("beta", "Beta", tip="Covariance with the benchmark / variance of the benchmark, same returns.", decimalPlaces=2),
-                 _col("ret_1y", "Return", tip="Price change over the window (distributions not included), percent.", decimalPlaces=1, suffix="%"),
+                 _col("ret_1y", "Return", tip="First to last close in the window. Price return excludes distributions. Total return reinvests them.", decimalPlaces=1, suffix="%"),
                  _col("periods", "Periods", tip="Return periods used (common dates).", formatterFn="int", hide=True)]
     return [
         _w("x_correlation", "Cross-asset correlation", "Correlation of returns between the symbols over the window: daily on common dates when all close in one market, "

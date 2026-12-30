@@ -329,4 +329,11 @@ check(backend.sec_search_answer({"hits": {"hits": [], "total": {"value": 0}}}), 
 for body in (None, "<html>", {"error": "busy"}, {"hits": {}}, {"timed_out": True, "hits": {"hits": []}}):
     check(not backend.sec_search_answer(body), "SEC search failure cannot mean zero results")
 
+
+from composite.core import series
+one_year = [("2025-12-29", 99), ("2025-12-31", 100), ("2026-12-30", 125.44), ("2027-01-02", 150)]
+check(round(series.year_price_return(one_year, date(2026, 12, 30)) * 100, 2) == 25.44,
+      "one-year price return from first close inside the requested year")
+check(series.year_price_return(one_year[2:], date(2026, 12, 30)) is None, "no year from one price")
+
 done("number_rules")

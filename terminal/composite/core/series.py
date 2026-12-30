@@ -37,6 +37,29 @@ def _ret(series, key):
     return daily_move(series, last, base) if key == "1D" else r     # a one-day move past -90%/+900% is a bad print
 
 
+def year_price_return(rows, today):
+    """First and last split-adjusted closes inside one calendar year, excluding distributions."""
+    start = C.horizon_date(today, "1Y")
+    pts = [(d, v) for d, v in rows if start.isoformat() <= d <= today.isoformat() and _is_finite_num(v)]
+    if (len(pts) < 2 or pts[0][1] <= 0 or pts[0][0] > (start + dt.timedelta(days=7)).isoformat()
+            or pts[-1][0] < (today - dt.timedelta(days=7)).isoformat()):
+        return None
+    return pts[-1][1] / pts[0][1] - 1
+
+
+def year_price_returns(symbols):
+    if not symbols:
+        return {}
+    today = C._today()
+    data = C._safe(C.history, symbols, C.horizon_date(today, "1Y") - dt.timedelta(days=10),
+                   missing="Yahoo one-year daily prices") or {}
+    result = {s: year_price_return(data.get(s) or [], today) for s in symbols}
+    for s, value in result.items():
+        if value is None:
+            C.note_blank(f"{s}: need closing prices at both ends of the year")
+    return result
+
+
 def _diff_bp(series, key):
     """Change of a yield or rate over the horizon, in basis points (a yield's move is never quoted in percent of itself)."""
     if len(series) < 2:

@@ -288,6 +288,8 @@ def snapshot(symbol="AAPL", **_):
             cut = desc[:560].rfind(". ")
             desc = desc[:cut + 1] if cut > 200 else desc[:560] + "…"
         dy = C.num(m.get("dividend_yield"))
+        from ..core.series import year_price_returns
+        yearly = year_price_returns([sym]).get(sym) if m.get("price_return_1y") is not None else None
         from .comps import bank_or_broker
         bank = bank_or_broker(p.get("industry_category"))
         fund = str(q.get("asset_type") or p.get("issue_type") or "").lower() in ("etf", "mutualfund", "fund")
@@ -322,7 +324,7 @@ def snapshot(symbol="AAPL", **_):
             ("EV / EBITDA", C._num(m.get("enterprise_to_ebitda"), "{:,.1f}", "x"), "Return on equity", C._pc(m.get("return_on_equity"))),
             ("EV / Sales", C._num(m.get("enterprise_to_revenue"), "{:,.1f}", "x"), "Debt / equity", C._num(m.get("debt_to_equity"), "{:,.0f}", "%")),
             ("Price / book", C._num(m.get("price_to_book"), "{:,.1f}", "x"), "Beta", C._num(m.get("beta") or p.get("beta"))),
-            ("Dividend yield", C._num(dy, "{:,.2f}", "%") if dy is not None else "–", "1-year price return", C._pc(m.get("price_return_1y"), True)),
+            ("Dividend yield", C._num(dy, "{:,.2f}", "%") if dy is not None else "–", "1-year price return (close to close)", C._pc(yearly, True)),
         ]
         fdic, fdic_missing = None, False
         if bank:                                           # a bank: EV, EBITDA, gross margin and debt/equity carry no meaning
