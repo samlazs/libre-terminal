@@ -108,6 +108,12 @@ def _cleaner():
     return run
 
 
+def _notes(out: dict) -> list:
+    """The answer's notes as a list. Some views give one text."""
+    have = out.get("notes")
+    return list(have) if isinstance(have, (list, tuple)) else [have] if have else []
+
+
 def clean_text(text) -> str:
     return _cleaner()(str(text))
 
@@ -126,12 +132,13 @@ def clean(obj):
         if o is None or isinstance(o, (bool, int, float)):
             return o
         if isinstance(o, dict):
-            out = {}
+            out, times = {}, {}
             for k, v in o.items():
                 name = k if isinstance(k, str) else str(k)
-                new = text(name)
-                while new in out:                       # two names that are the same once filtered
-                    new += "_"
+                new = once = text(name)
+                while new in out:                       # names that are the same once filtered: name, name_2, name_3
+                    times[once] = times.get(once, 1) + 1
+                    new = f"{once}_{times[once]}"
                 out[new] = walk(v, name in _SAID, bool(_SECRET_NAME.search(name)))
             return out
         if isinstance(o, (list, tuple, set, frozenset)):
@@ -144,7 +151,7 @@ def clean(obj):
         return text(s, said)
     out = walk(obj)
     if masked and isinstance(out, dict) and "error" not in out:
-        out["notes"] = [*(out.get("notes") or []), MASKED]
+        out["notes"] = [*_notes(out), MASKED]
     return out
 
 
@@ -195,8 +202,7 @@ def fit(out: dict, room: int | None = None) -> dict:
         what = list(dict.fromkeys(cut))
         what = what[:4] + ([f"{len(what) - 4} more fields"] if len(what) > 4 else [])
         note = f"Cut to fit ({', '.join(what)}): ask for less at a time (a smaller limit, fewer names or a shorter range).{more}"
-        have = out.get("notes")
-        out["notes"] = [*(have if isinstance(have, list) else []), note]
+        out["notes"] = [*_notes(out), note]
         return out
     if "figure" in out:
         del out["figure"]
@@ -216,22 +222,26 @@ def fit(out: dict, room: int | None = None) -> dict:
                     out = new
                     cut.append("rows")
                     return done()
-    while size(out) > inner:                                # many fields: the largest go
-        name = max((k for k in out if k not in ("view", "error", "text_is_data")), key=lambda k: size(out[k]), default=None)
-        if name is None:
-            out = {k: _shorter(v, 100) for k, v in out.items()}
+    left, empty = size(out), size({})                       # many fields: the largest go, each measured once
+    fields = {k: size({k: v}) - empty for k, v in out.items() if k not in ("view", "error", "text_is_data")}
+    for name in sorted(fields, key=fields.get, reverse=True):
+        if left <= inner:
             break
         del out[name]
+        left -= fields[name]
         cut.append(name if len(name) < 40 else "a field")
+    if left > inner:
+        out = {k: _shorter(v, 100) for k, v in out.items()}
     return done()
 
 
 def finish(out: dict, *, data: bool = True) -> dict:
     """An answer or an error as it may leave. data: it can hold text from outside, so it says how to take it."""
-    if data:
-        out = dict({"text_is_data": DATA_ONLY}, **out)
+    said = {"text_is_data": DATA_ONLY} if data else {}                     # ours alone: a field of that name in the answer never counts
+    out = {**said, **{k: v for k, v in out.items() if k != "text_is_data"}}
     err = out.get("error")
     if isinstance(err, dict) and tells_keys(err.get("message")):           # the same words and kind as any other source that fails
-        said = re.sub(r"\s*\(HTTP \d+\)", "", neutral(str(err["message"])))
-        out["error"] = dict(err, kind="upstream", status=502, message=said if len(said) > 12 else UNREAD)
-    return fit(clean(fit(out)))
+        why = re.sub(r"\s*\(HTTP \d+\)", "", neutral(str(err["message"])))
+        out["error"] = dict(err, kind="upstream", status=502, message=why if len(why) > 12 else UNREAD)
+    out = fit(clean(fit(out)))
+    return {**out, **said}                                                 # whole, also where long texts were cut

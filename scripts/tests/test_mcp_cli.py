@@ -453,6 +453,8 @@ cfg = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-
 check(list(cfg["mcpServers"]) == ["libre-terminal"], "the example connects this terminal's own server and no other: the raw one can write files")
 lt = cfg["mcpServers"]["libre-terminal"]
 check(lt["type"] == "stdio" and any("mcp_server.py" in a for a in lt["args"]), "libre-terminal entry runs terminal/mcp_server.py")
+check(lt["command"].endswith("/.venv-v5/Scripts/python.exe") and "macOS and Linux" in cfg["_comment"] and ".venv-v5/bin/python" in cfg["_comment"]
+      and "full path of this folder" in cfg["_comment"], "and the example says what to put there on each system")
 
 httpd.shutdown()
 done("test_mcp_cli")

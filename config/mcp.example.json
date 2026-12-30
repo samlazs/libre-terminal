@@ -1,4 +1,5 @@
 {
+  "_comment": "Put the full path of this folder in both places. macOS and Linux: the command ends in .venv-v5/bin/python, not .venv-v5/Scripts/python.exe.",
   "mcpServers": {
     "libre-terminal": {
       "type": "stdio",

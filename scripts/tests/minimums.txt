@@ -121,12 +121,12 @@ test_look_tables 25 25 25 browser browser
 test_low 39 39 39
 test_manual_refresh 21 21 21
 test_market_scatter 50 50 50
-test_mcp_cli 147 147 147
+test_mcp_cli 148 148 148
 test_mcp_cli_life 33 33 33
 test_mcp_cli_outside 305 305 305
 test_mcp_cli_places 62 62 62
 test_mcp_cli_protocol 66 66 66
-test_mcp_cli_safe 157 157 157
+test_mcp_cli_safe 164 164 164
 test_mcp_cli_truth 72 72 72
 test_mcp_cli_units 290 290 290
 test_mct 82 82 82
