@@ -8,7 +8,7 @@ from dashboards.overrides import CONCEPTS
 import composite as C
 import valuation as V
 import run_backend as backend
-from composite.equity import ownership, statement_fx
+from composite.equity import lookup, ownership, statement_fx
 from composite.equity.earnings import _earn_model
 
 
@@ -377,5 +377,73 @@ with patch.object(C, "_first", return_value=dict(period_ending="2026-09-30", com
                                                                          total_cash=377435e6, ebitda=119417e6, total_revenue=395362e6)):
     r = C._ev_parts(brk, "USD", {"USD": 1}, "BRK-B")
     check(round(r["pb"], 2) == 1.65 and round(r["ev_usd"], 3) == 1008.684, "company values across share classes")
+
+# A later 10-K revises the annual total. The provider also returns a Q4
+# derived from that revised total and the unrevised nine months.
+original = [dict(r, symbol="SPIN", form="10-K" if i == 0 else "10-Q", fiscal_year=2025,
+                 reported_date=date(2025, 3*i+2, 3).isoformat() if i else "2026-02-25")
+            for i, r in enumerate(complete)]
+recast = dict(original[0], value=140e9, fiscal_year=2027, reported_date="2028-02-24")
+mixed = dict(recast, period_beginning="2025-10-27", span="quarter", value=-7.811e9, derived=True)
+for rows in ([recast, *original], [*original, recast, mixed]):
+    with patch.object(C, "api", return_value=rows) as get:
+        series = filings._fetch_sec_fact_series(["SPIN"], ["Revenues"], False)["SPIN"]
+        check(get.call_args.kwargs.get("point_in_time") == "true", "request original SEC filing versions")
+        check(series["annual"][-1][1] == 140e9 and series["quarter"][-1][1] == 68.127e9, "original quarters, revised annual")
+for rows in ([recast, *original[1:]], [mixed, recast, *original[1:]]):
+    with patch.object(C, "api", return_value=rows):
+        series = filings._fetch_sec_fact_series(["SPIN"], ["Revenues"], False)["SPIN"]
+        check(len(series["quarter"]) == 3 and series.get("_basis_gaps") == ["2026-01-25"], "do not infer Q4 from a comparative alone")
+        with patch.object(C, "_facts", return_value={"SPIN": series}):
+            chart = C.compare(symbols="SPIN", fact="revenue")
+            check("original filing basis" in chart["layout"]["annotations"][0]["text"], "chart explains absent Q4")
+
+with patch.object(C, "api", side_effect=[original[:1], [dict(recast, value=original[0]["value"]), *original[1:]]]):
+    series = filings._fetch_sec_fact_series(["SPIN"], ["A", "B"], False)["SPIN"]
+    check(series["quarter"][-1][1] == 68.127e9, "matching original total under another tag restores Q4")
+
+# The disposal itself occurred in Q4. The first annual revises the preceding
+# year too. The three updated quarters are published in the next filing cycle.
+prior = dict(original[0], period_beginning="2024-01-29", period_ending="2025-01-26", value=180e9, reported_date="2025-02-25")
+revised = [dict(r, symbol="SPIN", value=v*1e9) for r, v in zip(fiscal[1:], (35, 38, 44))]
+rows = [prior, dict(prior, reported_date="2026-02-25", value=130e9), *original[1:], *revised,
+        dict(original[0], value=160e9), dict(mixed, reported_date="2026-02-25", value=12.189e9)]
+with patch.object(C, "api", return_value=rows):
+    series = filings._fetch_sec_fact_series(["SPIN"], ["Revenues"], False)["SPIN"]
+    check([v for _, v in series["quarter"]] == [35e9, 38e9, 44e9, 43e9], "recast quarter chain supersedes mixed YTD subtraction")
+with patch.object(C, "api", return_value=[r for r in rows if r != revised[-1]]):
+    series = filings._fetch_sec_fact_series(["SPIN"], ["Revenues"], False)["SPIN"]
+    check(len(series["quarter"]) == 3 and "2026-01-25" in series["_basis_gaps"], "incomplete revision contradicts provider Q4")
+
+# One issuer, two economic units. The vendor cap is wrong on one line,
+# the EV and book multiple on the other. Neither symbol encodes a class.
+chf = dict(currency="CHF", book_value=19164.947, revenue_per_share=26087.871, profit_margin=.12284)
+amounts = dict(currency="CHF", total_debt=1846200064, total_cash=410700000, ebitda=1175699968, total_revenue=5946599936)
+pc = dict(chf, symbol="CERT.SW", market_cap=18969417728, enterprise_value=3339263488, price_to_book=.43334323,
+          enterprise_to_revenue=.562, enterprise_to_ebitda=2.84, pe_ratio=26.19791)
+reg = dict(chf, symbol="REG.SW", market_cap=93738196992, enterprise_value=21218136064, price_to_book=4.5030127,
+           enterprise_to_revenue=3.568, enterprise_to_ebitda=18.05, pe_ratio=27.223288)
+with patch.object(C, "_first", return_value=dict(currency="CHF", period_ending="2026-06-30", common_stock_equity=4393e6)), \
+        patch("composite.equity.comps._financial_data", return_value=amounts):
+    r = C._ev_parts(pc, "CHF", {"CHF": 1}, pc["symbol"])
+    check(round(r["pb"], 2) == 4.32 and round(r["ev_usd"], 3) == 20.405, "use corroborated market cap and consolidated balances")
+    check(round(r["nd_ebitda"], 2) == 1.22 and round(r["ev_ebitda"], 2) == 17.36, "no class-specific EV or net debt")
+    r = C._ev_parts(reg, "CHF", {"CHF": 1}, reg["symbol"])
+    check(all(r[k] is None for k in ("mcap_usd", "ev_usd", "nd_ebitda", "ev_sales", "ev_ebitda")) and r["note"],
+          "unscaled certificate count invalidates company cap and dependent figures")
+    replies = {"equity/profile": dict(market_cap=reg["market_cap"], shares_outstanding=133905),
+               "equity/price/quote": dict(currency="CHF", last_price=86300), "equity/fundamental/metrics": reg}
+    with patch.object(C, "_first", side_effect=lambda path, *a, **kw: replies.get(path, {})), \
+            patch.object(C, "_usd_rates", return_value={"CHF": 1}), patch.object(lookup, "PREFETCH_ESTIMATES", False):
+        snap = C.snapshot(symbol=reg["symbol"])
+        check(snap["results"][0]["market_cap"] is None and snap["results"][0]["enterprise_value"] is None
+              and "93.7B" not in snap["content"] and "market cap unverified" in snap["content"], "no profile fallback after cap rejected")
+    with patch.object(C, "_first", return_value=dict(currency="CHF", period_ending="2025-12-31",
+                                                    common_stock_equity=4956200000, ordinary_shares_number=229955)):
+        r = C._ev_parts(pc, "CHF", {"CHF": 1}, pc["symbol"])
+        check(r["pb"] is None and "book equity" in r["note"] and r["ev_usd"], "stale equity cannot validate book")
+with patch("composite.equity.comps._financial_data", return_value={}):
+    r = C._ev_parts(pc, "CHF", {"CHF": 1}, pc["symbol"])
+    check(r["market_cap"] is None and r["pb"] is None and r["ev_q"] is None and r["note"], "no totals on an unverified class basis")
 
 done("number_rules")

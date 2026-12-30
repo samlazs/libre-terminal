@@ -459,10 +459,51 @@ def _financial_data(sym):
     return C.cached(("ev_inputs", sym), 900, run, partial_ttl=60)
 
 
+def _share_mismatch(m, ccy):
+    """Compare shares implied by cap / price with trailing sales / sales per share.
+
+    Allow for buybacks and issuance since the weighted average. Neither implied
+    count is a replacement for shares outstanding or a class conversion factor.
+    """
+    cap, ev, multiple, sales, book, pb = (C.num(m.get(k)) for k in (
+        "market_cap", "enterprise_value", "enterprise_to_revenue", "revenue_per_share", "book_value", "price_to_book"))
+    if not cap or cap <= 0 or ev is None:
+        return False
+    price = C.num(m.get("current_price"))
+    if price:
+        price *= C.MINOR_UNITS.get(ccy, (ccy, 1))[1]
+    elif book and pb:
+        price = book * pb
+    if price and price > 0 and sales and sales > 0 and multiple and ev / multiple > 0:
+        return not math.isclose(cap / price, (ev / multiple) / sales, rel_tol=.20)
+    # Without sales per share, a large implied net cash position needs
+    # independent balances before accepting a per-share book comparison.
+    return bool(book and pb and ev < cap / 2)
+
+
 def _class_values(m, sym, major):
-    """The quote can be B shares while Yahoo gives book per A share. Use
-    consolidated amounts throughout when per-share values are inconsistent."""
+    """Resolve conflicting share counts using company totals in one currency."""
     from .financials import yahoo_currencies
+    parts = _financial_data(sym)
+    if parts.get("currency") != major:
+        parts = {}
+    cap = C.num(m.get("market_cap"))
+    debt, cash = C.num(parts.get("total_debt")), C.num(parts.get("total_cash"))
+    revenue, margin, pe = (C.num(v) for v in (parts.get("total_revenue"), m.get("profit_margin"), m.get("pe_ratio")))
+    # Validate the quoted cap independently of book, EV and shares outstanding.
+    # Trailing P/E uses diluted EPS, so this is a check, never an estimated cap.
+    if revenue and margin and pe and min(revenue, margin, pe) > 0:
+        verified = math.isclose(cap, pe * margin * revenue, rel_tol=.10)
+    else:
+        ev = C.num(m["enterprise_value"])
+        # With only a net-cash flag (no conflicting share counts), keep the
+        # reported cap for a cash-rich issuer and rebuild EV from its balances.
+        verified = debt is not None and cash is not None and min(debt, cash) >= 0 and (
+            math.isclose(ev - debt + cash, cap, rel_tol=.10)
+            or (ev < 0 and not m.get("revenue_per_share") and cash > debt))
+    if not verified:
+        return dict(m, market_cap=None, price_to_book=None, enterprise_value=None, enterprise_to_ebitda=None,
+                    enterprise_to_revenue=None)
     row = C._first("equity/fundamental/balance", sym, period="quarter", limit=1, provider="yfinance")
     end = row.get("period_ending")
     unit = row.get("currency")
@@ -470,12 +511,12 @@ def _class_values(m, sym, major):
         named = C._safe(yahoo_currencies, sym, missing="Yahoo statement currency") or {}
         unit = named.get(str(end)[:10])
     equity = C.num(row.get("common_stock_equity"))
-    cap = C.num(m.get("market_cap"))
-    pb = cap / equity if end and unit == major and equity and equity > 0 and cap and cap > 0 else None
-    parts = _financial_data(sym)
-    debt, cash = C.num(parts.get("total_debt")), C.num(parts.get("total_cash"))
+    pb = cap / equity if end and unit == major and equity and equity > 0 else None
+    shares, book = C.num(row.get("ordinary_shares_number")), C.num(m.get("book_value"))
+    if pb and shares and book and not math.isclose(equity, shares * book, rel_tol=.02):
+        pb = None  # A stale balance sheet cannot validate the current book figure.
     ev = None
-    if parts.get("currency") == major and cap and cap > 0 and debt is not None and cash is not None and min(debt, cash) >= 0:
+    if debt is not None and cash is not None and min(debt, cash) >= 0:
         ev = cap + debt - cash
 
     def ratio(key):
@@ -516,8 +557,7 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
     non-finite or outside its band is blank with a note naming `what` (the symbol)."""
     major = C.MINOR_UNITS.get(ccy, (ccy,))[0]
-    class_mix = (not bank and re.fullmatch(r"[A-Z]{1,5}-[ABC]", what or "") and major and major == m.get("currency")
-                 and 0 < (C.num(m.get("price_to_book")) or 0) < .01)
+    class_mix = what and major and major == m.get("currency") and not bank and _share_mismatch(m, ccy)
     if class_mix:
         m = _class_values(m, what, major)
     if bank:
@@ -529,7 +569,17 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
             m = dict(m, **extra)
     out = C._ev_figures(m, ccy, fx, bank=bank)
     if class_mix:
-        out["note"] = "Multiple share classes: P/B and EV require consolidated market cap, common equity and balances"
+        out["pb"] = m["price_to_book"]
+        reasons = ["Possible share class mismatch. Valuations use company totals"]
+        if not m["market_cap"]:
+            reasons.append("Market cap, P/B, EV and leverage left blank: company market cap unverified")
+        else:
+            if out["pb"] is None:
+                reasons.append("P/B left blank: no matching consolidated book equity")
+            if out["ev_q"] is None:
+                reasons.append("EV and leverage left blank: debt or cash unverified")
+        out["note"] = ". ".join(reasons)
+    out["market_cap"] = m.get("market_cap")
     out["fwd_pe"], why = _forward_pe(m, ccy, what)
     if why:
         out["note"] = ". ".join(filter(None, (out["note"], why)))

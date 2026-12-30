@@ -157,7 +157,7 @@ test_news_story 46 46 46
 test_news_topics 150 150 150
 test_nordic_swiss 32 32 32
 test_num 125 125 125
-test_number_rules 133 133 133
+test_number_rules 150 150 150
 test_numbers 138 138 138
 test_offerings 87 87 87
 test_ofr_fsi 57 57 57

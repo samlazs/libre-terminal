@@ -230,7 +230,7 @@ def snapshot_row(sym, p, m, q, st, ccy, bank):
     shares = pos(p.get("shares_outstanding"))
     row = {"symbol": sym, "shares_outstanding": int(shares) if shares is not None else None,
            "beta": C.num(m.get("beta") if m.get("beta") is not None else p.get("beta")),
-           "market_cap": pos(m.get("market_cap") or p.get("market_cap")), "enterprise_value": C.num(m.get("enterprise_value")),
+           "market_cap": pos(m.get("market_cap", p.get("market_cap"))), "enterprise_value": C.num(m.get("enterprise_value")),
            "target_mean": pos(st.get("target_consensus")), "target_low": pos(st.get("target_low")), "target_high": pos(st.get("target_high")),
            "analysts": int(n) if (n := pos(st.get("number_of_analysts"))) is not None else None, "target_upside": None}
     if bank:
@@ -293,12 +293,15 @@ def snapshot(symbol="AAPL", **_):
         from .comps import bank_or_broker
         bank = bank_or_broker(p.get("industry_category"))
         fund = str(q.get("asset_type") or p.get("issue_type") or "").lower() in ("etf", "mutualfund", "fund")
-        m = dict(m, current_price=last)
+        m = dict(m, current_price=last, market_cap=m.get("market_cap") or p.get("market_cap"))
         try:                                               # EV rebuilt in the trading currency (see _ev_parts)
             e_ = C._ev_parts(m, ccy, C._usd_rates({ccy, m.get("currency")} - {None}), sym, bank=bank)
         except C.CompositeError:
             e_ = C._ev_parts(m, ccy, {}, sym, bank=bank)
-        m = dict(m, forward_pe=e_["fwd_pe"], enterprise_value=e_["ev_q"], enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"], return_on_equity=e_["roe"])
+        # Keep an unverified cap out of both the displayed card and the structured
+        # row, even when the profile repeats the rejected metrics value.
+        m = dict(m, market_cap=e_["market_cap"], forward_pe=e_["fwd_pe"], enterprise_value=e_["ev_q"],
+                 enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"], return_on_equity=e_["roe"])
         lo, hi = q.get("year_low"), q.get("year_high")
         e_date, e_end = C._date_span(cal.get("earnings_date"))
         past = bool(e_date) and (e_end or e_date) < dt.date.today().isoformat()
@@ -318,7 +321,7 @@ def snapshot(symbol="AAPL", **_):
         rows = [
             ("Last", f"{C._num(last)} {ccy}{chg}", "Gross margin", C._pc(m.get("gross_margin"))),
             ("52-week range (intraday low – high)", f"{C._num(lo)} – {C._num(hi)}", "Operating margin", C._pc(m.get("operating_margin"))),   # audit C9: Yahoo quote extremes are intraday (AAPL 360.83 high vs 356.27 best close); boards use closes
-            ("Market cap", C._big(m.get("market_cap") or p.get("market_cap"), MINOR_UNITS.get(ccy, (ccy,))[0]), "Net margin", C._pc(m.get("profit_margin"))),
+            ("Market cap", C._big(m.get("market_cap"), MINOR_UNITS.get(ccy, (ccy,))[0]), "Net margin", C._pc(m.get("profit_margin"))),
             ("Enterprise value", C._big(m.get("enterprise_value"), MINOR_UNITS.get(ccy, (ccy,))[0]), "Revenue growth (y/y)", C._pc(m.get("revenue_growth"), True)),
             ("P/E (trailing / forward)", f"{C._num(m.get('pe_ratio'), '{:,.1f}')} / {C._num(m.get('forward_pe'), '{:,.1f}')}", "EPS growth (y/y)", C._pc(m.get("earnings_growth"), True)),
             ("EV / EBITDA", C._num(m.get("enterprise_to_ebitda"), "{:,.1f}", "x"), "Return on equity", C._pc(m.get("return_on_equity"))),
