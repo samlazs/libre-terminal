@@ -4,12 +4,18 @@ Covers: two windows creating an identity at once keep exactly one, also across t
 change copied after every executed line of store.py and service.py (what a killed program leaves on disk): each copy
 opens with the old or the new identity and still reads every private room, on the passphrase path (Mac, Linux), the DPAPI
 path (Windows) and Windows with a room file sealed by a passphrase identity; the same with programs really killed; a room
-file from another computer is reported unreadable, kept, and never taken for "no rooms".
+file from another computer is reported unreadable, kept, and never taken for "no rooms"; two programs on one folder never mix
+their files; an identity file of the other system is reported and never deleted; what an interrupted change left behind
+goes after a safe start; the files are those that version 1.9 reads.
+
+test_chat_identity_faults.py takes every file step of the change through a full disk, a locked file and a kill.
 """
 
 import hashlib
+import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -23,6 +29,7 @@ else:
 from _common import check, done, make_tmp_dir
 
 from chat import crypto, http_api  # noqa: E402
+from chat import folder_lock as FL  # noqa: E402
 from chat import service as SV  # noqa: E402
 from chat import store as ST  # noqa: E402
 from chat.service import ChatService  # noqa: E402
@@ -58,6 +65,7 @@ def key(name):
 
 SK_A, PK_A = key("alice")
 SK_B, PK_B = key("bob")
+SK_C, PK_C = key("carol")
 NAMES = ["Desk", "Rates", "Metals"]
 
 
@@ -94,7 +102,7 @@ def snapshots(svc, path, action):
     def state():
         h = hashlib.sha256()
         for p in sorted(path.iterdir()):
-            if not p.name.startswith(ST.DB_FILE):
+            if not p.name.startswith((ST.DB_FILE, FL.LOCK_FILE)):
                 h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\1")
         return h.hexdigest()
 
@@ -259,9 +267,311 @@ def test_two_windows_create():
         svc.shutdown()
 
 
+def post(path, body):
+    """The answer of the HTTP route itself, without the "is the chat on" step."""
+    try:
+        return http_api._POST[path](body)
+    except http_api.ApiError as e:
+        return e.status, {"detail": e.detail, "code": e.code}, {}
+
+
+def refusal(fn):
+    """The code (or text) of the refusal fn ends in; "" when it goes through."""
+    try:
+        fn()
+    except (ValueError, OSError) as e:
+        return getattr(e, "code", "") or f"{type(e).__name__}: {e}"
+    return ""
+
+
+def files(path):
+    return {p.name: p.read_bytes() for p in path.iterdir() if not p.name.startswith((ST.DB_FILE, FL.LOCK_FILE, ST.SETTINGS_FILE))}
+
+
+def test_locked_then_refused():
+    """The room file stays locked while A becomes B; then B -> C fails. B must still open every room."""
+    for why in ("no passphrase", "disk full", "file still locked"):
+        on("linux")
+        d = make_tmp_dir("chat-keys-locked-")
+        rooms = prepare(d, "linux")
+        svc = ChatService(d)
+        svc.unlock_identity(PASS)
+        real, real_save = ST.local_paths.replace_file, ST.ChatStore.save_identity
+
+        def locked(tmp, path, *a, real=real, **kw):
+            if str(path).endswith(ST.ROOMS_SEALED):
+                raise PermissionError(13, "in use")
+            return real(tmp, path, *a, **kw)
+
+        def full(*a, **kw):
+            raise OSError(28, "No space left on device")
+        ST.local_paths.replace_file = locked
+        try:
+            svc.import_identity(SK_B.hex(), PASS, replace=True)
+            check(svc.status()["identity"]["pubkey"] == PK_B and svc._room_secrets == rooms, f"{why}: the first change is done")
+            if why != "file still locked":
+                ST.local_paths.replace_file = real
+            if why == "disk full":
+                ST.ChatStore.save_identity = full
+            got = refusal(lambda: svc.import_identity(SK_C.hex(), None if why == "no passphrase" else PASS, replace=True))
+        finally:
+            ST.local_paths.replace_file, ST.ChatStore.save_identity = real, real_save
+        check(got, f"{why}: the second change is refused ({got})")
+        svc.shutdown()
+        check(reopened(d) == (PK_B, rooms, NAMES), f"{why}: the saved identity still opens every room")
+
+
+def test_memory_follows_disk():
+    """chat.db cannot be written right after the identity was saved: the app must go on with the new identity."""
+    on("linux")
+    d = make_tmp_dir("chat-keys-memory-")
+    prepare(d, "linux")
+    svc = ChatService(d)
+    svc.unlock_identity(PASS)
+    real = svc.store.set_meta
+
+    def full(k, v):
+        raise sqlite3.OperationalError("database or disk is full")
+    svc.store.set_meta = full
+    got = refusal_any(lambda: svc.import_identity(SK_B.hex(), PASS, replace=True))
+    check(got == "" and svc.status()["identity"]["pubkey"] == PK_B, f"the change is done and in use ({got})")
+    check(crypto.nip49_decrypt(svc.export_identity(PASS)["ncryptsec"], PASS) == (SK_B, 0), "an export carries the new key and its origin")
+    del svc.store.set_meta
+    check(svc.store.set_meta == real, "chat.db can be written again")
+    svc.create_private_room("Later")
+    svc.shutdown()
+    pub, got, usable = reopened(d)
+    check(pub == PK_B and usable == [*NAMES, "Later"], f"a room made afterwards and all others open (got {usable})")
+    s = ST.ChatStore(d)
+    check(s.get_meta("key_security") == "0", "the origin of the key is noted once chat.db can be written")
+    s.close()
+
+
+def refusal_any(fn):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+    return ""
+
+
+def racer(role, path):
+    """Two programs replace the identity at once: P1 is halfway when P2 starts."""
+    import time
+    from pathlib import Path
+    on("linux")
+    d = Path(path)
+    svc = ChatService(d)
+    svc.unlock_identity(PASS)
+    half, other = d / "_half", d / "_other"
+    real_stage, real_save = svc.store.stage_room_secrets, svc.store.save_identity
+
+    def wait(p, sec):
+        end = time.monotonic() + sec
+        while not p.exists() and time.monotonic() < end:
+            time.sleep(0.01)
+
+    def stage(rooms, sk):
+        real_stage(rooms, sk)
+        half.write_text("1")
+        wait(other, 1.0)
+
+    def save(sk, pw=None, create_only=False):
+        real_save(sk, pw, create_only=create_only)
+        other.write_text("1")
+        time.sleep(0.2)
+    if role == "P1":
+        svc.store.stage_room_secrets = stage
+    else:
+        (d / "_ready").write_text("1")
+        wait(half, 20)
+        svc.store.save_identity = save
+    if role == "P1":
+        wait(d / "_ready", 20)
+    got = refusal(lambda: svc.import_identity((SK_B if role == "P1" else SK_C).hex(), PASS, replace=True))
+    print(f"{role}={got or 'done'}", flush=True)
+    svc.shutdown()
+    os._exit(0)
+
+
+def test_two_programs_replace():
+    d = make_tmp_dir("chat-keys-race-")
+    rooms = prepare(d, "linux")
+    ps = [subprocess.Popen([sys.executable, __file__, "--child", r, "race", str(d)], stdout=subprocess.PIPE, text=True) for r in ("P1", "P2")]
+    got = " ".join(p.communicate(timeout=60)[0].strip() for p in ps)
+    check(got == "P1=done P2=identity_changed", f"one program wins, the other is told and changes nothing (got {got})")
+    check(reopened(d) == (PK_B, rooms, NAMES), "the winner's identity opens every room")
+
+
+def test_other_program():
+    for platform in ("linux", "win32"):
+        d = make_tmp_dir("chat-keys-other-")
+        rooms = prepare(d, platform)
+        old, other = ChatService(d), ChatService(d)
+        old.unlock_identity(PASS)
+        other.unlock_identity(PASS)
+        first = other.create_private_room("Theirs")["id"]
+        second = old.create_private_room("Ours")["id"]          # its list of secrets was read before "Theirs"
+        s = ST.ChatStore(d)
+        check(set(s.load_room_secrets(SK_A)) == {*rooms, first, second}, f"{platform}: rooms made in two programs are both kept")
+        other.import_identity(SK_B.hex(), PASS, replace=True)
+        before = files(d)
+        for what, fn in (("a new room", lambda: old.create_private_room("Late")), ("leaving a room", lambda: old.leave_room(second)),
+                         ("a new identity", lambda: old.import_identity(SK_C.hex(), PASS, replace=True))):
+            got = refusal(fn)
+            check(got == "identity_changed" and files(d) == before, f"{platform}: {what} under the replaced identity is refused ({got})")
+        old.shutdown()
+        other.shutdown()
+        check(files(d) == before and set(s.load_room_secrets(SK_B)) == {*rooms, first, second}, f"{platform}: and nothing changed")
+        s.close()
+
+
+def test_folder_lock():
+    d = make_tmp_dir("chat-keys-lock-")
+    rooms = prepare(d, "linux")
+    svc = ChatService(d)
+    svc.unlock_identity(PASS)
+    before = files(d)
+    real = svc.store.lock
+    with FL.FolderLock(d).held():                       # as another program would
+        svc.store.lock = lambda wait=0.1: real(min(wait, 0.1))
+        for fn in (lambda: svc.import_identity(SK_B.hex(), PASS, replace=True), lambda: svc.create_private_room("Late")):
+            got = refusal(fn)
+            check(got == "busy" and files(d) == before and svc._room_secrets == rooms, f"a held folder refuses and changes nothing ({got})")
+        keep, http_api._svc = http_api._svc, svc
+        try:
+            st, j, _ = post("/api/chat/identity", {"action": "generate", "passphrase": PASS, "replace": True})
+        finally:
+            http_api._svc = keep
+        check((st, j["code"]) == (409, "busy") and "Nothing was changed" in j["detail"], f"the page is told (got {st} {j})")
+    svc.store.lock = real
+    p = subprocess.run([sys.executable, __file__, "--child", "hold", "hold", str(d)], timeout=60)
+    check(p.returncode == 77, "a program ended while it held the folder")
+    svc.import_identity(SK_B.hex(), PASS, replace=True)
+    svc.shutdown()
+    check(reopened(d) == (PK_B, rooms, NAMES), "its lock ended with it")
+
+
+def test_foreign_identity():
+    d = make_tmp_dir("chat-keys-windows-")
+    rooms = prepare(d, "win32")                         # made on Windows, moved to a Mac or Linux computer
+    before = files(d)
+    on("linux")
+    svc = ChatService(d)
+    keep, http_api._svc = http_api._svc, svc
+    try:
+        got = refusal(lambda: svc.generate_identity(PASS))
+        check(got == "identity_foreign" and files(d) == before, f"creating an identity leaves the Windows file alone ({got})")
+        check(http_api.status()["foreign_identity"] == "windows", "the status names the Windows identity")
+        for body in ({"action": "generate", "passphrase": PASS}, {"action": "import", "secret": SK_B.hex(), "passphrase": PASS},
+                     {"action": "unlock", "passphrase": PASS}):
+            st, j, _ = post("/api/chat/identity", body)
+            check((st, j["code"]) == (409, "identity_foreign") and "made on Windows" in j["detail"] and "Export" in j["detail"]
+                  and len(j["detail"]) <= 200, f"{body['action']}: refused, with what to do (got {st} {j})")
+        got = refusal(lambda: svc.store.save_identity(SK_B, PASS, create_only=True))
+        check(got.startswith("FileExistsError") and files(d) == before, f"create_only refuses a file of the other kind ({got})")
+        svc.import_identity(SK_B.hex(), PASS, replace=True)
+        check((d / "identity.dpapi.kept").read_bytes() == before[ST.IDENTITY_DPAPI], "an explicit replacement sets the file aside")
+        check((d / ST.ROOMS_DPAPI).read_bytes() == before[ST.ROOMS_DPAPI], "and leaves its rooms alone")
+    finally:
+        http_api._svc = keep
+        svc.shutdown()
+    (d / ST.IDENTITY_NIP49).unlink()
+    (d / "identity.dpapi.kept").rename(d / ST.IDENTITY_DPAPI)
+    on("win32")
+    check(reopened(d) == (PK_A, rooms, NAMES), "back on Windows, renamed back, all of it opens")
+
+    d = make_tmp_dir("chat-keys-mac-")                  # made on a Mac or Linux computer, moved to Windows
+    rooms = prepare(d, "linux")
+    before = files(d)
+    on("win32")
+    svc = ChatService(d)
+    keep, http_api._svc = http_api._svc, svc
+    try:
+        check(http_api.status()["foreign_identity"] == "mac_linux", "the status names the Mac or Linux identity")
+        st, j, _ = post("/api/chat/identity", {"action": "generate"})
+        check((st, j["code"]) == (409, "identity_exists") and "Unlock it with its passphrase" in j["detail"], f"creating says so ({j})")
+        got = refusal(lambda: svc.store.save_identity(SK_B, None, create_only=True))
+        check(got.startswith("FileExistsError") and files(d) == before, f"create_only refuses it on Windows too ({got})")
+        svc.unlock_identity(PASS)
+        svc.import_identity(SK_B.hex(), None, replace=True)
+        check((d / "identity.ncryptsec.kept").read_bytes() == before[ST.IDENTITY_NIP49], "and a replacement sets it aside")
+    finally:
+        http_api._svc = keep
+        svc.shutdown()
+    check(reopened(d) == (PK_B, rooms, NAMES), "its rooms come along")
+
+
+def test_leftovers_go():
+    d = make_tmp_dir("chat-keys-left-")
+    rooms = prepare(d, "linux")
+    s = ST.ChatStore(d)
+    s.stage_room_secrets(rooms, SK_B)                   # a change to B stopped before the identity was saved
+    waiting = [n for n in files(d) if n.endswith(".next")]
+    check(len(waiting) == 1, "a stopped change left its waiting file")
+    (d / ST.ROOMS_NEXT).write_bytes((d / waiting[0]).read_bytes())       # as the version before named it
+    check(PK_B[:16] not in waiting[0] and SK_B.hex()[:16] not in waiting[0], "its name tells nobody whose it is")
+    left = files(d)
+    locked = ChatService(d)
+    locked.shutdown()
+    check(files(d) == left, "nothing goes before the saved identity opened its rooms")
+    check(reopened(d) == (PK_A, rooms, NAMES), "the old identity opens every room")
+    check(sorted(files(d)) == [ST.IDENTITY_NIP49, ST.ROOMS_SEALED], f"then the leftovers go (got {sorted(files(d))})")
+    s.stage_room_secrets(rooms, SK_B)
+    (d / ST.ROOMS_SEALED).write_bytes(b"damaged")
+    pub, got, usable = reopened(d)
+    check(not got and any(n.endswith(".next") for n in files(d)), "while no room file opens, the waiting one stays")
+    s.close()
+
+
+def seal_19(rooms, sk):
+    """A room file exactly as version 1.9 wrote it."""
+    k = crypto.hkdf_expand(crypto.hkdf_extract(b"libre-terminal/room-secrets/v1", sk), b"seal", 32)
+    return crypto.nip44_encrypt(json.dumps({r: v.hex() for r, v in rooms.items()}, separators=(",", ":")), k)
+
+
+def read_19(path, sk):
+    """The rooms version 1.9 sees: rooms.sealed under the identity key, nothing else."""
+    k = crypto.hkdf_expand(crypto.hkdf_extract(b"libre-terminal/room-secrets/v1", sk), b"seal", 32)
+    raw = json.loads(crypto.nip44_decrypt((path / "rooms.sealed").read_text(encoding="ascii").strip(), k))
+    return {r: bytes.fromhex(v) for r, v in raw.items()}
+
+
+def test_version_19():
+    d = make_tmp_dir("chat-keys-19-")
+    rooms = prepare(d, "linux")
+    (d / "identity.ncryptsec").write_text(crypto.nip49_encrypt(SK_A, PASS), encoding="ascii")
+    (d / "rooms.sealed").write_text(seal_19(rooms, SK_A), encoding="ascii")
+    check(reopened(d) == (PK_A, rooms, NAMES), "the files of 1.9 open")
+    svc = ChatService(d)
+    svc.unlock_identity(PASS)
+    svc.import_identity(SK_B.hex(), PASS, replace=True)
+    svc.shutdown()
+    check(read_19(d, SK_B) == rooms and crypto.nip49_decrypt((d / "identity.ncryptsec").read_text(encoding="ascii"), PASS)[0] == SK_B,
+          "after a change 1.9 opens the identity and every room")
+    (d / "rooms.sealed").write_text(seal_19(rooms, SK_A), encoding="ascii")       # stopped halfway by the version before
+    (d / "rooms.sealed.next").write_text(seal_19(rooms, SK_B), encoding="ascii")
+    check(reopened(d) == (PK_B, rooms, NAMES) and read_19(d, SK_B) == rooms and not (d / "rooms.sealed.next").exists(),
+          "a waiting file of the version before opens and moves into place")
+
+
+def hold(path):
+    from pathlib import Path
+    with FL.FolderLock(Path(path)).held():
+        os._exit(77)
+
+
 if __name__ == "__main__":
     if CHILD is not None:
-        child(*CHILD)
+        {"race": lambda: racer(CHILD[0], CHILD[2]), "hold": lambda: hold(CHILD[2])}.get(CHILD[1], lambda: child(*CHILD))()
+    test_locked_then_refused()
+    test_memory_follows_disk()
+    test_two_programs_replace()
+    test_other_program()
+    test_folder_lock()
+    test_foreign_identity()
+    test_leftovers_go()
+    test_version_19()
     test_two_windows_create()
     test_killed_change("linux")
     test_killed_change("win32")

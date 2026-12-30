@@ -2,17 +2,20 @@
 
 Covers: a read mark never passes the newest stored message, never moves back when two windows report at once, and never
 clears another room or thread; a muted person leaves no unread number and no preview in any list, and both return on
-unmute; messages the owner sent under an earlier identity are not unread and still read as the owner's; all of it after
-a restart.
+unmute; opening a muted person's thread reads nothing; deleted messages give a thread no time and no place in the list;
+messages the owner sent under an earlier identity are not unread and still read as the owner's; all of it after a
+restart; chat.db never names an identity that its messages do not show.
 """
 
 import hashlib
+import json
+import sqlite3
 import threading
 
 from _common import check, done, make_tmp_dir
 
 from chat import constants as K  # noqa: E402
-from chat import crypto, http_api  # noqa: E402
+from chat import crypto, http_api, relay  # noqa: E402
 from chat.service import ChatService  # noqa: E402
 
 PASS = "test passphrase"
@@ -154,7 +157,6 @@ def test_new_identity_unread():
     add(svc, "room", GLOBAL, PK_P)
     want = svc.unread_counts()
     check(want == {"room": 1, "dm": 1}, f"one of each is unread (got {want})")
-    svc.store.set_meta("own_keys", None)                # a folder written before keys were remembered
     svc.import_identity(SK_B.hex(), PASS, replace=True)
     for label in ("after a change of identity", "and a restart"):
         check(svc.unread_counts() == want and thread(svc, PK_P)["unread"] == 1, f"{label}: own old messages are not unread")
@@ -166,7 +168,115 @@ def test_new_identity_unread():
     svc.shutdown()
 
 
+def test_muted_thread_stays_unread():
+    svc = service()
+    d = svc.store.dir
+    rid = svc.join_named_room("rates")["id"]
+    add(svc, "dm", PK_P, PK_P, "read before the mute")
+    svc.mark_read("dm", PK_P)
+    for text in ("one", "two", "three"):
+        last = add(svc, "dm", PK_P, PK_P, text)
+        add(svc, "room", rid, PK_P, text)
+    svc.add_mute("pubkey", PK_P)
+    for body in ({}, {"seq": last}):
+        got = read(svc, {"scope": "dm", "peer": PK_P, **body})
+        check(got["unread"]["dm"] == 0 and set(got) == {"ok", "unread", "unread_mentions", "rooms"}, f"muted: opened, nothing to count ({got})")
+    svc.mark_read("room", rid)
+    svc.shutdown()
+    svc = service(d)
+    svc.remove_mute("pubkey", PK_P)
+    check(thread(svc, PK_P)["unread"] == 3 and svc.unread_counts()["dm"] == 3, "what the muted thread did not show is unread after the mute")
+    check(svc.unread_counts()["room"] == 0, "the limit: a room read meanwhile stays read, hidden messages included")
+    svc.mark_read("dm", PK_P)
+    check(thread(svc, PK_P)["unread"] == 0, "opened again, it is read")
+    svc.shutdown()
+
+
+def test_deleted_count_for_nothing():
+    svc = service()
+    add(svc, "dm", PK_Q, PK_Q, "older, kept")
+    kept_at = 1_800_000_000 + _n[0]
+    for peer, text in ((PK_Q, "newest, unsent"), (PK_P, "the only one, unsent")):
+        add(svc, "dm", peer, peer, text)
+        check(svc.store.apply_dm_control("unsend", f"{_n[0]:064x}", peer, peer, "", 1_800_000_000 + _n[0]), "unsent")
+    rows = [(t["peer"], t["last_ts"], t["preview"], t["unread"]) for t in svc.list_dm_threads()]
+    check(rows == [(PK_Q, kept_at, "older, kept", 1)], f"no time from an unsent message, no thread of unsent ones only (got {rows})")
+    svc.shutdown()
+
+
+def dump(path):
+    db = sqlite3.connect(str(path / "chat.db"))
+    try:
+        return "\n".join(db.iterdump())
+    finally:
+        db.close()
+
+
+def test_no_list_of_identities():
+    svc = service()                                     # A never writes
+    d = svc.store.dir
+    add(svc, "room", GLOBAL, PK_P)
+    svc.import_identity(SK_B.hex(), PASS, replace=True)
+    svc.shutdown()
+    text = dump(d)
+    check(PK_A not in text and PK_B not in text, "an identity without messages is not in chat.db")
+
+    svc = service(d)
+    rid = svc.join_named_room("rates")["id"]
+    add(svc, "room", rid, PK_B, "sent from here")       # as send_room_message leaves it: a row and a relay's answer
+    svc.store.record_ack(f"{_n[0]:064x}", "wss://relay.example", True)
+    svc.import_identity(key("carol")[0].hex(), PASS, replace=True)
+    svc.shutdown()
+    check([ln for ln in dump(d).splitlines() if PK_B in ln and 'INTO "events"' not in ln] == [], "its messages alone name it")
+    svc = service(d)
+    check(svc.unread_counts() == {"room": 1, "dm": 0}, "its room message is still the owner's after a restart")
+    svc.leave_room(rid, delete_history=True)
+    svc.shutdown()
+    check(PK_B not in dump(d), "leave and delete forgets it")
+
+    svc = service(d)                                    # a folder of the version before kept a list
+    svc.store.set_meta("own_keys", json.dumps([PK_A, PK_B]))
+    svc.shutdown()
+    service(d).shutdown()
+    check(PK_A not in dump(d) and PK_B not in dump(d), "an earlier list is dropped")
+
+
+def test_many_identities():
+    svc = service()
+    d = svc.store.dir
+    keys = [hashlib.sha256(f"former {i}".encode()).hexdigest() for i in range(130)]
+    for k in keys:
+        add(svc, "dm", PK_P, k, "mine, long ago")
+    svc.shutdown()
+    svc = service(d)
+    check(svc.unread_counts()["dm"] == 0 and thread(svc, PK_P)["last_mine"], f"130 earlier keys are all known (got {svc.unread_counts()})")
+    svc.shutdown()
+
+
+def test_unasked_answers():
+    """A relay's OK for a message nobody sent here must not make that message the owner's."""
+    got = []
+
+    class Pool:
+        def _on_ok(self, *a):
+            got.append(a)
+
+        def _deliver(self, conn, msg, size):
+            got.append(msg)
+    conn = relay._RelayConn.__new__(relay._RelayConn)
+    conn.pool, conn.url, conn.auth_event_id, conn.sent_events = Pool(), "wss://relay.example", None, {"ab" * 32: {"id": "ab" * 32}}
+    conn._handle(None, json.dumps(["OK", "cd" * 32, True, ""]))
+    check(not got, f"an answer to nothing sent is ignored (got {got})")
+    conn._handle(None, json.dumps(["OK", "ab" * 32, True, ""]))
+    check(len(got) == 2, "an answer to a sent event is taken")
+
+
 if __name__ == "__main__":
+    test_muted_thread_stays_unread()
+    test_deleted_count_for_nothing()
+    test_no_list_of_identities()
+    test_many_identities()
+    test_unasked_answers()
     test_mark_stops_at_the_newest()
     test_two_windows_mark()
     test_muted_leaves_nothing()

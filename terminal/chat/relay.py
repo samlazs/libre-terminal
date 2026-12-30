@@ -214,7 +214,8 @@ class _RelayConn(threading.Thread):
                 return
             if not ok and is_auth_required(message) and self._try_auth(ws, ("EVENT", eid, message)):
                 return
-            self.sent_events.pop(eid, None)
+            if self.sent_events.pop(eid, None) is None:
+                return                          # an answer to nothing sent here: it would claim a message as the owner's
             self.pool._on_ok(self.url, eid, ok, message)
             self.pool._deliver(self, ["OK", eid, ok, message], size)
             return

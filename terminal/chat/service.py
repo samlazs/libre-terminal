@@ -52,6 +52,7 @@ inside each signed inner room event and DM rumor as ["name", ...], and mutes sta
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
@@ -119,8 +120,40 @@ class RoomSecretsUnreadable(ValueError):
 class IdentityExists(ValueError):
     """An identity is saved here already; nothing was changed."""
 
+    code = "identity_exists"
+
+    def __init__(self, text: str = "an identity already exists"):
+        super().__init__(text)
+
+
+class ForeignIdentity(IdentityExists):
+    """The folder holds an identity only a Windows account opens; nothing was changed."""
+
+    code = "identity_foreign"
+
     def __init__(self):
-        super().__init__("an identity already exists")
+        super().__init__("This folder holds an identity made on Windows; it opens only there. Export it there (Chat "
+                         "settings), then move identity.dpapi out of local/chat here and import the exported key.")
+
+
+class IdentityChanged(ValueError):
+    """Another program saved another identity in this folder; this one changes nothing."""
+
+    code = "identity_changed"
+
+    def __init__(self):
+        super().__init__("Another Libre Terminal window changed the identity in this folder. Nothing was changed here; "
+                         "restart Libre Terminal to use the saved identity.")
+
+
+class RoomFileBusy(ValueError):
+    """The private room file is in use by another program; nothing was changed."""
+
+    code = "busy"
+
+    def __init__(self):
+        super().__init__("Another program is using the file of your private rooms. Nothing was changed; try again in a "
+                         "moment.")
 
 
 class ChatService(UnreadMixin):
@@ -141,6 +174,8 @@ class ChatService(UnreadMixin):
         self._pool_epoch = 0
         self._sk: bytes | None = None
         self._pubkey = ""
+        self._own_known: set | None = None   # every key known as the owner's (unread.py); memory only
+        self._late_security: int | None = None    # key_security that could not be written yet
         self._pool: RelayPool | None = None
         self._dispatcher: threading.Thread | None = None
         self._dispatch_halt: threading.Event | None = None
@@ -229,7 +264,7 @@ class ChatService(UnreadMixin):
         """Earlier versions: drop moderator mutes, and move nothing else (read marks and cursors keep their keys)."""
         try:
             self.store.purge_legacy_moderation()
-        except (RuntimeError, OSError):
+        except (RuntimeError, OSError, sqlite3.Error):
             pass
 
     def _load_room_secrets(self) -> None:
@@ -269,20 +304,47 @@ class ChatService(UnreadMixin):
     def _set_identity(self, sk: bytes) -> None:
         pub = crypto.get_public_key(sk).hex()
         with self._state_lock:
-            changed = pub != self._pubkey
+            before = self._pubkey
             self._sk = bytes(sk)
             self._pubkey = pub
-            pool = self._pool
+        self._identity_ready(before)
+
+    def _identity_ready(self, before: str) -> None:
+        """What follows a new or unlocked identity, `before` being the public key held until now."""
+        with self._state_lock:
+            pub, pool = self._pubkey, self._pool
+            changed = pub != before
             locked_rooms = (self._secrets_state == "locked"
                             or any(r["kind"] == "private" and r["id"] not in self._room_keys
                                    for r in self._settings["rooms"]))
-        self._remember_own_key()
+        self._remember_own_key(before, pub)
         self._purge_blocked(pub)
-        if locked_rooms:
+        if locked_rooms or (before and changed):
             self._load_room_secrets()
+        self._tidy_identity(0.0)
         if pool is not None and (changed or locked_rooms):  # start (or re-address) the DM and private room subs
             pool.set_relays(self._pool_relays())
             pool.refresh_subscriptions()
+
+    def _tidy_identity(self, wait: float = 1.0) -> None:
+        """Finish what an identity change left: the room file moves into place, staged and temporary files go, the
+        origin of the key is noted. Only while the saved identity is the one held here; else another time."""
+        try:
+            with self._state_lock:
+                sk, late = self._sk, self._late_security
+            if sk is None or self.store.identity_format() is None:
+                return
+            with self.store.lock(wait):
+                if self.store.identity_mark() is None or self.store.identity_changed():
+                    return
+                self.store.promote_room_secrets(sk)
+                self.store.sweep_leftovers()
+                if late is not None:
+                    self.store.set_meta("key_security", str(late))
+                    with self._state_lock:
+                        self._late_security = None
+        except (OSError, ValueError, RuntimeError, sqlite3.Error):
+            pass
 
     @staticmethod
     def _active(entry: dict) -> bool:
@@ -358,7 +420,8 @@ class ChatService(UnreadMixin):
         except RuntimeError:
             latest = 0
         ident = self._identity_info()
-        ident.update({"exists": fmt is not None or unlocked, "format": fmt, "unlocked": unlocked})
+        ident.update({"exists": fmt is not None or unlocked, "format": fmt, "unlocked": unlocked,
+                      "foreign": self.store.foreign_identity()})
         try:
             requests = len(self.list_requests())
         except RuntimeError:
@@ -433,6 +496,7 @@ class ChatService(UnreadMixin):
             self._gen += 1
             self._cond.notify_all()
         self._stop_pool()
+        self._tidy_identity()
         with self._state_lock:
             self._sk = None
             self._room_secrets = {}
@@ -774,7 +838,7 @@ class ChatService(UnreadMixin):
         now drops, and display names it refuses. Never creates chat.db."""
         try:
             self.store.purge_blocked(me, blocklist.VERSION, blocklist.is_blocked_event, blocklist.is_blocked)
-        except (RuntimeError, OSError, ValueError):
+        except (RuntimeError, OSError, ValueError, sqlite3.Error):
             pass
 
     # ------------------------------------------------------------------ local mutes (never published)
@@ -1112,31 +1176,75 @@ class ChatService(UnreadMixin):
         return sk, sec
 
     def _store_new_identity(self, sk: bytes, passphrase, replace: bool, *, key_security: int = 1) -> dict:
+        """Save a new or imported identity. The order keeps one rule: until the new identity is saved, everything of the
+        present one stays; the file of its rooms goes only once the new identity and its own room file were read back
+        from disk. A refusal (ValueError, OSError) means nothing was changed."""
         self._check_open()
-        with self._write_lock:                  # one identity change at a time: two windows never both create one
-            if not replace and self.store.identity_format() is not None:
-                raise IdentityExists()
+        store = self.store
+        crypto.get_public_key(sk)               # validates the key
+        seen = store.identity_mark()
+        with self._write_lock, store.lock():    # one change at a time, in every window and program on this folder
+            if not replace:
+                if store.identity_format() is not None:
+                    raise IdentityExists()
+                if store.foreign_identity():
+                    raise ForeignIdentity()
+            store.check_passphrase(passphrase)
             with self._state_lock:
-                state, kept = self._secrets_state, dict(self._room_secrets)
-            reseal = self.store.room_secrets_sealed_by_identity() and state != "unreadable"
-            if reseal and state == "locked":
-                raise ValueError("unlock the identity first: private room secrets are sealed under it")
+                old, before = self._sk, self._pubkey
+            if store.identity_changed() or (old is None and store.identity_mark() != seen):
+                raise IdentityChanged()
+            kept = self._rooms_to_carry(old)
             self._emit_secret(sk)
-            self._remember_own_key()            # the key being replaced
-            if reseal:                          # sealed under the old key: readable under the new one before it is saved
-                self.store.stage_room_secrets(kept, sk)
+            present = store.identity_mark()
             try:
-                self.store.save_identity(sk, passphrase, create_only=not replace)
-            except FileExistsError:
-                raise IdentityExists() from None
-            if reseal:
-                try:
-                    self.store.promote_room_secrets()
-                except OSError:
-                    pass                        # the waiting file is read, and moved, the next time they are loaded
-            self.store.set_meta("key_security", str(key_security))
-            self._set_identity(sk)
+                if kept is not None:            # readable under the new identity before that is saved
+                    store.stage_room_secrets(kept, sk)
+                store.save_identity(sk, passphrase, create_only=not replace)
+            except Exception as e:
+                if store.identity_mark() == present:
+                    store.unstage_room_secrets(sk)
+                    if isinstance(e, FileExistsError):
+                        raise IdentityExists() from None
+                    raise
+                # the new identity took its place before the error: go on with what is on disk
+            with self._state_lock:              # saved: memory follows at once, whatever happens to the rest
+                self._sk, self._pubkey, self._late_security = bytes(sk), crypto.get_public_key(sk).hex(), key_security
+                if kept is not None:
+                    self._room_secrets, self._secrets_state = dict(kept), "ok"
+                    self._rebuild_room_keys()
+            try:
+                if kept is not None:
+                    store.promote_room_secrets(sk)
+                    store.drop_replaced_rooms()
+            except Exception:  # noqa: BLE001
+                self.errors += 1                # the waiting file is read, and moved, the next time (_tidy_identity)
+            try:
+                self._identity_ready(before)
+            except Exception:  # noqa: BLE001
+                self.errors += 1                # the identity is saved and in use: no longer a failed change
         return self._identity_info()
+
+    def _rooms_to_carry(self, old: bytes | None) -> dict | None:
+        """The private room secrets that must follow the identity, as they are on disk (another window may have added
+        some); None when none depend on it, or when they open with neither key and stay as they are. The present
+        identity's own file is in place afterwards, so that a new staged one never takes its place."""
+        store = self.store
+        if not store.room_secrets_sealed_by_identity():
+            return None
+        if old is None:
+            raise ValueError("unlock the identity first: private room secrets are sealed under it")
+        try:
+            kept = store.read_room_secrets(old)
+            store.promote_room_secrets(old)
+        except OSError:
+            raise RoomFileBusy() from None
+        except ValueError:
+            with self._state_lock:
+                if self._secrets_state == "ok" and self._room_secrets:
+                    raise RoomSecretsUnreadable() from None      # damaged while in use: memory holds the only good copy
+            return None
+        return kept
 
     def generate_identity(self, passphrase: str | None = None, *, replace: bool = False) -> dict:
         return self._store_new_identity(crypto.generate_secret_key(), passphrase, replace, key_security=1)
@@ -1150,7 +1258,7 @@ class ChatService(UnreadMixin):
         self._check_open()
         sk = self.store.load_identity(passphrase)
         if sk is None:
-            raise ValueError("no identity")
+            raise ForeignIdentity() if self.store.foreign_identity() else ValueError("no identity")
         self._emit_secret(sk)
         self._set_identity(sk)
         return self._identity_info()
@@ -1160,7 +1268,9 @@ class ChatService(UnreadMixin):
         if not isinstance(passphrase, str) or len(passphrase) < 8:
             raise ValueError("passphrase must be at least 8 characters")
         sk = self._require_sk()
-        sec_raw = self.store.get_meta("key_security", "1")
+        with self._state_lock:
+            late = self._late_security
+        sec_raw = late if late is not None else self.store.get_meta("key_security", "1")
         sec = int(sec_raw) if str(sec_raw) in ("0", "1", "2") else 1
         return {"ncryptsec": crypto.nip49_encrypt(sk, passphrase, key_security=sec), **self._identity_info()}
 
@@ -1875,32 +1985,56 @@ class ChatService(UnreadMixin):
         self._sync_touch("room:" + rk.room_id)
         return out
 
+    def _saved_secrets(self) -> dict:
+        """The room secrets on disk, to change and save again (caller holds the folder): another window may have saved
+        some, or another identity, since they were loaded."""
+        try:
+            if self.store.identity_changed():
+                raise IdentityChanged()
+            saved = self.store.read_room_secrets(self._sk)
+        except OSError:
+            raise RoomFileBusy() from None
+        except IdentityChanged:
+            raise
+        except ValueError:
+            raise RoomSecretsUnreadable() from None
+        return saved if self.store.has_room_secrets() else dict(self._room_secrets)
+
     def _keep_secret(self, rk: room.RoomKey, secret: bytes, owner: str | None = None) -> None:
         """Seal a private room secret with the others (DPAPI, else under the unlocked identity). Holds the write lock,
         so an identity change that re-seals the secrets cannot drop this one."""
-        with self._write_lock, self._state_lock:
+        with self._write_lock, self._state_lock, self.store.lock():
             sk = self._sk
             if self._secrets_state == "unreadable":
                 raise RoomSecretsUnreadable()
             if self._secrets_state == "locked" or (not self.store.seal_with_dpapi and sk is None):
                 raise ValueError("unlock the identity to keep private rooms")
-            if len(self._room_secrets) >= constants.MAX_ROOMS and rk.room_id not in self._room_secrets:
+            saved = self._saved_secrets()
+            if len(saved) >= constants.MAX_ROOMS and rk.room_id not in saved:
                 raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
-            secrets_now = {**self._room_secrets, rk.room_id: bytes(secret)}
+            secrets_now = {**saved, rk.room_id: bytes(secret)}
             self._emit_room_secret(secret, rk.name, owner)
             self.store.save_room_secrets(secrets_now, sk)
             self._room_secrets = secrets_now
+
+    def _retry_secrets(self) -> None:
+        """RoomSecretsUnreadable, unless the file opens now (it may only have been in use at the start)."""
+        with self._state_lock:
+            closed = self._secrets_state == "unreadable"
+        if closed:
+            self._load_room_secrets()
+            with self._state_lock:
+                if self._secrets_state == "unreadable":
+                    raise RoomSecretsUnreadable()
 
     def create_private_room(self, name: str = "") -> dict:
         """A new private room (32 random bytes); share it with invite_code(). -> its public view (never the secret)."""
         self._check_open()
         clean = room.clean_room_name(name) or PRIVATE_ROOM_DEFAULT_NAME
+        self._retry_secrets()
         with self._state_lock:
-            if self._secrets_state == "unreadable":
-                raise RoomSecretsUnreadable()
             if len(self._settings["rooms"]) >= constants.MAX_ROOMS:
                 raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
-        with self._state_lock:
             me = self._pubkey
         secret = room.new_room_secret()
         rk = room.derive_private_room(secret, clean)
@@ -1920,9 +2054,7 @@ class ChatService(UnreadMixin):
         self._check_open()
         info = room.decode_invite_info(code)
         secret, name = info["secret"], info["name"]
-        with self._state_lock:
-            if self._secrets_state == "unreadable":
-                raise RoomSecretsUnreadable()
+        self._retry_secrets()
         clean = name or PRIVATE_ROOM_DEFAULT_NAME
         rk = room.derive_private_room(secret, clean)
         entry = self._room_entry(rk.room_id)
@@ -2010,11 +2142,12 @@ class ChatService(UnreadMixin):
                 if entry["kind"] == "private" and room_id not in self._room_secrets and self._secrets_state == "locked":
                     raise ValueError("unlock the identity to change private rooms")
                 if room_id in self._room_secrets:
-                    rest = {k: v for k, v in self._room_secrets.items() if k != room_id}
-                    if not self.store.seal_with_dpapi and rest and self._sk is None:
-                        raise ValueError("unlock the identity to change private rooms")
-                    self.store.save_room_secrets(rest, self._sk)
-                    self._room_secrets = rest
+                    with self.store.lock():
+                        rest = {k: v for k, v in self._saved_secrets().items() if k != room_id}
+                        if not self.store.seal_with_dpapi and rest and self._sk is None:
+                            raise ValueError("unlock the identity to change private rooms")
+                        self.store.save_room_secrets(rest, self._sk)
+                        self._room_secrets = rest
                 rooms = [dict(r) for r in self._settings["rooms"] if r["id"] != room_id]
                 self._save_settings({**self._settings, "rooms": rooms})
             if delete_history:

@@ -4,40 +4,55 @@ A read mark is the local arrival number (seq) up to which one room or one direct
 forward, in one database step, and never past the newest stored message, so a message that comes later is always unread.
 Messages of the owner's own keys, the present one and any used here before, are never unread. A muted person leaves no
 count and no preview.
+
+Earlier keys are not listed anywhere: they are read off the messages themselves (the owner's side of a direct message
+thread, room messages that a relay acknowledged to this computer), so they are forgotten with the last of those
+messages and nothing on disk links two keys that the messages do not link already. The limit: a room message written
+under an earlier key on another device, with no such trace here, counts like anyone's.
+
+Read marks and mutes: opening a muted person's direct thread shows nothing, so it moves no mark and their messages are
+unread again once unmuted. A room has one mark for everyone in it: reading it while someone there is muted also passes
+over their hidden messages, and they stay read after the mute ends.
 """
 
 import json
+import sqlite3
 
 from . import constants, crypto
 from .events import is_hex64
 
-OWN_KEYS_META = "own_keys"             # meta: the public keys used on this computer, oldest first
-MAX_OWN_KEYS = 100
+_OWN_AUTHORS = """
+    SELECT DISTINCT pubkey FROM events WHERE scope='dm' AND peer != '' AND pubkey != peer
+    UNION SELECT DISTINCT pubkey FROM events WHERE scope='room' AND (id IN (SELECT event_id FROM relay_acks)
+        OR (outer_id != '' AND outer_id IN (SELECT event_id FROM relay_acks)))"""
 
 
 class UnreadMixin:
-    """Needs of the service: store, _state_lock, _pubkey, _mutes(), _visible(), _sql(), _notify(), _room_entry()
-    and get_peer_dm_relays()."""
+    """Needs of the service: store, _state_lock, _pubkey, _own_known, _mutes(), _pubkey_muted(), _visible(), _sql(),
+    _notify(), _room_entry() and get_peer_dm_relays()."""
 
     # ------------------------------------------------------------------ the owner's own keys
     def _own_keys(self) -> list[str]:
+        """Every key known as the owner's: the present one, those used since the start, and those the stored messages
+        show (read once per start)."""
         with self._state_lock:
-            me = self._pubkey
-        try:
-            raw = json.loads(self.store.get_meta(OWN_KEYS_META) or "[]")
-        except (ValueError, TypeError, RuntimeError):
-            raw = []
-        keys = [k for k in raw if is_hex64(k)] if isinstance(raw, list) else []
-        return keys if not me or me in keys else keys + [me]
+            me, known = self._pubkey, self._own_known
+        if known is None:
+            try:
+                found = {r[0] for r in self._sql(_OWN_AUTHORS)}
+            except (RuntimeError, sqlite3.Error):
+                return [me] if me else []
+            with self._state_lock:
+                known = self._own_known = (self._own_known or set()) | found
+        with self._state_lock:
+            return sorted(known | ({me} if me else set()))
 
-    def _remember_own_key(self) -> None:
-        """Keep the present public key, so its messages are still known as the owner's after a change of identity.
-        Never creates chat.db."""
-        try:
-            if self.store._db_exists():
-                self.store.set_meta(OWN_KEYS_META, json.dumps(self._own_keys()[-MAX_OWN_KEYS:]))
-        except (RuntimeError, OSError):
-            pass
+    def _remember_own_key(self, *keys: str) -> None:
+        """Keys used in this session (memory only)."""
+        self._own_keys()
+        with self._state_lock:
+            if self._own_known is not None:
+                self._own_known |= {k for k in keys if k}
 
     # ------------------------------------------------------------------ unread messages
     def _unread_where(self, scope: str, peer: str) -> tuple[str, list]:
@@ -104,9 +119,10 @@ class UnreadMixin:
     # ------------------------------------------------------------------ direct message threads
     def list_dm_threads(self) -> list[dict]:
         """[{peer, npub, name, nickname, contact, origin, last_ts, unread, preview, last_mine, has_inbox, muted}],
-        newest first. A muted person's thread stays in the list, last, with no count, time or preview."""
+        newest first. Deleted messages count for nothing: a thread without any other is not listed. A muted person's
+        thread stays in the list, last, with no count, time or preview."""
         rows = self._sql("SELECT peer, MAX(created_at) AS last_ts FROM events WHERE scope='dm' AND peer != '' "
-                         "GROUP BY peer ORDER BY last_ts DESC, peer LIMIT ?", (constants.RETENTION_DM_THREADS,))
+                         "AND deleted=0 GROUP BY peer ORDER BY last_ts DESC, peer LIMIT ?", (constants.RETENTION_DM_THREADS,))
         rows = [r for r in rows if is_hex64(r["peer"])]
         peers = [r["peer"] for r in rows]
         profiles = self.store.get_profiles(peers) if peers else {}
@@ -131,7 +147,8 @@ class UnreadMixin:
     # ------------------------------------------------------------------ read marks
     def mark_read(self, scope: str, peer: str = "", seq: int | None = None) -> dict:
         """Move the read mark of a room (peer = room id, default the global room) or of one DM thread forward (to seq,
-        default the newest row; never past the newest row). -> {scope, peer, seq: the mark now}."""
+        default the newest row; never past the newest row). A muted person's thread keeps its mark: nothing of it was
+        shown. -> {scope, peer, seq: the mark now}."""
         self._check_open()
         if scope == "room":
             peer = peer or constants.GLOBAL_CHANNEL_ID
@@ -146,6 +163,8 @@ class UnreadMixin:
             raise ValueError("scope must be room or dm")
         if seq is not None and (not isinstance(seq, int) or isinstance(seq, bool) or seq < 0):
             raise ValueError("seq must be a non-negative integer")
+        if scope == "dm" and self._pubkey_muted(peer):
+            seq = 0
         new = self.store.advance_read(read_key(scope, peer), scope, peer, seq)
         self._notify()
         return {"scope": scope, "peer": peer, "seq": new}

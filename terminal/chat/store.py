@@ -7,16 +7,23 @@
   rooms.dpapi         private room secrets sealed with Windows DPAPI (current user), Windows only
   rooms.sealed        the same, NIP-44 encrypted with a key derived from the identity secret, elsewhere (opens only
                       while the identity is unlocked)
-  rooms.sealed.next   only while the identity changes: the same secrets sealed under the new identity, so a stop at any
-                      point leaves one file the saved identity can open
+  rooms.sealed.<tag>.next
+                      only while the identity changes: the same secrets sealed under the new identity. The tag is
+                      derived from that identity's secret, so the file says whose it is to its owner alone. rooms.sealed
+                      is replaced only once the new identity is saved; until then each identity has its own file
+                      (rooms.sealed.next, without a tag, is read as well)
+  *.kept              an identity file of the other system (Windows, or Mac and Linux), set aside when the owner replaced
+                      the identity here; never deleted. Rename it back to use it again
+  .lock               empty; held while the identity or the room secrets change (folder_lock.py)
   chat.db             SQLite (WAL): received events, profiles, mutes, relay cursors, publish acknowledgements and
                       local contacts (nicknames and notes, never published)
 
 Neither the secret key nor a room secret is ever written in plain text. Every file is written atomically (temp file +
-replace). Settings written by earlier versions (enabled, use_moderator, moderator_pubkey, channel_id) migrate on load:
+replace); identity and room files are also read back and opened before they take the place of an older one. Settings written by earlier versions (enabled, use_moderator, moderator_pubkey, channel_id) migrate on load:
 the chat list starts with the global room open and direct messages open.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -30,6 +37,7 @@ import local_paths
 
 from . import constants, crypto, room
 from .events import is_hex64, validate_relay_url
+from .folder_lock import WAIT_SEC, FolderLock
 
 IDENTITY_DPAPI = "identity.dpapi"
 IDENTITY_NIP49 = "identity.ncryptsec"
@@ -38,6 +46,7 @@ DB_FILE = "chat.db"
 ROOMS_DPAPI = "rooms.dpapi"
 ROOMS_SEALED = "rooms.sealed"
 ROOMS_NEXT = "rooms.sealed.next"
+ROOMS_STAGED = "rooms.sealed*.next"
 STALE_TMP_SEC = 3600                  # a temporary file a stopped program left behind is removed after this long
 PRIVATE_ROOM_DEFAULT_NAME = "Private room"
 CONTACT_ORIGINS = ("", "card", "hello", "accepted")
@@ -292,11 +301,17 @@ class ChatStore:
         self._conn: sqlite3.Connection | None = None
         self._closed = False
         self._inserts = 0
+        self._folder = FolderLock(self.dir)
+        self._identity_mark: str | None = None            # the identity file this program last opened or saved
         self.seal_with_dpapi = sys.platform == "win32"    # private room secrets: DPAPI, else NIP-44 under the identity
 
     # ------------------------------------------------------------------ files
     def _ensure_dir(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
+
+    def lock(self, wait: float = WAIT_SEC):
+        """Hold the folder against every other program (FolderBusy when one holds it)."""
+        return self._folder.held(wait)
 
     def _drop(self, *names: str) -> None:
         for name in names:
@@ -305,11 +320,43 @@ class ChatStore:
             except FileNotFoundError:
                 pass
 
-    def _sweep_tmp(self, name: str) -> None:
+    def _drop_leftover(self, *names: str) -> None:
+        """Remove files whose content is saved elsewhere; one that is in use now goes another time."""
+        for name in names:
+            try:
+                self._drop(name)
+            except OSError:
+                pass
+
+    def _read(self, name: str) -> bytes:
+        """The file, asked again for a moment while another program (a virus scanner) keeps it closed to readers."""
+        for wait in (0.05, 0.1, 0.2, 0.4, None):
+            try:
+                return (self.dir / name).read_bytes()
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+
+    def _sync_dir(self) -> None:
+        if os.name == "nt":
+            return
+        try:
+            fd = os.open(self.dir, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+
+    def _sweep_tmp(self, name: str, age: float = STALE_TMP_SEC) -> None:
         """Remove what a program stopped in the middle of writing this file left behind."""
         for old in self.dir.glob(f".{name}.*.tmp"):
             try:
-                if time.time() - old.stat().st_mtime > STALE_TMP_SEC:
+                if time.time() - old.stat().st_mtime >= age:
                     old.unlink()
             except OSError:
                 pass
@@ -331,7 +378,10 @@ class ChatStore:
             return
         os.unlink(tmp)
 
-    def _atomic_write(self, name: str, data: bytes, private: bool = False, *, create_only: bool = False) -> None:
+    def _atomic_write(self, name: str, data: bytes, private: bool = False, *, create_only: bool = False,
+                      proof=None) -> None:
+        """proof(bytes read back from disk) must be true before the new file takes the old one's place; OSError
+        otherwise. Nothing fails once it has."""
         self._ensure_dir()
         self._sweep_tmp(name)
         path = self.dir / name
@@ -343,12 +393,22 @@ class ChatStore:
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
+            if proof is not None:
+                back = tmp.read_bytes()
+                try:
+                    ok = back == data and proof(back)
+                except ValueError:
+                    ok = False
+                if not ok:
+                    raise OSError(f"{name} did not read back as written")
+            if private and os.name != "nt":
+                os.chmod(tmp, 0o600)
             if create_only:
                 self._create_only(tmp, path)
             else:
                 local_paths.replace_file(tmp, path)
-            if private and os.name != "nt":
-                os.chmod(path, 0o600)
+            if private:
+                self._sync_dir()
         except BaseException:
             try:
                 tmp.unlink()
@@ -364,49 +424,109 @@ class ChatStore:
             return "ncryptsec"
         return None
 
+    def foreign_identity(self) -> str:
+        """The other system whose identity this folder holds: "windows" (only that account opens it), "mac_linux" (opens
+        here with its passphrase), or ""."""
+        fmt = self.identity_format()
+        if sys.platform == "win32":
+            return "mac_linux" if fmt == "ncryptsec" else ""
+        return "windows" if fmt is None and (self.dir / IDENTITY_DPAPI).exists() else ""
+
+    @staticmethod
+    def _mark(fmt: str, data: bytes) -> str:
+        return fmt + ":" + hashlib.sha256(data).hexdigest()
+
+    def identity_mark(self) -> str | None:
+        """What identifies the identity file on disk now; None without one."""
+        fmt = self.identity_format()
+        if fmt is None:
+            return None
+        try:
+            return self._mark(fmt, self._read(IDENTITY_DPAPI if fmt == "dpapi" else IDENTITY_NIP49))
+        except FileNotFoundError:
+            return None
+
+    def identity_changed(self) -> bool:
+        """True when another program saved an identity here since this one last opened or saved it."""
+        now = self.identity_mark()
+        return self._identity_mark is not None and now is not None and now != self._identity_mark
+
     def save_identity_dpapi(self, sk: bytes, *, create_only: bool = False) -> None:
         crypto.get_public_key(sk)  # validates the key
-        self._atomic_write(IDENTITY_DPAPI, _dpapi(bytes(sk), True), private=True, create_only=create_only)
+        self._save_identity_file("dpapi", IDENTITY_DPAPI, _dpapi(bytes(sk), True), create_only,
+                                 lambda back: _dpapi(back, False) == bytes(sk))
+
+    def _save_identity_file(self, fmt: str, name: str, data: bytes, create_only: bool, proof) -> None:
+        try:
+            self._atomic_write(name, data, private=True, create_only=create_only, proof=proof)
+        except Exception:
+            if self.identity_mark() == self._mark(fmt, data):      # in place before the error
+                self._identity_mark = self._mark(fmt, data)
+            raise
+        self._identity_mark = self._mark(fmt, data)
 
     def load_identity_dpapi(self) -> bytes | None:
-        path = self.dir / IDENTITY_DPAPI
-        if not path.exists():
+        if not (self.dir / IDENTITY_DPAPI).exists():
             return None
-        sk = _dpapi(path.read_bytes(), False)
+        data = self._read(IDENTITY_DPAPI)
+        sk = _dpapi(data, False)
         if len(sk) != 32:
             raise ValueError("stored identity is corrupted")
+        self._identity_mark = self._mark("dpapi", data)
         return sk
 
     def save_identity_nip49(self, sk: bytes, passphrase: str, *, log_n: int = 16,
                             create_only: bool = False) -> None:
-        if not isinstance(passphrase, str) or not passphrase:
+        self.check_passphrase(passphrase, always=True)
+        data = crypto.nip49_encrypt(bytes(sk), passphrase, log_n=log_n).encode("ascii")
+        self._save_identity_file("ncryptsec", IDENTITY_NIP49, data, create_only,
+                                 lambda back: crypto.nip49_decrypt(back.decode("ascii"), passphrase)[0] == bytes(sk))
+
+    @staticmethod
+    def check_passphrase(passphrase, *, always: bool = False) -> None:
+        """ValueError when save_identity could not work for want of a passphrase."""
+        if (always or sys.platform != "win32") and (not isinstance(passphrase, str) or not passphrase):
             raise ValueError("a passphrase is required")
-        enc = crypto.nip49_encrypt(bytes(sk), passphrase, log_n=log_n)
-        self._atomic_write(IDENTITY_NIP49, enc.encode("ascii"), private=True, create_only=create_only)
 
     def load_identity_nip49(self, passphrase: str) -> bytes | None:
-        path = self.dir / IDENTITY_NIP49
-        if not path.exists():
+        if not (self.dir / IDENTITY_NIP49).exists():
             return None
-        if not isinstance(passphrase, str) or not passphrase:
-            raise ValueError("a passphrase is required")
+        self.check_passphrase(passphrase, always=True)
+        data = self._read(IDENTITY_NIP49)
         try:
-            sk, _ = crypto.nip49_decrypt(path.read_text(encoding="ascii").strip(), passphrase)
+            sk, _ = crypto.nip49_decrypt(data.decode("ascii").strip(), passphrase)
         except (ValueError, UnicodeDecodeError):
             raise ValueError("wrong passphrase or corrupted identity") from None
+        self._identity_mark = self._mark("ncryptsec", data)
         return sk
 
     def save_identity(self, sk: bytes, passphrase: str | None = None, *, create_only: bool = False) -> str:
-        """DPAPI on Windows, NIP-49 (passphrase required) elsewhere. Removes the other format. create_only: never over
-        a saved identity (FileExistsError), whoever wrote it meanwhile. -> format."""
-        if sys.platform == "win32":
-            self.save_identity_dpapi(sk, create_only=create_only)
-            fmt, other = "dpapi", IDENTITY_NIP49
-        else:
-            self.save_identity_nip49(sk, passphrase or "", create_only=create_only)
-            fmt, other = "ncryptsec", IDENTITY_DPAPI
-        self._drop(other)
+        """DPAPI on Windows, NIP-49 (passphrase required) elsewhere. create_only: FileExistsError when an identity of
+        either format is saved here. A file of the other format is set aside, never deleted. -> format."""
+        with self.lock():
+            if create_only and any((self.dir / n).exists() for n in (IDENTITY_DPAPI, IDENTITY_NIP49)):
+                raise FileExistsError("an identity is saved here")
+            if sys.platform == "win32":
+                self.save_identity_dpapi(sk, create_only=create_only)
+                fmt, other = "dpapi", IDENTITY_NIP49
+            else:
+                self.save_identity_nip49(sk, passphrase or "", create_only=create_only)
+                fmt, other = "ncryptsec", IDENTITY_DPAPI
+            self._set_aside(other)
         return fmt
+
+    def _set_aside(self, name: str) -> None:
+        """Rename a file to the first free <name>.kept, .kept-2, ... One that is in use now stays where it is."""
+        if not (self.dir / name).exists():
+            return
+        for n in range(1, 100):
+            try:
+                self._create_only(self.dir / name, self.dir / (f"{name}.kept" + (f"-{n}" if n > 1 else "")))
+                return
+            except FileExistsError:
+                continue
+            except OSError:
+                return
 
     def load_identity(self, passphrase: str | None = None) -> bytes | None:
         """The stored secret key, None when there is none; ValueError when locked or the passphrase is wrong."""
@@ -424,95 +544,156 @@ class ChatStore:
 
     # ------------------------------------------------------------------ private room secrets
     @staticmethod
-    def _rooms_seal_key(sk: bytes) -> bytes:
+    def _rooms_prk(sk: bytes) -> bytes:
         crypto.get_public_key(sk)                     # validates the key (ValueError without key material)
-        return crypto.hkdf_expand(crypto.hkdf_extract(_ROOMS_SEAL_SALT, bytes(sk)), b"seal", 32)
+        return crypto.hkdf_extract(_ROOMS_SEAL_SALT, bytes(sk))
+
+    def _rooms_seal_key(self, sk: bytes) -> bytes:
+        return crypto.hkdf_expand(self._rooms_prk(sk), b"seal", 32)
+
+    def _staged_name(self, sk: bytes) -> str:
+        """The file that waits for the identity sk; the name tells nobody else which identity that is."""
+        return f"{ROOMS_SEALED}.{crypto.hkdf_expand(self._rooms_prk(sk), b'staged file name', 8).hex()}.next"
+
+    def _staged(self) -> list[str]:
+        return sorted(p.name for p in self.dir.glob(ROOMS_STAGED))
 
     def has_room_secrets(self) -> bool:
-        return (self.dir / ROOMS_DPAPI).exists() or (self.dir / ROOMS_SEALED).exists()
+        return (self.dir / ROOMS_DPAPI).exists() or (self.dir / ROOMS_SEALED).exists() or bool(self._staged())
 
     def room_secrets_sealed_by_identity(self) -> bool:
         """True when the secrets are sealed under the identity key (they must follow a change of identity)."""
-        return (self.dir / ROOMS_SEALED).exists() and not (self.seal_with_dpapi and (self.dir / ROOMS_DPAPI).exists())
+        return (((self.dir / ROOMS_SEALED).exists() or bool(self._staged()))
+                and not (self.seal_with_dpapi and (self.dir / ROOMS_DPAPI).exists()))
 
     def room_secrets_locked(self, sk: bytes | None) -> bool:
         """True when load_room_secrets(sk) cannot open the secrets only because no identity is unlocked."""
         return sk is None and self.room_secrets_sealed_by_identity()
 
-    def save_room_secrets(self, room_secrets: dict, sk: bytes | None = None) -> None:
-        """{room_id: 32-byte secret} sealed (DPAPI, else NIP-44 under the identity key: sk required). An empty map
-        removes the file."""
-        if not room_secrets:
-            self._drop(ROOMS_DPAPI, ROOMS_SEALED, ROOMS_NEXT)
-            return
-        data = self._rooms_json(room_secrets)
-        if self.seal_with_dpapi:
-            self._atomic_write(ROOMS_DPAPI, _dpapi(data.encode("ascii"), True, _DPAPI_ROOMS_ENTROPY), private=True)
-            other = ROOMS_SEALED
-        else:
-            if sk is None:
-                raise ValueError("unlock the identity to keep private rooms")
-            sealed = crypto.nip44_encrypt(data, self._rooms_seal_key(sk))
-            self._atomic_write(ROOMS_SEALED, sealed.encode("ascii"), private=True)
-            other = ROOMS_DPAPI
-        self._drop(other, ROOMS_NEXT)
-
     @staticmethod
     def _rooms_json(room_secrets: dict) -> str:
         return json.dumps({rid: bytes(sec).hex() for rid, sec in room_secrets.items()}, separators=(",", ":"))
 
-    def stage_room_secrets(self, room_secrets: dict, new_sk: bytes) -> None:
-        """Before the identity changes to new_sk: make the secrets readable after the change as well. With DPAPI they do
-        not depend on the identity; elsewhere a second file sealed under the new key waits beside the current one."""
-        if self.seal_with_dpapi:
-            self.save_room_secrets(room_secrets)
-            return
-        sealed = crypto.nip44_encrypt(self._rooms_json(room_secrets), self._rooms_seal_key(new_sk))
-        self._atomic_write(ROOMS_NEXT, sealed.encode("ascii"), private=True)
+    @staticmethod
+    def _rooms_map(text: str) -> dict:
+        raw = json.loads(text)
+        if not isinstance(raw, dict):
+            raise ValueError("not a map of room secrets")
+        return {rid: bytes.fromhex(sec) for rid, sec in raw.items()
+                if is_hex64(rid) and isinstance(sec, str) and re.fullmatch(r"[0-9a-fA-F]{64}", sec)}
 
-    def promote_room_secrets(self) -> None:
-        """After the identity changed: the waiting file becomes the current one (one step). Nothing to do with DPAPI."""
-        path = self.dir / ROOMS_NEXT
-        if path.exists():
-            local_paths.replace_file(path, self.dir / ROOMS_SEALED)
+    def _open_dpapi(self, data: bytes) -> dict:
+        return self._rooms_map(_dpapi(data, False, _DPAPI_ROOMS_ENTROPY).decode("ascii"))
 
-    def _open_sealed(self, name: str, sk: bytes) -> str:
-        return crypto.nip44_decrypt((self.dir / name).read_text(encoding="ascii").strip(), self._rooms_seal_key(sk))
+    def _open_sealed(self, data: bytes, sk: bytes) -> dict:
+        return self._rooms_map(crypto.nip44_decrypt(data.decode("ascii").strip(), self._rooms_seal_key(sk)))
 
-    def load_room_secrets(self, sk: bytes | None = None) -> dict | None:
-        """{room_id: secret}; {} when there is none; None when sealed under a locked (or another) identity, or by
-        another computer."""
-        try:
-            if self.seal_with_dpapi and (self.dir / ROOMS_DPAPI).exists():
-                text = _dpapi((self.dir / ROOMS_DPAPI).read_bytes(), False, _DPAPI_ROOMS_ENTROPY).decode("ascii")
-            elif (self.dir / ROOMS_SEALED).exists():
-                if sk is None:
-                    return None
-                try:
-                    text = self._open_sealed(ROOMS_SEALED, sk)
-                except (OSError, ValueError, UnicodeDecodeError):
-                    if not (self.dir / ROOMS_NEXT).exists():
-                        raise
-                    text = self._open_sealed(ROOMS_NEXT, sk)     # stopped between the new identity and the new file
-                    try:
-                        self.promote_room_secrets()
-                    except OSError:
-                        pass                    # readable as it is; moved the next time
-            elif (self.dir / ROOMS_DPAPI).exists():
-                return None                     # written by Windows on another computer: not "no rooms"
+    def _write_dpapi(self, room_secrets: dict) -> None:
+        data = _dpapi(self._rooms_json(room_secrets).encode("ascii"), True, _DPAPI_ROOMS_ENTROPY)
+        self._atomic_write(ROOMS_DPAPI, data, private=True, proof=lambda back: self._open_dpapi(back) == room_secrets)
+
+    def _write_sealed(self, name: str, room_secrets: dict, sk: bytes) -> None:
+        data = crypto.nip44_encrypt(self._rooms_json(room_secrets), self._rooms_seal_key(sk)).encode("ascii")
+        self._atomic_write(name, data, private=True, proof=lambda back: self._open_sealed(back, sk) == room_secrets)
+
+    def save_room_secrets(self, room_secrets: dict, sk: bytes | None = None) -> None:
+        """{room_id: 32-byte secret} sealed (DPAPI, else NIP-44 under the identity key: sk required). An empty map
+        removes the file."""
+        with self.lock():
+            if not room_secrets:
+                self._drop(*self._staged(), ROOMS_DPAPI, ROOMS_SEALED)
+                return
+            if self.seal_with_dpapi:
+                self._write_dpapi(room_secrets)
+                other = ROOMS_SEALED
             else:
-                return {}
-            raw = json.loads(text)
-        except (OSError, ValueError, UnicodeDecodeError):
-            return None
-        out = {}
-        for rid, sec in (raw.items() if isinstance(raw, dict) else ()):
-            if is_hex64(rid) and isinstance(sec, str) and len(sec) == 64:
+                if sk is None:
+                    raise ValueError("unlock the identity to keep private rooms")
+                self._write_sealed(ROOMS_SEALED, room_secrets, sk)
+                other = ROOMS_DPAPI
+            self._drop_leftover(other, *self._staged())
+
+    def stage_room_secrets(self, room_secrets: dict, new_sk: bytes) -> None:
+        """Before the identity changes to new_sk: a second file that opens after the change, beside the present one,
+        which stays as it is. DPAPI does not depend on the identity; elsewhere the file is sealed under the new key."""
+        if self.seal_with_dpapi:
+            self._write_dpapi(room_secrets)
+        else:
+            self._write_sealed(self._staged_name(new_sk), room_secrets, new_sk)
+
+    def unstage_room_secrets(self, new_sk: bytes) -> None:
+        """The change to new_sk did not happen: its waiting file goes."""
+        self._drop_leftover(self._staged_name(new_sk))
+
+    def _opens(self, name: str, sk: bytes) -> bool:
+        """OSError when the file cannot be read now."""
+        try:
+            self._open_sealed(self._read(name), sk)
+        except FileNotFoundError:
+            return False
+        except ValueError:
+            return False
+        return True
+
+    def promote_room_secrets(self, sk: bytes) -> None:
+        """With sk the saved identity: rooms.sealed becomes the file sk opens, and the copies left by a stopped or
+        refused change go. Nothing is touched unless sk opens the secrets. OSError when a file is in use."""
+        with self.lock():
+            staged = self._staged()
+            if not staged:
+                return
+            if self.seal_with_dpapi and (self.dir / ROOMS_DPAPI).exists():
                 try:
-                    out[rid] = bytes.fromhex(sec)
+                    self._open_dpapi(self._read(ROOMS_DPAPI))
+                except ValueError:
+                    return
+            elif not self._opens(ROOMS_SEALED, sk):
+                own = next((n for n in (self._staged_name(sk), ROOMS_NEXT) if self._opens(n, sk)), None)
+                if own is None:
+                    return
+                local_paths.replace_file(self.dir / own, self.dir / ROOMS_SEALED)
+                self._sync_dir()
+            self._drop_leftover(*staged)
+
+    def drop_replaced_rooms(self) -> None:
+        """After an identity change that carried the secrets into rooms.dpapi: the file sealed under the old identity."""
+        if self.seal_with_dpapi and (self.dir / ROOMS_DPAPI).exists():
+            self._drop_leftover(ROOMS_SEALED)
+
+    def sweep_leftovers(self) -> None:
+        """Temporary identity and room files of a stopped program. Whoever holds the folder is alone in writing them."""
+        with self.lock():
+            for name in (IDENTITY_DPAPI, IDENTITY_NIP49, ROOMS_DPAPI, ROOMS_SEALED, ROOMS_STAGED):
+                self._sweep_tmp(name, float("-inf"))
+
+    def read_room_secrets(self, sk: bytes | None = None) -> dict:
+        """{room_id: secret}; {} when there is none. OSError when the file cannot be read now, ValueError when sk (or
+        this computer) does not open it."""
+        if self.seal_with_dpapi and (self.dir / ROOMS_DPAPI).exists():
+            return self._open_dpapi(self._read(ROOMS_DPAPI))
+        if self.room_secrets_sealed_by_identity():
+            if sk is None:
+                raise ValueError("room secrets are locked")
+            files = (ROOMS_SEALED, self._staged_name(sk), ROOMS_NEXT)          # the present file first: it is the newest
+            for name in files * 2:              # twice: another program may move one into place between two looks
+                try:
+                    return self._open_sealed(self._read(name), sk)
+                except FileNotFoundError:
+                    continue
                 except ValueError:
                     continue
-        return out
+            raise ValueError("room secrets do not open")
+        if (self.dir / ROOMS_DPAPI).exists():
+            raise ValueError("room secrets of a Windows computer")            # not "no rooms"
+        return {}
+
+    def load_room_secrets(self, sk: bytes | None = None) -> dict | None:
+        """read_room_secrets, or None when they are sealed under a locked (or another) identity, or by another computer,
+        or cannot be read now."""
+        try:
+            return self.read_room_secrets(sk)
+        except (OSError, ValueError):
+            return None
 
     # ------------------------------------------------------------------ settings
     def load_settings(self) -> dict:
@@ -992,14 +1173,14 @@ class ChatStore:
             return n
 
     def purge_legacy_moderation(self) -> None:
-        """Drop what earlier versions kept from a moderator (mute sources other than the owner's, list timestamps)."""
+        """Drop what earlier versions kept: a moderator's mutes and list timestamps, and a list of the owner's keys."""
         with self._lock:
             if not self._db_exists():
                 return
             db = self._db()
             with db:
                 db.execute("DELETE FROM mutes WHERE source != 'self'")
-                db.execute("DELETE FROM meta WHERE key LIKE 'mute_list_ts:%'")
+                db.execute("DELETE FROM meta WHERE key LIKE 'mute_list_ts:%' OR key='own_keys'")
 
     def purge_blocked(self, own_pubkey: str, version: int, event_blocked, name_blocked) -> int:
         """Delete stored room messages and DMs of others that event_blocked(row) refuses, and blank the display names

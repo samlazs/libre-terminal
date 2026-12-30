@@ -531,7 +531,7 @@ _chat_lock = threading.Lock()
 def _chat_disabled_status() -> dict:
     return {"enabled": False, "identity": None, "rooms": [], "dms_open": False, "dms_notify_closed": "none",
             "relays": [], "relay_urls": [], "unread": {"room": 0, "dm": 0}, "unread_mentions": 0, "cursor": 0, "pow_min": 0,
-            "dm_relays": [], "dm_decrypt_failed": 0, "dm_strangers": "requests", "requests": 0}
+            "dm_relays": [], "dm_decrypt_failed": 0, "dm_strangers": "requests", "requests": 0, "foreign_identity": ""}
 
 
 def _load_chat_api():

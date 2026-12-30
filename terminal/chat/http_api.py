@@ -11,6 +11,8 @@ no-store).
 Contract (every route but status and enable answers 409 {"code": "disabled"} while the chat is off):
 
   GET  /api/chat/status    {enabled, identity: null | {pubkey, npub, name, locked, exists, format},
+                            foreign_identity: "" | "windows" (an identity only that Windows account opens is in the
+                            folder) | "mac_linux" (made there; its passphrase opens it here),
                             rooms: [{id, kind: "global"|"named"|"private", name, open, notify_closed:
                             "none"|"mentions"|"all", removable, locked, unread, mentions}], dms_open,
                             dms_notify_closed, relays: [{url, state, connected, last_error, last_notice, eose}],
@@ -30,7 +32,11 @@ Contract (every route but status and enable answers 409 {"code": "disabled"} whi
   GET  /api/chat/export    ?format=csv|json&scope&room_id&peer -> a download
   POST /api/chat/enable    {enabled, passphrase?} -> status
   POST /api/chat/identity  {action: generate|import|unlock|export|profile, ...}; profile {name} -> {pubkey, npub, name}
-                            (the name is local and rides inside each message; nothing is published)
+                            (the name is local and rides inside each message; nothing is published). generate / import
+                            {replace: true} replaces the saved identity. Refusals that change nothing: 409
+                            identity_exists | identity_foreign (made on Windows) | identity_changed (by another
+                            program since this one opened it) | busy (another program is changing it, or uses the room
+                            file) | identity_locked; 500 save_failed (disk full or file in use)
   POST /api/chat/send      {scope: room|dm, room_id?, peer?, content, reply_to?, card?, mentions?, edit?}
                             -> {id, seq, relays, relay_details}; edit = id of one of the owner's DMs to replace
   POST /api/chat/requests  {action: accept|ignore|block, peer, nickname?} -> {ok, threads, requests, contacts}
@@ -74,7 +80,8 @@ from redact import redact, register_secret
 
 from . import cards, constants, crypto
 from .events import is_hex64
-from .service import ChatService, IdentityExists
+from .folder_lock import FolderBusy
+from .service import ChatService, IdentityChanged, IdentityExists, RoomFileBusy
 
 MAX_POLLERS = 4
 MAX_WAIT_SEC = 25.0
@@ -265,7 +272,7 @@ def status() -> dict:
         identity = {**_identity(svc, ident), "locked": not ident["unlocked"], "exists": True, "format": ident["format"],
                     "sync_devices": bool(st["settings"]["sync_devices"])}   # this key's other devices kept in step
     s = st["settings"]
-    return {"enabled": bool(st["enabled"]), "identity": identity, "rooms": st["rooms"], "dms_open": bool(s["dms_open"]),
+    return {"enabled": bool(st["enabled"]), "identity": identity, "foreign_identity": ident["foreign"], "rooms": st["rooms"], "dms_open": bool(s["dms_open"]),
             "dms_notify_closed": s["dms_notify_closed"], "relays": _relays(svc), "relay_urls": list(s["relays"]), "unread": _unread(svc),
             "unread_mentions": _unread_mentions(svc), "cursor": int(st["latest_seq"]), "pow_min": s["pow_min"],
             "dm_relays": list(s["dm_relays"]), "dm_decrypt_failed": int(st.get("dm_decrypt_failed", 0)),
@@ -432,6 +439,15 @@ def _enable(body: dict) -> tuple:
     return 200, status(), {}
 
 
+_REFUSED = (IdentityExists, IdentityChanged, FolderBusy, RoomFileBusy)     # each carries its code and a full sentence
+
+
+def _exists_text(svc: ChatService) -> str:
+    if svc.store.foreign_identity() == "mac_linux":
+        return "This folder holds an identity made on a Mac or Linux computer. Unlock it with its passphrase."
+    return "An identity already exists; replace it explicitly."
+
+
 def _identity_route(body: dict) -> tuple:
     action = body.get("action")
     svc = service()
@@ -441,7 +457,7 @@ def _identity_route(body: dict) -> tuple:
         _err(400, "bad_request", "replace must be true or false.")
     if action in ("generate", "import"):
         if not replace and svc.store.identity_format() is not None:
-            _err(409, "identity_exists", "An identity already exists; replace it explicitly.")
+            _err(409, "identity_exists", _exists_text(svc))
         try:
             if action == "generate":
                 info = svc.generate_identity(passphrase or None, replace=replace)
@@ -450,7 +466,7 @@ def _identity_route(body: dict) -> tuple:
                 encrypted = secret.strip().lower().startswith("ncryptsec1")
                 try:
                     info = svc.import_identity(secret, passphrase or None, replace=replace)
-                except IdentityExists:
+                except _REFUSED:
                     raise
                 except ValueError as e:
                     if str(e).startswith("unlock the identity"):
@@ -458,18 +474,23 @@ def _identity_route(body: dict) -> tuple:
                     if encrypted and passphrase:
                         _err(401, "bad_passphrase", "Wrong passphrase for this encrypted key.")
                     _err(400, "invalid_secret", "Not a valid secret key (nsec, 64 hex characters or ncryptsec).")
-        except IdentityExists:                  # another window created one meanwhile
-            _err(409, "identity_exists", "An identity already exists; replace it explicitly.")
+        except _REFUSED as e:                   # identity_exists here: another window created one meanwhile
+            _err(409, e.code, _exists_text(svc) if e.code == "identity_exists" else str(e))
+        except OSError:
+            _err(500, "save_failed", "The identity could not be saved (disk full, or the file is in use). Nothing was changed.")
         except ValueError as e:
+            _state_error(e, locked="")
             if str(e).startswith("unlock the identity"):
                 _err(409, "identity_locked", "Unlock the current identity first: private room secrets are sealed under it.")
             _err(400, "bad_request", str(e))
         return 200, _identity(svc, info), dict(NO_STORE)
     if action == "unlock":
-        if svc.store.identity_format() is None:
+        if svc.store.identity_format() is None and not svc.store.foreign_identity():
             _err(404, "no_identity", "There is no identity to unlock.")
         try:
             info = svc.unlock_identity(passphrase or None)
+        except _REFUSED as e:
+            _err(409, e.code, str(e))
         except ValueError:
             _err(401, "bad_passphrase", "Wrong passphrase.")
         return 200, _identity(svc, info), dict(NO_STORE)
@@ -571,9 +592,11 @@ def _send(body: dict) -> tuple:
     return 200, {"id": ev.get("id", res.get("id", "")), "seq": res.get("seq"), "relays": relays, "relay_details": details}, {}
 
 
-def _state_error(e: ValueError) -> None:
+def _state_error(e: ValueError, locked: str = "Unlock the identity to use private rooms.") -> None:
     """Service refusals that are a state of the chat list, not a bad request."""
     text = str(e)
+    if isinstance(e, _REFUSED):
+        _err(409, e.code, text)
     if text == "room is closed":
         _err(409, "room_closed", "This room is closed; open it to post.")
     if text == "direct messages are closed":
@@ -582,8 +605,8 @@ def _state_error(e: ValueError) -> None:
         _err(404, "unknown_room", "Unknown room.")
     if text == "room secrets unreadable":
         _err(409, "room_secrets_unreadable", "The saved private room secrets cannot be opened; they are kept unchanged.")
-    if text.startswith(("room is locked", "unlock the identity")):
-        _err(409, "identity_locked", "Unlock the identity to use private rooms.")
+    if locked and text.startswith(("room is locked", "unlock the identity")):
+        _err(409, "identity_locked", locked)
 
 
 def _read(body: dict) -> tuple:
