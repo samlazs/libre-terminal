@@ -251,6 +251,19 @@ window.__fcPromise = (async function (T) {
   ok(T.fmtNum(3.2e8, big) === "0.32B" && T.fmtNum(1.57e9, big) === "1.57B", "one unit per column (bn)");
   ok(T.fmtNum(1558059, settled("eventid", [1558059, 1558060])) === "1558059", "ids without separators");
   ok(T.fmtNum(-0.18, settled("change", [-0.18, 11.5, 0.63])) === "-0.18", "price changes at 2 decimals");
+  var penny = settled("price", [0.0134, 0.21, 12.5, 88.1, 0.0002]);
+  ok([0.0134, 0.21, 12.5, 0.0002].map(function (v) { return T.fmtNum(v, penny); }).join() === "0.0134,0.21,12.50,0.0002", "a penny price keeps the digits it trades in, a bid of 0.21 stays 0.21");
+  ok(["soft_commodities", "new_york", "most_active_share_volume", "district_of_columbia", "5_factors", "stocks", "etf", "annual_return"].map(function (v) { return T.sayWord(v, "asset_class"); }).join("|") ===
+    "Soft Commodities|New York|Most Active Share Volume|District of Columbia|5 Factors|Stocks|ETF|Annual Return", "a code word is read out as words");
+  ok(["AAPL", "A sentence.", "1d", "10-K", "", "FY"].every(function (v) { return T.sayWord(v, "x") === ""; }) && T.sayWord("usde", "currency") === "" && T.sayWord("cbo", "exchange") === "", "a code is not read out");
+  var told = { paramName: "transform", description: "Transformation\n   pch = Percent Change\n   log = Natural Log", options: [{ label: "pch", value: "pch" }, { label: "Own", value: "log" }] };
+  T.sayOptions(told);
+  ok(told.options[0].label === "Percent Change" && told.options[0].value === "pch" && told.options[1].label === "Own", "a choice is named by the source's own list of codes, its value stays");
+  var periods = T.buildColumns([{ item: "Cash", "2024-12-31": 1.2e12, "2025-12-31": 2.5e9 }, { item: "Debt", "2024-12-31": 2.4e12, "2025-12-31": 3.5e9 }], null).filter(function (c) { return /^20/.test(c.field); });
+  var score = { field: "large_specs_score", type: "number", def: { field: "large_specs_score", formatterFn: "none", decimalPlaces: 1 } };
+  T.settleColumn(score, [{ large_specs_score: 34.8 }, { large_specs_score: 100 }]);
+  ok(T.fmtNum(100, score.def) === "100.0" && T.fmtNum(34.8, score.def) === "34.8", "a score of 100 beside 34.8 reads 100.0");
+  ok(periods.length === 2 && periods.every(function (c) { return c.def.scaleUnit === "B"; }), "the periods of one statement share one unit");
   ok(T.prettyField("percent_change") === "Change %" && T.prettyField("ma_200") === "200-day MA" && T.prettyField("year_10") === "10Y", "readable headers");
   var rows = []; for (var i = 0; i < 12; i++) rows.push({ date: "2026-01-" + (10 + i), symbol: "X", a: i, b: i * 2, c: i, d: i, e: i, f: i, g: i, h: i, k: i, l: i, url: "https://x.com/" + i });
   var tv = T.table(document.createElement("div"), { data: rows });

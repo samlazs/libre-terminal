@@ -6,6 +6,8 @@
   var dataCache = new Map();   // url -> {t, json}
   var optCache = new Map();    // url -> Promise<options>
   var TTL = 120000, MAX_INLINE_PARAMS = 5;
+  // switches about how the source is asked, not about what the card shows: behind "more", unless one was set by hand
+  var PLUMBING = /^(use_cache|is_symbol|is_workspace|is_series_group|include_code_map|fetch_body|raw|raw_html)$/;
 
   function pick(obj, path) {
     if (!path) return obj;
@@ -894,12 +896,13 @@
       } else if (p.type === "date") {
         c = el("input", { type: "date", value: v ? String(v).slice(0, 10) : "", onchange: function () { setParam(p, c.value || null); } });
       } else if (p.type === "number") {
-        c = el("input", { type: "number", value: v == null ? "" : v, step: "any", onchange: function () { setParam(p, c.value === "" ? null : Number(c.value)); } });
+        c = el("input", { type: "number", value: v == null ? "" : v, step: "any", placeholder: p.optional === false ? "" : "any", onchange: function () { setParam(p, c.value === "" ? null : Number(c.value)); } });
       } else {
         // a format hint, not "a,b,c": examples from the parameter's own options or description when it has them
         var ex = (p.options || []).slice(0, 2).map(function (o) { return o.value; }).filter(function (x) { return x != null && x !== ""; });
         var dm = !ex.length && /\b(?:e\.g\.|for example|such as)[:,]?\s*['"`]?([^'"`;)]{1,40})/i.exec(p.description || "");
-        var hint = p.multiple ? (ex.length ? "comma-separated, e.g. " + ex.join(",") : dm ? "e.g. " + dm[1].trim() : "one or more, comma-separated") : "";
+        var hint = p.multiple ? (ex.length ? "e.g. " + ex.join(",") : dm && /^[A-Z0-9][\w.,:-]*$/.test(dm[1].trim()) ? "e.g. " + dm[1].trim() : "any") : p.optional === false ? "" : "any";
+        if (p.multiple) wrap.title += "\nSeveral: separate them with commas";
         c = el("input", { type: "text", value: v == null ? "" : Array.isArray(v) ? v.join(",") : v, placeholder: hint, spellcheck: "false",
           onchange: function () { setParam(p, c.value === "" ? null : c.value); },
           onkeydown: function (e) { if (e.key === "Enter") c.blur(); } });
@@ -1002,13 +1005,15 @@
       vis = vis.filter(function (p) { return !ctx.groupOf(item, p.paramName) && stripParams().indexOf(p.paramName) < 0; });
       // a choice that only works with another one (the monitor's feeds) shows with it
       vis = vis.filter(function (p) { return !p.when || Object.keys(p.when).every(function (k) { return String(cur[k]) === String(p.when[k]); }); });
-      var shown = showAllParams ? vis : vis.slice(0, MAX_INLINE_PARAMS);
+      var plumbing = vis.filter(function (p) { return PLUMBING.test(p.paramName) && !(item.params && item.params[p.paramName] != null); });
+      var main = vis.filter(function (p) { return plumbing.indexOf(p) < 0; }), inline = main.slice(0, MAX_INLINE_PARAMS);
+      var shown = showAllParams ? main.concat(plumbing) : inline;
       shown.forEach(function (p) {
         var c = control(p === fileParam ? Object.assign({ label: "Document" }, p) : p, cur[p.paramName]);
         pbar.appendChild(c);
       });
-      if (vis.length > MAX_INLINE_PARAMS) {
-        pbar.appendChild(el("button", { class: "w-more", type: "button", "aria-expanded": String(showAllParams), onclick: function () { showAllParams = !showAllParams; drawParams(); } }, showAllParams ? "Fewer" : (vis.length - MAX_INLINE_PARAMS) + " more"));
+      if (vis.length > inline.length) {
+        pbar.appendChild(el("button", { class: "w-more", type: "button", "aria-expanded": String(showAllParams), onclick: function () { showAllParams = !showAllParams; drawParams(); } }, showAllParams ? "Fewer" : (vis.length - inline.length) + " more"));
       }
     }
 
@@ -1157,7 +1162,7 @@
         spec: T.colSpec ? T.colSpec(def.widgetId) : null, itemCols: item.cols, cols: ctx.colsel ? ctx.colsel(item) : null,
         curated: ctx.backend.id === "x", calendar: /calendar|upcoming/i.test(def.widgetId || ""),
         sourceCard: item, onAction: function (param, value, row) { return ctx.broadcast(item, param, value, row); },
-        opensHere: function (param) { return !!(T.S.cur && (T.S.cur.groups || []).some(function (g) { return g.paramName === param; })); },
+        opensHere: function (param, value) { return T.opensHere(item, param, value); },
         onCount: function (t, m) {
           var conv = balanceNote || (lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "");
           // a board that came back mostly empty says so (review C4), rather than a table of dashes

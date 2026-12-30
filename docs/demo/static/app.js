@@ -113,6 +113,7 @@
     Object.keys(defs).forEach(function (id) {
       var d = defs[id], cols = d && d.data && d.data.table && d.data.table.columnsDefs;
       (cols || []).forEach(function (c) { var rx = PCT_ALREADY[c.field]; if (rx && rx.test(id) && c.formatterFn === "normalizedPercent") c.formatterFn = "percent"; });
+      if (d && Array.isArray(d.params)) d.params.forEach(T.sayOptions);
       var req = REQ_PARAMS[id];
       if (req && d && Array.isArray(d.params)) d.params.forEach(function (p) { if (req.indexOf(p.paramName) >= 0) p.optional = false; });
       if (id === "equity_fundamental_filings_tmx_obb" && d && Array.isArray(d.params) && !d.params.some(function (p) { return p.paramName === "symbol"; })) {
@@ -1237,6 +1238,18 @@
     return Object.prototype.hasOwnProperty.call(named, param) && named[param] ? named[param] : T.idLabel(param, value) || value;
   }
 
+  /** The parameter of a card that shows the document at this address, or null: SEC documents and TMX filings have their own viewers. */
+  function urlParam(c, value) {
+    if (!c.def) return null;
+    var sec = /^https?:\/\/([^/]+\.)?sec\.gov\//i.test(String(value));
+    if (sec ? c.def.widgetId === "tmx_equity_filings_viewer_obb" : /^(regulators_)?sec_(filing_headers|htm_file|filing_viewer)_sec_obb$/.test(c.def.widgetId)) return null;
+    return c.hasParam("url") ? "url" : c.hasParam("document_url") ? "document_url" : null;
+  }
+  /** Does a pick of this value stay in the terminal? A choice of the dashboard takes it, or a viewer on this tab. */
+  T.opensHere = function (from, param, value) {
+    return !!(S.cur && (S.cur.groups || []).some(function (g) { return g.paramName === param; })) ||
+      param === "url" && S.cards.some(function (c) { return c.item !== from && !!urlParam(c, value); });
+  };
   function broadcast(from, param, value, row) {
     if (param === "cert" && S.cur && (S.cur.id === "d:banking" || (from && from.widgetId === "x_bank_ndfi_leaders"))) { T.insuredBank(value); return true; }
     if (from && /^index_constituents_/.test(from.widgetId) && (param === "symbol" || param === "__open")) {
@@ -1348,8 +1361,6 @@
       return true;
     }
     var hit = false, targets = [];
-    var isSecUrl = /^https?:\/\/([^/]+\.)?sec\.gov\//i.test(String(value));
-    var secUrlWidgets = /^(regulators_)?sec_(filing_headers|htm_file|filing_viewer)_sec_obb$/;
     // row picks drive the other cards for now; they are not layout edits, so nothing is saved
     S.cards.forEach(function (c) {
       // Ungrouped symbols are independent comparisons, never implicit targets.
@@ -1361,11 +1372,7 @@
       if (param === "recipient_id" && /^ustreasury_award(_info)?_us_treasury_obb$/.test(c.def.widgetId)) {
         c.setParamValue("award_id", null); return;
       }
-      if (param === "url") {
-        if (secUrlWidgets.test(c.def.widgetId) && !isSecUrl) return;
-        if (c.def.widgetId === "tmx_equity_filings_viewer_obb" && isSecUrl) return;
-      }
-      var tp = c.hasParam(param) ? param : (param === "url" && c.hasParam("document_url") ? "document_url" : null);
+      var tp = param === "url" ? urlParam(c, value) : c.hasParam(param) ? param : null;
       if (!tp) return;
       if (!hit && T.selection.entity(tp) && c.effParams && c.effParams()[tp] !== value) pushOrigin();
       c.setParamValue(tp, value);
@@ -1381,6 +1388,10 @@
           (param !== "bill_id" || /bill_text/.test(c.def.widgetId));
       });
       if (destCard) destCard.node.scrollIntoView({ block: "center" });
+    }
+    if (hit && param === "url") {                    // the viewer can be below the fold: bring it into view
+      var viewer = S.cards.find(function (c) { return c.item !== from && /viewer/.test(c.def && c.def.widgetId || "") && urlParam(c, value); });
+      if (viewer) viewer.node.scrollIntoView({ block: "nearest" });
     }
     if (hit && targets.length) T.toast((/url$/i.test(param) ? "Opened in " : "Updated ") + (targets.length > 2 ? targets.slice(0, 2).join(", ") + " +" + (targets.length - 2) : targets.join(", ")));
     // nothing on this tab takes the ticker (screeners, movers, calendars): open it as the search box would (review D1)

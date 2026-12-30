@@ -105,7 +105,7 @@
   function normOpts(list) {
     return (list || []).map(function (o) {
       if (o != null && typeof o === "object") return { label: o.label == null ? String(o.value) : String(o.label), value: o.value, extra: o.extraInfo && o.extraInfo.description };
-      return { label: String(o), value: o };
+      return { label: (/_|^(all|any)$/.test(o) && T.sayWord && T.sayWord(o)) || String(o), value: o };
     });
   }
 
@@ -121,7 +121,8 @@
     function vals() { return value == null || value === "" ? [] : Array.isArray(value) ? value : cfg.multi ? String(value).split(",").filter(Boolean) : [value]; }
     function labelOf(v) {
       if (known) for (var i = 0; i < known.length; i++) if (String(known[i].value) === String(v)) return known[i].label;
-      return cfg.said && String(v) === String(cfg.value) ? cfg.said : String(v);        // the name it was picked by, until the choices include it
+      if (cfg.said && String(v) === String(cfg.value)) return cfg.said;
+      return /^https?:/.test(v) ? "Document" : (/_|^(all|any)$/.test(v) && T.sayWord && T.sayWord(v)) || String(v);        // the name it was picked by, until the choices include it
     }
     function paint() {
       var v = vals();

@@ -238,7 +238,7 @@ UNITS = {
     "yfinance_estimates_earnings_yfinance_obb": {"growth": "fraction"},                 # AAPL FY EPS 8.98 x 1.05 = next year's base 9.43
     "yfinance_estimates_revenue_yfinance_obb": {"growth": "fraction"},                  # SAP 36.8bn x 1.0992 = 40.45bn
     "yfinance_funds_info_yfinance_obb": {"three_year_earnings_growth": "percent"},      # VFIAX 18.51, AGTHX 25.12
-    "yfinance_funds_risk_yfinance_obb": {"annualized_return": "fraction", "volatility": "fraction"},   # SPY 0.177, vol 0.155 (Sharpe 1.14 = 0.177/0.155)
+    "yfinance_funds_risk_yfinance_obb": {"annualized_return": "fraction", "volatility": "fraction", "max_drawdown": "fraction"},   # SPY 0.177, vol 0.155 (Sharpe 1.14 = 0.177/0.155)
     "yfinance_industry_overview_yfinance_obb": {"market_weight": "fraction"},           # semiconductors 0.335 of technology
     "yfinance_industry_top_growth_yfinance_obb": {"ytd_return": "fraction", "growth_estimate": "fraction"},   # AAPL 0.2945, 0.0948
     "yfinance_industry_top_performing_yfinance_obb": {"ytd_return": "fraction"},        # AAPL 0.2945 (top names above 1.5 = +150%)

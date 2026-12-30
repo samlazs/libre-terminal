@@ -24,11 +24,13 @@
     if (f === "percent") out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v) + "%";
     else if (f === "normalizedPercent") out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v * 100) + "%";
     else if (f === "int") out = nf(0, 0, true).format(v);
-    else if (f === "none" || def.kind === "id" || NO_GROUP.test(def.field || "")) out = Number.isInteger(v) ? String(v) : nf(0, dp == null ? 4 : dp, false).format(v);
+    else if (f === "none" || def.kind === "id" || NO_GROUP.test(def.field || "")) out = Number.isInteger(v) && !def.even ? String(v) : nf(def.even ? dp : 0, dp == null ? 4 : dp, false).format(v);
     else if (def.scale) out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v / def.scale) + def.scaleUnit;   // one unit per column
     else {
       var a = Math.abs(v);
-      if (dp != null) out = nf(dp, def.maxDecimals || dp, true).format(v);       // maxDecimals: more where the figure has them (a policy rate of 4.125%)
+      // a price under 1 that two decimals would round away (a penny stock at 0.0134) keeps the digits it trades in
+      if (def.finer && a < 1 && a > 0 && Math.abs(a * 100 - Math.round(a * 100)) > 1e-6) { var fine = a >= 0.01 || Math.abs(a * 1e4 - Math.round(a * 1e4)) < 1e-6 ? 4 : 6; out = nf(fine, fine, true).format(v); }
+      else if (dp != null) out = nf(dp, def.maxDecimals || dp, true).format(v);       // maxDecimals: more where the figure has them (a policy rate of 4.125%)
       else if (abbrevMin && a >= abbrevMin) {
         if (a >= 1e12) out = nf(2, 2, true).format(v / 1e12) + "T";
         else if (a >= 1e9) out = nf(2, 2, true).format(v / 1e9) + "B";
@@ -116,15 +118,57 @@
   T.prettyField = pretty;
 
   /**
+   * A choice or a cell written as a code word, as a reader says it: soft_commodities -> Soft Commodities, new_york -> New York.
+   * "" where it is no such word: capitals, figures, a sentence, and the plain codes of the parameters in CODES.
+   */
+  var CODES = /(^|_)(symbol|symbols|ticker|currency|coin|asset|exchange|series|taxonomy|breakpoint_type|prime_mover|interval|span|form_type|fact|id|code|key|slug|url|cusip|isin)$/i;
+  var SMALL = { of: 1, and: 1, to: 1, the: 1, by: 1, or: 1, as: 1, at: 1, but: 1, not: 1, "for": 1, "in": 1, on: 1 };
+  // short forms in capitals beside those of WORDS; a short word without a vowel (ltv, hgl, a state's tx) is one too
+  var CAPS = {}, PLACE = { el: 1, la: 1, st: 1, no: 1, up: 1, re: 1 };
+  "padd opec oecd jolts necta idv idvs msha usa btu ipp aeo ieo eia iso lpg etn etp api fha bea msa oas adr fob fte eod sod ugp pud usmca nyc tips ak al ar az ca co de ga hi ia id il me mi mo ne oh ok pa ri ut va wa ba ot su".split(" ").forEach(function (t) { CAPS[t] = 1; });
+  T.sayWord = function (v, name) {
+    if (typeof v !== "string" || v.length > 90 || !/^[a-z0-9]+(_[a-z0-9]+)*$/.test(v) || !/[a-z]/.test(v)) return "";
+    var parts = v.split("_");
+    if (v === "all" || v === "any") return v === "all" ? "All" : "Any";
+    if (parts.length === 1 && (CODES.test(name || "") || /\d/.test(v) || v.length < 3)) return "";
+    if (v === "asc" || v === "desc") return v === "asc" ? "Ascending" : "Descending";
+    return parts.map(function (t, i) {
+      if (i && SMALL[t]) return t;
+      if (CAPS[t] || (t.length <= 3 && !SMALL[t] && !PLACE[t] && !WORDS[t] && !/[aeiouy\d]/.test(t)) || (parts.length === 1 && t.length === 3 && /region|country/.test(name || ""))) return t.toUpperCase();
+      return WORDS[t] || t.charAt(0).toUpperCase() + t.slice(1);
+    }).join(" ").replace(/\b(Census)region\b/, "$1 Region").replace(/^Mutualfunds?$/, function (m) { return m.replace("fund", " Fund"); });
+  };
+  /** The choices of a parameter whose source gives a bare code for a name: "pch = Percent Change" of its description, or the word read out. */
+  T.sayOptions = function (p) {
+    var said = null;
+    (p.options || []).forEach(function (o) {
+      if (!o || typeof o !== "object" || typeof o.value !== "string" || (o.label != null && String(o.label) !== o.value)) return;
+      if (/country/.test(p.paramName) && /^[a-z]{2}$/i.test(o.value)) {
+        try { o.label = new Intl.DisplayNames(["en"], { type: "region" }).of(o.value.toUpperCase()) || o.label; } catch (e) { /* the code stays */ }
+        return;
+      }
+      if (!said) {
+        said = {};
+        String(p.description || "").replace(/^\s*([\w-]+) = (\S.{0,59})$/gm, function (_, k, w) { said[k] = w.trim(); });
+      }
+      var w = Object.prototype.hasOwnProperty.call(said, o.value) ? said[o.value] : T.sayWord(o.value, p.paramName);
+      if (w) o.label = w;
+    });
+  };
+
+  /**
    * One scale and one number of decimals per column the source left unformatted: big amounts -> all in M, B or T;
    * otherwise 0, 2, 4 or 6 decimals by the column's typical size. Dates held as numbers and ids keep their digits.
    * A unit (percent, fraction, %) is never decided here: it comes from the source or from terminal/columns.py UNITS.
    * An undeclared column shows the number as delivered, so it cannot change unit with the day's data.
    */
   var PRICE = /(^|_)(price|open|high|low|close|bid|ask)$|^target_(low|high|mean|median|consensus)$/i;
+  var PERIOD = /^(\d{4}([-_ ]?(\d\d(-\d\d)?|Q[1-4]|FY))?|(FY|Q[1-4])[-_ ]?\d{4})$/i;
   function settle(c, scan) {
     var d = c.def;
     if (c.type !== "number" || d.renderFn === "sparkline" || d.renderFn === "range" || d.renderFn === "heat") return;
+    // a score of 100 beside one of 34.8 reads 100.0, where the source says how many decimals its column has
+    if (d.formatterFn === "none" && d.decimalPlaces > 0 && !NO_GROUP.test(c.field) && scan.some(function (r) { return typeof r[c.field] === "number" && !Number.isInteger(r[c.field]); })) { c.def = Object.assign({}, d, { even: true }); return; }
     if (d.formatterFn || d.decimalPlaces != null || d.kind === "id" || NO_GROUP.test(c.field)) return;
     if (/id$/i.test(c.field) && !/(bid|mid|paid|valid|liquid|grid)$/i.test(c.field)) { c.def = Object.assign({}, d, { kind: "id" }); return; }   // eventid, portid
     if (/(^|_)(date|period|time|timestamp)$/i.test(c.field)) { c.def = Object.assign({}, d, { formatterFn: "none" }); return; }
@@ -144,8 +188,9 @@
     }
     if (allInt && PRICE.test(c.field)) allInt = false;           // a price target of 360 beside a price of 339.98 is 360.00
     c.def = Object.assign({}, d, { decimalPlaces: allInt ? 0 : p90 >= 1 || p90 === 0 ? 2 : p90 >= 0.01 ? 4 : 6 });
+    if (c.def.decimalPlaces === 2 && (PRICE.test(c.field) || /^(change|chg|net_change)$/i.test(c.field))) c.def.finer = true;
   }
-  T.settleColumn = settle;
+  T.settleColumn = settle; T.buildColumns = buildColumns;
 
   function typeOf(v) {
     if (typeof v === "number") return "number";
@@ -230,6 +275,12 @@
     });
     cols.forEach(function (c) { var ccy = c.def && c.def.ccyOf === "tmx" && tmxCurrency(rows); if (ccy) c.name += " (" + ccy + ")"; });
     cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, c.scan); });   // mixed: each row has its own unit
+    // the periods of a statement are one table: 0.07T in one year beside 113.85B in the next cannot be compared, so the smaller unit counts for all
+    var units = cols.filter(function (c) { return PERIOD.test(c.field) && c.def.scale; });
+    if (units.length > 1) {
+      var unit = units.reduce(function (a, b) { return b.def.scale < a.def.scale ? b : a; }).def;
+      units.forEach(function (c) { c.def.scale = unit.scale; c.def.scaleUnit = unit.scaleUnit; });
+    }
     cols.forEach(function (c) { if (c.type === "date") c.clock = T.hasClock(c.scan, c.field); delete c.scan; });
     cols.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0); });
     return cols;
@@ -613,8 +664,18 @@
     return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
   }
 
+  /** Black or white, whichever reads better on this colour (one of the two always has a contrast of 4.5 or more). */
+  function inkOn(hex) {
+    var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+    if (!m) return "#fff";
+    var l = [0.2126, 0.7152, 0.0722].reduce(function (sum, k, i) { var x = parseInt(m[i + 1], 16) / 255; return sum + k * (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)); }, 0);
+    return 1.05 / (l + 0.05) >= 4.5 ? "#fff" : "#000";
+  }
+
   /** The words of a coded value (terminal/columns.py LABELS), or "". */
   function labelOf(def, v) { return typeof v === "string" && def && def.labels && Object.prototype.hasOwnProperty.call(def.labels, v) ? def.labels[v] : ""; }
+
+  function codedAs(c, def, v) { return labelOf(def, v) || (typeof v === "string" && !(def && def.labels) && v.indexOf("_") > 0 && !CODES.test(c.field) && T.sayWord(v, c.field)) || ""; }
 
   // A figure sent as text (the economic calendar's "-0.40%", "1,204K", "<0.1"): the whole text is one number, or a range of two,
   // with its comparison, sign, currency, unit and a note in brackets. A date, a tenor or a count of days is not one.
@@ -844,7 +905,7 @@
           var v = r[visCols[i].field];
           if (v != null) hay += " " + (typeof v === "object" ? JSON.stringify(v) : v);
           if (r._text && r._text[visCols[i].field]) hay += " " + r._text[visCols[i].field];
-          hay += " " + labelOf(visCols[i].def, v);
+          hay += " " + codedAs(visCols[i], visCols[i].def, v);
         }
         hay = hay.toLowerCase();
         return (above = terms.every(function (t) { return hay.indexOf(t) >= 0; }));
@@ -939,7 +1000,7 @@
       // a readable form of what the source wrote (a filed name, a stake that is gone), for the eye only: sorting, links and exports use the row's value
       var said = !c.perRow && row._text && row._text[c.field];
       // a code in words (strong_buy: Strong buy), in the same way
-      var coded = labelOf(def, v);
+      var coded = codedAs(c, def, v);
       var wid = opts.sourceCard && opts.sourceCard.widgetId || "";
       if (wid === "imf_portwatch_disruption_events_imf_obb" && /^(eventid|eventname)$/.test(c.field)) {
         def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "event_id", valueField: "eventid" } } };
@@ -1022,7 +1083,10 @@
           var rules = def.renderFnParams.colorRules;
           for (var i = 0; i < rules.length; i++) {
             var r = rules[i].range || {};
-            if (rules[i].condition === "between" && v >= r.min && v <= r.max) { td.style.background = rules[i].color; td.style.color = "#fff"; break; }
+            var how = rules[i].condition, lim = rules[i].value;
+            if (how === "between" ? v >= r.min && v <= r.max : how === "lt" ? v < lim : how === "lte" ? v <= lim : how === "gt" ? v > lim : how === "gte" ? v >= lim : how === "eq" && v === lim) {
+              td.style.background = rules[i].color; td.style.color = inkOn(rules[i].color); break;
+            }
           }
         }
       } else if (typeof v === "boolean") {
@@ -1041,7 +1105,7 @@
         if (act && act.groupBy && act.groupBy.valueField && !c.perRow && (row[act.groupBy.valueField] == null || row[act.groupBy.valueField] === "")) act = null;      // nothing to open: plain text
         if (act) {
           cls += " click"; td.tabIndex = -1;
-          td.textContent = url ? (opts.opensHere && opts.opensHere(act.groupByParamName || (act.groupBy && act.groupBy.paramName)) ? "Open" : "Open ↗") : said || s;      // the arrow only where the terminal is left
+          td.textContent = url ? (opts.opensHere && opts.opensHere(act.groupByParamName || (act.groupBy && act.groupBy.paramName), url) ? "Open" : "Open ↗") : said || s;      // the arrow only where the terminal is left
           td.title = said ? "Filed as " + s : s;
           var p = act.groupByParamName || (act.groupBy && act.groupBy.paramName);
           var vf = act.groupBy && act.groupBy.valueField;
@@ -1068,7 +1132,7 @@
           s = isDate ? T.fmtDate(s, c.clock) : s;
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
           td.textContent = said || coded || s;
-          if (said) td.title = "Filed as " + s;
+          if (said) td.title = "Filed as " + s; else if (coded) td.title = s;
           if (!c.perRow && def.tipField && row[def.tipField]) { td.title = td.textContent + " — " + row[def.tipField]; cls += " has-tip"; }
           if (def.nm && s === "NM") { cls += " n nm"; td.title = def.nm; }             // not meaningful: in line with the figures, said on hover
           // a text cell coloured by its value, or by another field of its row ({field, classes: {value: class}}): the
