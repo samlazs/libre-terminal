@@ -90,6 +90,7 @@ JS = r"""
 })();
 """
 PAGE = ('<!doctype html><meta charset="utf-8"><body><script src="/static/request.js"></script>'
+        '<script src="/static/widget_frame.js"></script>'
         '<script src="/static/widgets.js"></script><script src="/__t.js"></script></body>')
 
 

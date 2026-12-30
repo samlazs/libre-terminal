@@ -48,6 +48,7 @@ STATIC_FILES = (
     "securities.js",
     "grid.js",
     "news.js",
+    "widget_frame.js",
     "widgets.js",
     "merge.js",
     "workspace.js",
