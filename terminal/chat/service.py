@@ -617,10 +617,13 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
 
     # ------------------------------------------------------------------ inbound
     def _dispatch_loop(self, pool: RelayPool, halt: threading.Event, epoch: int = 0) -> None:
+        looked = time.monotonic()
         while not (halt.is_set() or self._stop.is_set()):
             item = pool.recv(0.2)
-            if item is None:
+            if item is None or time.monotonic() - looked >= 1.0:
+                looked = time.monotonic()
                 self._late_pages()
+            if item is None:
                 continue
             try:
                 self._on_message(*item, epoch=epoch)
@@ -647,8 +650,10 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
         elif typ == "_ASKED_AGAIN":
             gaps = self.store.gaps(relay_url, [msg[1]])
             with self._sub_lock:
-                if epoch is None or epoch == self._epoch:
-                    self._restart_sub(relay_url, msg[1], gaps)
+                if epoch is not None and epoch != self._epoch:
+                    return
+                self._restart_sub(relay_url, msg[1], gaps)
+            self._next_page(relay_url)
         elif typ == "EVENT":
             if len(msg) >= 3 and isinstance(msg[1], str):
                 self._ingest(relay_url, msg[1], msg[2], size)

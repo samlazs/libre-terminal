@@ -689,7 +689,7 @@ def test_reconnect_and_resume():
         time.sleep(0.2)
         rows = room_rows(svc2)
         check(len(rows) == 7 and len({x["id"] for x in rows}) == 7, "restart: all events exactly once")
-        since = r.reqs[-1][1][0].get("since")
+        since = [f for sid, f in r.reqs if sid == "room"][-1][0].get("since")
         check(since == NOW - 20 - K.RESUME_OVERLAP_SEC, "restart REQ resumes from the persisted cursor")
     finally:
         svc2.shutdown()

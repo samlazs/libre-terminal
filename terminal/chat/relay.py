@@ -250,6 +250,7 @@ class _RelayConn(threading.Thread):
             message = msg[2] if len(msg) > 2 and isinstance(msg[2], str) else ""
             if (is_auth_required(message) and msg[1] in self.subs
                     and self._try_auth(ws, ("REQ", msg[1], message))):
+                self.pool._deliver(self, ["_ASKED_AGAIN", msg[1]], 0)       # at once: a page may end before the login is answered
                 return
             self.pool._deliver(self, ["CLOSED", msg[1], message], size)
             return

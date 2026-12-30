@@ -81,9 +81,10 @@ class DoorMixin:
             with self._sub_lock:
                 if not st["eose"] and not st["cut"]:
                     if st["oldest"] is None or at < st["oldest"]:
-                        st["oldest"], st["at_oldest"] = at, set()
+                        st["oldest"], st["at_oldest"] = at, {}
                     if at == st["oldest"]:
-                        st["at_oldest"].add(ev["id"])
+                        st["at_oldest"][ev["id"]] = size
+                    st["got"][ev["id"]] = size
         return Admitted(sub, st, live, copy, taken_at)
 
     def _not_admitted(self, st: dict | None, why: str, dropped: bool = True) -> None:

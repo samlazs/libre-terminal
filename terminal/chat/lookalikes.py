@@ -2,11 +2,13 @@
 
 A name is read in three ways: with each letter as it is drawn, all in small letters, and with its capitals as they are drawn and
 the rest as small letters are read, because a letter may look like one thing as a capital and like another as a small one (Greek
-capital NU is an N, the small one a v), and the old long s looks like an f and is an s. Each is done twice: a sign that draws a
-letter (the multiplication sign, an x) is that letter, or only a sign. Two names read the same when one of these readings is the
-same (alike). A reading undoes: characters that show nothing, compatibility forms, accents, other alphabets, spaces, signs, and
-the usual swaps (1, l, I; 0, O; 5, S; rn, m; vv, w). Letters without a double elsewhere stay what they are, vowel signs
-included, so different names of one alphabet stay different.
+capital NU is an N, the small one a v), and the old long s looks like an f and is an s. Two names read the same when one of these
+readings is the same (alike). A reading undoes: characters that show nothing, compatibility forms, accents, other alphabets,
+spaces, signs, and the usual swaps (1, l, I; 0, O; 5, S; rn, m; vv, w). Letters without a double elsewhere stay what they are,
+vowel signs included, so different names of one alphabet stay different.
+
+A sign may be meant as a letter or as a sign, each one for itself. One that draws a letter (the multiplication sign, an x) is that
+letter or nothing. Any other one between two letters, with no space, is any letter, two (an m is read as r and n), or nothing.
 """
 
 import functools
@@ -17,6 +19,7 @@ from . import blocklist
 
 DATA = Path(__file__).with_name("confusables.txt")
 _SAME = str.maketrans({"1": "l", "i": "l", "|": "l", "!": "l", "0": "o", "5": "s", "$": "s"})
+_ANY, _MAYBE = "*", "\n"          # marks in a reading: neither is ever a letter of one
 
 
 def _points(words: list[str]):
@@ -49,27 +52,54 @@ def _is_accent(ch: str) -> bool:
     return unicodedata.combining(ch) != 0 or unicodedata.category(ch) in ("Me", "Cf")
 
 
-def _reading(name: str) -> str:
+@functools.lru_cache(maxsize=8192)
+def _letters(ch: str) -> str:
+    """What one character reads as; "" for what is not read."""
     letters = _tables()[1]
-    text = unicodedata.normalize("NFKD", shown(name).translate(letters))
-    text = shown("".join(ch for ch in text if not _is_accent(ch))).translate(letters).casefold().translate(letters).translate(_SAME)
-    key = "".join(ch for ch in text if ch.isalnum() or unicodedata.category(ch)[0] == "M")
-    return key.replace("rn", "m").replace("vv", "w") or "".join(text.split())       # signs only: compared as they are
+    text = unicodedata.normalize("NFKD", shown(ch).translate(letters))
+    text = shown("".join(c for c in text if not _is_accent(c))).translate(letters).casefold().translate(letters).translate(_SAME)
+    return "".join(c for c in text if c.isalnum() or unicodedata.category(c)[0] == "M").replace("m", "rn").replace("w", "vv")
 
 
-def _without_signs(name: str) -> str:
-    """name without the signs that would be read as letters."""
-    return "".join(ch for ch in name if ch.isascii() or ord(ch) not in _tables()[1] or unicodedata.category(ch)[0] not in "SP")
+def _reading(name: str) -> str:
+    """The letters of a name one after the other. _MAYBE after one: it may be left out; _ANY stands for any letter."""
+    out, words = [], shown(name).split()
+    for word in words:
+        inside = [i for i, ch in enumerate(word) if ch.isalnum()]
+        for i, ch in enumerate(word):
+            read, sign = _letters(ch), not ch.isascii() and unicodedata.category(ch)[0] in "SP"
+            if sign and read:
+                out += [c + _MAYBE for c in read]
+            elif sign and unicodedata.category(ch)[0] == "S" and inside and inside[0] < i < inside[-1]:
+                out += [_ANY + _MAYBE] * 2
+            else:
+                out.append(read)
+    return "".join(out) or "".join(words)               # signs only: compared as they are
 
 
 @functools.lru_cache(maxsize=8192)
 def readings(name: str) -> tuple[str, ...]:
-    """(as drawn, in small letters, capitals as drawn and the rest in small letters), then the same without signs that draw
-    letters; empty texts for no name."""
-    ways = (name, name.casefold(), "".join(ch if ch.isupper() else ch.casefold() for ch in name))
-    return tuple(_reading(w) for w in ways) + tuple(_reading(_without_signs(w)) for w in ways)
+    """(as drawn, in small letters, capitals as drawn and the rest in small letters); empty texts for no name."""
+    return tuple(_reading(w) for w in (name, name.casefold(), "".join(ch if ch.isupper() else ch.casefold() for ch in name)))
+
+
+def _same(a: str, b: str) -> bool:
+    """Two readings can be read as one text, and not as nothing."""
+    if _MAYBE not in a + b:
+        return a == b != ""
+    one, two = ([(ch, text[i + 1:i + 2] == _MAYBE) for i, ch in enumerate(text) if ch != _MAYBE] for text in (a, b))
+    # row[j]: how the letters of `one` so far and the first j of `two` can be read as one text: 0 not, 1 only as nothing, 2 yes
+    row = [1]
+    for ch, maybe in two:
+        row.append(row[-1] if maybe else 0)
+    for ch, maybe in one:
+        new = [row[0] if maybe else 0]
+        for j, (other, other_maybe) in enumerate(two):
+            meet = 2 if row[j] and (ch == other or _ANY in (ch, other)) else 0
+            new.append(max(meet, row[j + 1] if maybe else 0, new[j] if other_maybe else 0))
+        row = new
+    return row[-1] == 2
 
 
 def alike(a: str, b: str) -> bool:
-    one, two = readings(a), readings(b)
-    return any(({one[i], one[i + 3]} & {two[i], two[i + 3]}) - {""} for i in range(3))
+    return any(_same(x, y) for x, y in zip(readings(a), readings(b), strict=True))

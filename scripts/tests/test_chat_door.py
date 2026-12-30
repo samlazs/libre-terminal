@@ -3,8 +3,8 @@ is checked.
 
 Covers: a stub with a time of 0 in the newest answer, in a page and alone, in a room and for private messages; messages that are
 genuine but were not asked for (another room, before the start, after the end); a stub with only the id of a message of ours, and
-changed copies, which do not make it "accepted", while the full one does; answers cut in the middle of one second, with and
-without a way to the rest, and whole ones from ordinary relays; an end or a stub said before a login; an end said twice; a refusal after an unfinished history; what was given up is still known after a
+changed copies, which do not make it "accepted", while the full one does; answers cut in the middle of one second, by number and by size, with and
+without a way to the rest, and whole ones from ordinary relays; an end or a stub said before a login, and a page that ends while the login is refused; an end said twice; a refusal after an unfinished history; what was given up is still known after a
 restart, and forgotten with the room; far more than was asked for, without an end.
 """
 
@@ -224,10 +224,12 @@ def test_whole_seconds_of_an_ordinary_relay():
             keep, K.REQ_LIMIT = K.REQ_LIMIT, K.REQ_LIMIT if cap else 10
             relay, svc = scripted(lambda r, n, f: None, times, cap or 500, None if older else [])
             try:
-                check(wait_until(lambda: history(svc) == "complete"), f"{what}, {'older ones too' if older else 'nothing else'}: complete (got {history(svc)})")
+                # more in the second than in any other answer, and nothing before it: nothing shows that these are all
+                want = "partial" if cap is None and not older else "complete"
+                check(wait_until(lambda want=want: history(svc) == want), f"{what}, {'older ones too' if older else 'nothing else'}: {want} (got {history(svc)})")
                 check(texts(svc) == everything(len(times)), f"{what}: all are here (got {len(texts(svc))})")
                 relay.drop_clients()
-                check(wait_until(lambda: relay.connection_count() == 3 and history(svc) == "complete"), f"{what}: and after a reconnect")
+                check(wait_until(lambda want=want: relay.connection_count() == 3 and history(svc) == want), f"{what}: and after a reconnect")
             finally:
                 K.REQ_LIMIT = keep
                 end(relay, svc)
@@ -241,6 +243,58 @@ def test_one_message_per_answer():
         check("before the start" not in texts(svc), "what only serves as a proof is not taken in")
     finally:
         end(relay, svc)
+
+
+def ends_partial(what, script, times, n, cap=500, before=()):
+    relay, svc = scripted(script, times, cap, list(before))
+    try:
+        check(wait_until(lambda: history(svc) == "partial"), f"{what}: not complete (got {history(svc)})")
+        check(len(texts(svc)) == n + 1, f"{what}: what it gave is here, and the first message (got {len(texts(svc))}, not {n + 1})")
+        check(svc.store.gaps(relay.url, [ROOM_SUB]) == {ROOM_SUB}, f"{what}: and the gap is written down")
+    finally:
+        end(relay, svc)
+
+
+def test_more_in_a_second_than_a_page_holds():
+    """Nothing before the second, so nothing shows the cut; what looks like a longer answer must not stand for a proof."""
+    keep, K.REQ_LIMIT = K.REQ_LIMIT, 20
+    try:
+        ends_partial("30 on request, 40 there", lambda r, n, f: None, [5000] * 40, 30, 30)
+        ends_partial("the same and a newer one", lambda r, n, f: None, [*[5000] * 40, 5100], 31, 30)
+    finally:
+        K.REQ_LIMIT = keep
+    for what, more in (("a stub", lambda evs: [{"created_at": 0}]), ("one of them twice", lambda evs: evs[:1])):
+        ends_partial(f"10 of 15 and {what}", lambda r, n, f, more=more: r.newest(f, 10) + (more(r.newest(f, 10)) if n == 0 else []), [5000] * 15, 10)
+
+
+def test_cut_by_size_in_the_oldest_second():
+    """A relay that gives so many bytes per answer: a longer answer of small messages proves nothing for large ones."""
+    def by_size(r, n, f):
+        out, left = [], 70_000
+        for ev in r.newest(f, f.get("limit", 500)):
+            left -= len(json.dumps(ev))
+            if left < 0:
+                break
+            out.append(ev)
+        return out
+    relay = Script(by_size).start()
+    path = been_there(relay, START)
+    relay.events[:] = [message(f"large {i} " + "x" * 1900, START + 5000) for i in range(40)] + [message(f"small {i}", START + 5100 + i) for i in range(30)]
+    relay.on = True
+    svc = visitor(relay, path)
+    try:
+        check(wait_until(lambda: history(svc) == "partial"), f"cut by size, nothing before it: not complete (got {history(svc)}, {len(texts(svc))} of 71)")
+        check(31 < len(texts(svc)) < 71, "what it gave is here")
+    finally:
+        end(relay, svc)
+
+
+def test_a_proof_must_hold_what_is_known():
+    """An answer with an older message, but without what the relay gave before, or with one more of the second, is no proof."""
+    old = message("before the start", START - 5000)
+    for what, first, n in (("only one of the five known", 0, 5), ("a sixth", 5, 6)):
+        ends_partial(what, lambda r, n, f, first=first: [r.newest(f, 9)[first], old] if "since" not in f and f["limit"] > 1 else [old] if "since" not in f else r.newest(f, 5),
+                     [5000] * 10, n, 5, [old])
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -281,6 +335,52 @@ def test_login_starts_the_answer_anew():
                     check(wait_until(lambda: history(svc) == "partial"), f"{what}, then no login: never complete (got {history(svc)})")
             finally:
                 end(relay, svc)
+
+
+class Refuses(Relay):
+    """Gives the newest message, and asks for a login once the page before it is asked for. The page ends with nothing, before or
+    after the login is refused."""
+
+    def __init__(self, page_first):
+        super().__init__(500)
+        self.page_first, self.page, self.takes = page_first, "", False
+
+    def _on_message(self, client, raw):
+        msg = json.loads(raw)
+        if self.takes:
+            return super()._on_message(client, raw)
+        if msg[0] == "REQ" and msg[1] == ROOM_SUB:
+            self._send(client, ["AUTH", "a-challenge"])
+            self._send(client, ["EVENT", ROOM_SUB, max(self.events, key=lambda e: e["created_at"])])
+            return self._send(client, ["EOSE", ROOM_SUB])
+        if msg[0] == "REQ" and msg[1].startswith("pg-"):
+            self.page = msg[1]
+            return self._send(client, ["CLOSED", ROOM_SUB, "auth-required: log in"])
+        if msg[0] == "AUTH":
+            answers = [["OK", msg[1]["id"], False, "restricted: no"], ["EOSE", self.page]]
+            for frame in reversed(answers) if self.page_first else answers:
+                self._send(client, frame)
+            return None
+        return super()._on_message(client, raw)
+
+
+def test_login_refused_while_a_page_is_due():
+    for page_first in (False, True):
+        what = f"the page ends {'before' if page_first else 'after'} the refusal"
+        relay = Refuses(page_first).start()
+        svc = visitor(relay, start=False)
+        try:
+            svc.store.update_cursor(relay.url, ROOM_SUB, START)
+            relay.events += [message(f"missed {i}", START + 700 + i) for i in range(50)] + [message("the newest", START + 5000)]
+            svc.enable(base.PASS)
+            check(wait_until(lambda: svc.relay_health()[0]["auth"] == "failed" and history(svc) == "partial"), f"{what}: not complete (got {history(svc)})")
+            time.sleep(0.3)
+            check(cursor(svc, relay) == START, f"{what}: the relay's place is kept")
+            relay.takes = True
+            relay.drop_clients()
+            check(wait_until(lambda: len(texts(svc)) == 51 and history(svc) == "complete"), f"{what}: all are here after the next connection (got {len(texts(svc))}, {history(svc)})")
+        finally:
+            end(relay, svc)
 
 
 # ---------------------------------------------------------------------------------------------------------------
