@@ -281,7 +281,8 @@ put(h.home / "bin/claude.cmd", '@"%~dp0\\repo\\claude.exe" %*\r\n')
 check(only("claude", h) is not None, "a wrapper that starts a program in a folder below it: used")
 (h.home / "bin/repo/.git").mkdir()
 check([x.refused for x in discover.find("claude", h)] == ["project"], "a wrapper that starts a program in a project below it: refused")
-for where, ok in (("AppData/Local/Yarn/Data/global/node_modules/.bin", True), ("repo/tools", False)):
+# such a wrapper names its program with a drive letter, which a path made on another system does not have
+for where, ok in (("AppData/Local/Yarn/Data/global/node_modules/.bin", True), ("repo/tools", False)) if WIN else ():
     h = windows("wrapper")
     put(h.home / where / "claude.exe")
     put(h.home / "AppData/Local/Yarn/bin/claude.cmd", f'@"{h.home / where / "claude.exe"}" %*\r\n')
