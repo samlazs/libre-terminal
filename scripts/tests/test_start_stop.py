@@ -109,7 +109,7 @@ class App:
         try:
             return json.loads((self.local / "run" / "dashboards.json").read_text(encoding="utf-8")).get("state")
         except (OSError, ValueError):
-            return None
+            return None  # lt-allow: not written yet, or this moment: until() looks again
 
     def stop_says(self):
         try:

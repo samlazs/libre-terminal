@@ -743,7 +743,7 @@ def leave_old_ports(names: list, p: dict, with_v4: bool) -> list:
             now = json.loads(pidfile(s).read_text(encoding="utf-8"))
             old, asks = int(now["port"]), now.get("backends")
         except (OSError, ValueError, KeyError, TypeError):
-            continue                    # nothing of ours runs there
+            continue  # lt-allow: no pid file, or a damaged one: nothing of ours is known to run there
         moved = old != p[s] or (s == "ui" and bool(asks) and (asks[0] != p["v5"] or (with_v4 and asks[1] != p["v4"])))
         if not moved or not supervisor_alive(s):
             continue
