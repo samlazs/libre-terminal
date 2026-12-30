@@ -208,7 +208,7 @@ def _read(ws_id: str) -> dict:
 
 def public(ws: dict) -> dict:
     """The workspace as the page sees it (history depths instead of the snapshots)."""
-    out = {k: v for k, v in ws.items() if k not in ("undo", "redo")}
+    out = {k: v for k, v in ws.items() if k not in ("undo", "redo", "_handles")}
     out["can_undo"], out["can_redo"] = bool(ws.get("undo")), bool(ws.get("redo"))
     out["cards"] = sum(1 for it in ws.get("items", []) if it.get("kind") == "card")
     return out
@@ -313,6 +313,14 @@ def redo(ws_id: str) -> dict:
         ws["title"], ws["items"] = snap["title"], snap["items"]
         _write(ws)
         return ws
+
+
+def remember_handles(ws_id, calls, derived):
+    """Keep the counters even when old chat messages and datasets roll off."""
+    with _lock:
+        ws = _read(check_id(ws_id))
+        ws["_handles"] = {"t": calls, "d": derived}
+        _write(ws)
 
 
 def add_chat(ws_id: str, role: str, text: str, extra: dict | None = None) -> None:

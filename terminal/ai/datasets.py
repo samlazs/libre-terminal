@@ -206,12 +206,19 @@ class DatasetStore:
         self.max_bytes = max_bytes
         self.prefix = prefix
         self.parents = list(parents or [])
+        self.audience = None
         self.retired = retired if retired is not None else {}
         self._sets: OrderedDict = OrderedDict()
         self._expired: dict = {}
         self._bytes = 0
         self._n = 0
         self._lock = threading.Lock()
+
+    def restrict(self, audience):
+        self.audience = audience
+        self.parents = [p for p in self.parents if p.audience == audience]
+        # Expired-handle errors contain the original tool arguments.
+        self.retired = {}
 
     def next_id(self) -> str:
         with self._lock:
@@ -300,19 +307,23 @@ class Conversation:
             store._n = self.dseq
             return store, self.seq
 
-    def end(self, store: DatasetStore, calls: int) -> None:
+    def end(self, store: DatasetStore, calls: int, *, keep=True) -> None:
         with self._lock:
             self.seq += max(0, int(calls))
             self.dseq = max(self.dseq, store._n)
             store.parents = []
+            if not keep:
+                return
             self.stores.append(store)
             while len(self.stores) > HISTORY_TURNS - 1:
                 gone = self.stores.pop(0)
-                self.retired.update(gone.origins())
+                if gone.audience is None:
+                    self.retired.update(gone.origins())
             while len(self.retired) > RETIRED_MAX:
                 self.retired.popitem(last=False)
             for s in self.stores:
-                s.retired = self.retired
+                if s.audience is None:
+                    s.retired = self.retired
 
 
 _CONVERSATIONS: OrderedDict = OrderedDict()

@@ -601,7 +601,8 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
     closers = closers if closers is not None else []
     local = not target.get("cloud")
     client = httpx.Client(timeout=httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0), transport=transport,
-                          follow_redirects=False, trust_env=not local)
+                          follow_redirects=False, trust_env=not local,
+                          event_hooks={"request": [target["before_send"]]} if target.get("before_send") else None)
     closers.append(client.close)
     anthropic = target["api"] == "anthropic"
     responses = target["api"] == "openai" and target.get("provider") == "openai"

@@ -147,7 +147,11 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
         req = _json_body(body, headers) if method == "POST" else {}
         if path == "/api/ai/context-preview" and method == "POST":
             ctx = service.normalize_context(req.get("context"))
-            return _ok({"evidence": service.context_block(ctx)})
+            cfg = providers.load_config()
+            ws_id = req.get("workspace_id")
+            binding = service.audience(cfg, ws_id, ctx)
+            history = service._history(workspaces.get(ws_id), "", binding)[:-1] if ws_id else []
+            return _ok({"evidence": service.context_block(ctx), "preview_id": binding, "history": history})
         if path == "/api/ai/status" and method == "GET":
             return _ok(_status())
         if path == "/api/ai/config":
@@ -225,13 +229,16 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             if len(message) > service.MAX_MESSAGE:
                 return _fail(400, "bad_request", f"The question is longer than {service.MAX_MESSAGE} characters.")
             ctx = service.normalize_context(raw_ctx)
-            if not providers.is_allowed(providers.load_config()):
+            cfg = providers.load_config()
+            if not providers.is_allowed(cfg):
                 return _fail(403, "not_connected", "No AI provider is connected yet. Open Settings → AI Connection and allow a provider before chatting.")
+            if "preview_id" in req and req["preview_id"] != service.audience(cfg, ws_id, ctx):
+                return _fail(409, "context_changed", "The desk, selection or AI connection changed. Review the question before sending.")
             if not isinstance(ws_id, str) or not ws_id:
                 ws_id = workspaces.create(message[:60])["id"]
             turn = service.new_turn(workspaces.check_id(ws_id), port)
             stream = ChatStream(turn)
-            stream.start(message, context=ctx)
+            stream.start(message, cfg, context=ctx)
             return 200, stream, {}
         if path == "/api/ai/cancel" and method == "POST":
             tid = req.get("turn_id")

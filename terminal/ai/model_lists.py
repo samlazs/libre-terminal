@@ -61,6 +61,8 @@ def cloud(cfg: dict, *, force: bool = False) -> dict:
     res = {"provider": f"byok:{prov}", "models": [], "state": "listed", "message": ""}
     if not base:
         return {**res, "state": "no_url", "message": "Enter and save the base URL first."}
+    if prov == "custom" and not providers.is_allowed(cfg):
+        return {**res, "state": "failed", "message": "Allow this server before using the saved key to list models."}
     if not key and prov != "openrouter":                 # OpenRouter's list is public
         return {**res, "state": "no_key", "message": "Add the key first: the provider lists its models only with it."}
     slot = (prov, base, hashlib.sha256((key or "").encode()).hexdigest())
@@ -90,7 +92,7 @@ def cloud(cfg: dict, *, force: bool = False) -> dict:
 def local(cfg: dict) -> dict:
     """The same for the configured local server; asked every time (it answers at once, and a model may just have loaded)."""
     pid = cfg.get("local_provider") or "ollama"
-    row = next(p for p in providers.detect_local_models(cfg)["providers"] if p["id"] == pid)
+    row = next(p for p in providers.detect_local_models(cfg, selected_only=True)["providers"] if p["id"] == pid)
     label = row["label"]
     res = {"provider": f"local:{pid}", "models": [{"id": m, "name": m} for m in row["models"]], "state": "listed", "message": ""}
     if row.get("error"):

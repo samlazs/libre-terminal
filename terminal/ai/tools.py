@@ -92,6 +92,7 @@ class TurnContext:
         self.max_handle = None
         self.store = datasets.DatasetStore(prefix="d")
         self.id_base = 0                   # tool_call numbers used by earlier turns of the workspace (ids never repeat)
+        self.titles = {}
         self.shown: list = []
         self.ledger = facts.Ledger()
         self.context_chars = 0             # characters of every answer handed to the model this turn
@@ -350,35 +351,20 @@ def _ws_answer(ws: dict, item_id: str | None, **extra) -> dict:
     return out
 
 
-def _item_summary(it: dict) -> dict:
-    out = {k: it.get(k) for k in ("id", "kind", "title", "x", "y", "w", "h")}
-    kind = it.get("kind")
-    if kind == "card":
-        out.update(widgetId=it.get("widgetId"), backend=it.get("backend"), params=it.get("params") or {})
-    elif kind == "chart":
-        out.update(chart_type=it.get("chart_type"), tool_call_id=it.get("tool_call_id"), x_field=it.get("x_field"),
-                   y_fields=it.get("y_fields"), rows=len(it.get("rows") or []))
-        if it.get("points"):
-            out["points"] = it["points"]
-        if it.get("y2_fields"):
-            out["y2_fields"] = it["y2_fields"]
-    elif kind == "table":
-        out.update(tool_call_id=it.get("tool_call_id"), columns=it.get("columns"), rows=len(it.get("rows") or []))
-    elif kind == "kpi":
-        out["tiles"] = [t.get("label") for t in it.get("tiles") or []]
-    elif kind == "brief":
-        ver = it.get("verification") or {}
-        out.update(chars=len(it.get("markdown") or ""), unverified=len(ver.get("unverified") or []))
+def _item_summary(it: dict, titles: dict) -> dict:
+    out = {k: it.get(k) for k in ("id", "kind", "x", "y", "w", "h")}
+    if it.get("id") in titles:
+        out["title"] = titles[it["id"]]
     return out
 
 
-def workspace_get(ws_id: str) -> dict:
+def workspace_get(ws_id: str, titles=None) -> dict:
     """The workspace as a model sees it: limits left and every item's kind, title and grid position."""
     ws = workspaces.get(ws_id)
     cards, total = workspaces._counts(ws)
-    return {"ok": True, "workspace_id": ws["id"], "title": ws.get("title"), "grid_cols": workspaces.GRID_COLS,
+    return {"ok": True, "workspace_id": ws["id"], "grid_cols": workspaces.GRID_COLS,
             "cards": cards, "cards_left": workspaces.MAX_CARDS - cards, "items_count": total,
-            "items_left": workspaces.MAX_ITEMS - total, "items": [_item_summary(it) for it in ws["items"]], "sources": []}
+            "items_left": workspaces.MAX_ITEMS - total, "items": [_item_summary(it, titles or {}) for it in ws["items"]], "sources": []}
 
 
 def _bind_cache(ctx: TurnContext) -> dict:
@@ -409,7 +395,7 @@ def _bind_cache(ctx: TurnContext) -> dict:
 def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
     wid = ctx.workspace_id
     if name == "workspace_get":
-        return workspace_get(wid)
+        return workspace_get(wid, ctx.titles)
     if name == "workspace_add_card":
         ws, item_id = workspaces.add_card(wid, args)
     elif name == "workspace_update_card":
@@ -435,6 +421,8 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
         ws, item_id = workspaces.add_table(wid, args, _bind_cache(ctx))
     else:
         raise ValueError(f"Unknown tool: {name}")
+    if item_id and args.get("title"):
+        ctx.titles[item_id] = args["title"]
     _changed(ctx, ws)
     return _ws_answer(ws, item_id)
 

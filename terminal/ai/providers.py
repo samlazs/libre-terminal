@@ -190,12 +190,22 @@ def validate(update: dict, base: dict | None = None) -> dict:
         for f in _model_fields(key):
             if f not in update:
                 cfg[f] = cfg["saved_models"].get(key, {}).get(f, "")
-    if base is not None and "allowed_providers" not in update:
+    if base is not None:
+        revoke = set()
         if cfg["byok_base_url"] != base.get("byok_base_url"):
-            cfg["allowed_providers"] = [p for p in cfg["allowed_providers"] if p != "byok:custom"]
+            revoke.add("byok:custom")
+            if key == "byok:custom":
+                cfg["cloud_notice_accepted"] = False
         if cfg["local_endpoint"] != base.get("local_endpoint"):
-            lp = f"local:{cfg['local_provider']}"
-            cfg["allowed_providers"] = [p for p in cfg["allowed_providers"] if p != lp]
+            revoke.update(f"local:{p}" for p in LOCAL_PROVIDERS)
+        for old in base.get("allowed_providers") or []:
+            if old == provider_key({**cfg, "mode": old.partition(":")[0]}):
+                field = _model_fields(old)[0]
+                previous = base.get(field) if old == provider_key({**base, "mode": old.partition(":")[0]}) else (
+                    (base.get("saved_models") or {}).get(old, {}).get(field))
+                if (previous or "") != cfg[field]:
+                    revoke.add(old)
+        cfg["allowed_providers"] = [p for p in cfg["allowed_providers"] if p not in revoke]
     if cfg["local_endpoint"]:
         check_local_endpoint(cfg["local_endpoint"], cfg["private_only"])
     if base is not None:
@@ -234,7 +244,8 @@ def _load(raw: dict) -> dict:
     if known.get("cli") == "codex-acp":
         known["cli"] = "codex"
     if isinstance(known.get("allowed_providers"), list):
-        known["allowed_providers"] = ["acp:codex" if k == "acp:codex-acp" else k for k in known["allowed_providers"]]
+        known["allowed_providers"] = ["acp:codex" if k == "acp:codex-acp" else k for k in known["allowed_providers"]
+                                      if k == "acp:codex-acp" or valid_provider_key(k)]
     try:
         return validate(known)
     except ValueError:
@@ -321,13 +332,15 @@ def _model_names(provider: str, j) -> list:
     return out[:200]
 
 
-def detect_local_models(cfg: dict | None = None, *, get=None) -> dict:
+def detect_local_models(cfg: dict | None = None, *, get=None, selected_only=False) -> dict:
     """{providers: [{id, label, endpoint, available, models}], note}: what the loopback model servers answer.
     The configured endpoint is used for the configured provider; Private Mode is enforced before any request."""
     cfg = cfg or load_config()
     get = get or _get_json
     out = []
     for pid, (label, default, path) in LOCAL_PROVIDERS.items():
+        if selected_only and pid != (cfg.get("local_provider") or "ollama"):
+            continue
         endpoint = cfg.get("local_endpoint") if cfg.get("local_provider") == pid and cfg.get("local_endpoint") else default
         row = {"id": pid, "label": label, "endpoint": endpoint, "available": False, "models": []}
         try:
