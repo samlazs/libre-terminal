@@ -264,6 +264,9 @@ def test_unasked_answers():
         def _on_ok(self, *a):
             got.append(a)
 
+        def _expects(self, url, eid):
+            return False
+
         def _deliver(self, conn, msg, size):
             got.append(msg)
     conn = relay._RelayConn.__new__(relay._RelayConn)
