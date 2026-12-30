@@ -18,7 +18,7 @@ test_asof_equity 57 57 57
 test_asof_markets 71 71 71
 test_asof_other 20 20 20
 test_asof_rates 53 53 53
-test_backend_wrapper 231 229 229
+test_backend_wrapper 233 231 231
 test_banks 78 78 78
 test_bdc_soi 49 49 49
 test_bis_macro 124 124 124
@@ -114,7 +114,7 @@ test_harness 57 57 57
 test_health 90 90 90
 test_health_sources 16 16 16
 test_heatmap 32 32 32
-test_html_text 309 309 309
+test_html_text 336 336 336
 test_http 71 71 71
 test_imf_fiscal 65 65 65
 test_insiders 137 137 137
@@ -135,7 +135,7 @@ test_manual_refresh 21 21 21
 test_market_scatter 50 50 50
 test_mcp_cli 148 148 148
 test_mcp_cli_life 33 33 33
-test_mcp_cli_outside 306 306 306
+test_mcp_cli_outside 308 308 308
 test_mcp_cli_places 76 76 76
 test_mcp_cli_protocol 66 66 66
 test_mcp_cli_safe 164 164 164
