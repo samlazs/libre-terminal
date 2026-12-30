@@ -433,7 +433,7 @@ FIN_CANON = {
 }
 FIN_META = ("period", "date", "period_ending", "period_label", "fiscal_year", "fiscal_period", "is_ltm", "ltm_formula",
             "filing_date", "accepted_date", "symbol", "reported_currency", "currency", "source_provider",
-            "accounting_standard", "taxonomy", "filing_url", "filing_form")
+            "accounting_standard", "taxonomy", "filing_url", "filing_form", "cik", "concept", "scope", "basis")
 FIN_KEY_LINES = ("net_interest_income", "total_noninterest_income", "provision_for_credit_losses", "premiums_earned")
 FIN_PROJECT_OVER = 15
 FIN_FIELDS_MAX = 30
@@ -1042,7 +1042,7 @@ WORKSPACE_TOOLS = {
                                "title": _s("New title.", maxLength=120), **_PLACE}, ["card_id"], {}),
     "workspace_remove_card": (None, "Remove an item from the workspace.",
                               {"card_id": _s("Item id.", maxLength=40)}, ["card_id"], {}),
-    "workspace_set_brief": (None, "Set workspace markdown brief (no HTML; figures verified against this turn's tool answers).",
+    "workspace_set_brief": (None, "Set workspace markdown brief (no HTML; figures checked against this turn's tool answers).",
                             {"markdown": _s("Markdown brief.", maxLength=24000)}, ["markdown"], {}),
     "workspace_add_chart": (None, "Chart dataset columns by id (all stored rows, never literal numbers); combo = bars + y2 lines; "
                                   "scatter: label_field, size_field; x/y2_format as y_format. E.g. {tool_call_id: 'd1', "

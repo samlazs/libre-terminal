@@ -37,7 +37,7 @@ from composite.core.num import finite
 from redact import redact, redact_obj
 from version import VERSION
 
-from . import datasets, verify, workspaces
+from . import datasets, facts, verify, workspaces
 from .html_text import LeftOut, html_to_text, left_out_note, read, tidy
 
 MAX_FIND = 12
@@ -92,7 +92,8 @@ class TurnContext:
         self.max_handle = None
         self.store = datasets.DatasetStore(prefix="d")
         self.id_base = 0                   # tool_call numbers used by earlier turns of the workspace (ids never repeat)
-        self.shown: list = []              # the answers as handed to the model (what figures are verified against)
+        self.shown: list = []
+        self.ledger = facts.Ledger()
         self.context_chars = 0             # characters of every answer handed to the model this turn
         self._lock = threading.Lock()
 
@@ -133,7 +134,7 @@ class TurnContext:
         with self._lock:
             self.cache[tid] = {"name": name, "args": args, "payload": payload, "is_error": is_error}
             if shown and not is_error and name not in _NO_VERIFY and not str(name).startswith("workspace_"):
-                self.shown.append(payload)
+                self.shown.append(self.ledger.capture(dict(payload, tool_call_id=tid), args))
             if not is_error and isinstance(payload, dict):
                 for s in payload.get("sources") or []:
                     if isinstance(s, dict) and s not in self.sources and len(self.sources) < 200:
@@ -149,7 +150,8 @@ class TurnContext:
         with self._lock:
             self.context_chars += int(chars)
             if not is_error and name not in _NO_VERIFY and not str(name).startswith("workspace_"):
-                self.shown.append(answer)
+                args = self.cache[answer["tool_call_id"]]["args"]
+                self.shown.append(self.ledger.capture(answer, args, self.store))
 
     def payloads(self) -> list:
         """The answers numbers may be traced to: what data tools, data_read and calc handed to the model (never rows
@@ -423,7 +425,7 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
         ws, item_id = workspaces.set_brief(wid, clean["text"], verification=check, allowed_urls=clean["allowed_urls"])
         out = _ws_answer(ws, item_id, unverified=[u["raw"] for u in check["unverified"]], links_removed=len(clean["blocked_urls"]))
         if check["unverified"]:
-            out["note"] = ("These figures match no tool answer of this turn and are flagged unverified: fetch them or "
+            out["note"] = ("These figures need more evidence. Fetch the source rows or "
                            "compute them with calc, then rewrite the brief.")
         _changed(ctx, ws)
         return out

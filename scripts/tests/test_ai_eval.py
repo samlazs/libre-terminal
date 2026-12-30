@@ -123,8 +123,15 @@ def run(name, **args):
 def answer(text, *, verified=(), unverified=()):
     """A grounded reply: the listed figures trace to this turn's answers, the others are flagged."""
     r = verify.verify_numbers(text, ctx.payloads())
-    got_v = [x["raw"] for x in r["verified"]]
-    got_u = [x["raw"] for x in r["unverified"]]
+    # These abbreviated replies were tests of numeric coverage. Require the actual
+    # row, text offset or expression even when the claim cannot be disambiguated.
+    got_v, got_u = [], []
+    for x in r["figures"]:
+        rows = [x["fact"]] if x["fact"] else x.get("candidates", [])
+        (got_v if rows else got_u).append(x["raw"])
+        if rows:
+            check(all(c["id"] and c["value"] is not None for c in rows), "trace has source coordinates")
+            check(x["state"] not in ("Calculated", "Matched to source"), "abbreviated claim cannot prove identity")
     return got_v == list(verified) and got_u == list(unverified), (got_v, got_u)
 
 
@@ -223,7 +230,7 @@ case("8-K sources carry the EDGAR filing URL", any(s.get("url") == INDEX for s i
 # 15 a hallucinated figure is flagged with its position
 text = "Revenue was $391.0bn and services revenue was $71.3bn."
 r = verify.verify_numbers(text, ctx.payloads())
-u = r["unverified"]
+u = [x for x in r["figures"] if not x.get("candidates") and not x["fact"]]
 case("invented figure flagged unverified", [x["raw"] for x in u] == ["$71.3bn"] and text[u[0]["start"]:u[0]["end"]].strip() == "$71.3bn")
 
 # 16 an invented percentage and a wrong rounding are both flagged
@@ -239,7 +246,7 @@ case("non-figures ignored", r["checked"] == 0, r)
 ctx2 = tools.TurnContext("t-neg", WS["id"], port)
 ctx2.record("x1", "query_view", {}, {"results": [{"chg_pct": -3.2}], "sources": []}, False)
 r = verify.verify_numbers("The index fell 3.2% (-3.2% on the day).", ctx2.payloads())
-case("signed changes traced", len(r["verified"]) == 2 and not r["unverified"], r)
+case("signed changes traced", len(r["unverified"]) == 2 and all(x["state"] == "Unclear" and x["candidates"][0]["value"] == -3.2 for x in r["figures"]), r)
 
 # 19 calc precision and no-answer cases
 case("calc removes float noise", tools.calc("0.1 + 0.2")["result"] == 0.3)
@@ -306,8 +313,8 @@ _, r, err = run("workspace_add_table", calc_call_ids=[tid_fin])
 case("a data answer is not a calc result", err)
 _, r, err = run("workspace_add_table", tool_call_id=tid_pol, columns=["meeting", "invented_col"])
 case("a column the answer does not have is refused", err)
-_, r, err = run("workspace_set_brief", markdown="## Apple\n\nLTM revenue $395.8bn; group average EV/EBITDA 21.5x; buybacks $110bn.")
-case("brief stored with its unverified figure named", not err and r["unverified"] == ["$110bn"])
+_, r, err = run("workspace_set_brief", markdown="## Apple\n\nAAPL LTM revenue $395.8bn; group average EV/EBITDA 21.5x; buybacks $110bn.")
+case("brief stored with its unverified figure named", not err and r["unverified"] == ["21.5x", "$110bn"])
 
 ws = workspaces.get(WS["id"])
 kinds = [i["kind"] for i in ws["items"]]

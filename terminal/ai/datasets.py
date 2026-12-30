@@ -61,7 +61,7 @@ class Dataset:
     """One stored table: id, label, columns [{name, type, unit, convention?}], rows, key, order, meta, origin."""
 
     __slots__ = ("id", "label", "columns", "rows", "key", "xcol", "order", "meta", "notes", "origin", "truncated_store",
-                 "size")
+                 "size", "lineage")
 
     def names(self) -> list:
         return [c["name"] for c in self.columns]
@@ -171,6 +171,7 @@ def build(ds_id: str, rows: list, payload: dict, origin: dict) -> Dataset:
     if truncated:
         notes.append("Stored the newest rows only (store cap): older rows were not kept.")
     ds = Dataset()
+    ds.lineage = {}
     ds.id, ds.rows, ds.columns, ds.key, ds.order, ds.size = ds_id, rows, columns, key, order, size
     ds.xcol = key or next((c["name"] for c in columns if c["type"] == "str"), None)
     ds.meta = {k: payload[k] for k in M.META_KEYS if k in payload}
@@ -861,6 +862,7 @@ def read(store: DatasetStore, args: dict, new_id: str, soft: bool = False) -> tu
     if order not in ("asc", "desc"):
         raise ValueError("order must be asc or desc.")
     sel = rows[::-1] if order == "desc" else list(rows)
+    originals = sel
     if want:
         sel = [{k: r[k] for k in cols if k in r} for r in sel]
     offset = int(args.get("offset") or 0)
@@ -883,6 +885,9 @@ def read(store: DatasetStore, args: dict, new_id: str, soft: bool = False) -> tu
     ans = _fit_rows(base, sel, offset, page_limit(args.get("limit"), soft), len(sel))
     recorded = dict(base, results=sel, total_rows=len(sel))
     derived = build(new_id, sel, dict(meta), {"tool": "data_read", "args": args})
+    if not rs_label:
+        refs = {id(r): ds.lineage.get(id(r), (ds.id, i)) for i, r in enumerate(ds.rows)}
+        derived.lineage = {id(r): refs[id(original)] for r, original in zip(sel, originals)}
     derived.label = label
     return M.tidy(ans), recorded, derived
 

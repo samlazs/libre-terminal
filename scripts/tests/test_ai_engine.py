@@ -1472,7 +1472,7 @@ def model(request):
     elif n == 2:
         tc = [{"index": 0, "id": "c2", "function": {"name": "workspace_add_table", "arguments": json.dumps({"tool_call_id": "t1", "columns": ["period", "revenue"]})}}]
     else:
-        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "FY2024 revenue was $391.0bn vs $383.3bn; margin 99.9%."}}]}, "[DONE]"))
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "AAPL FY2024 revenue was $391.0bn; AAPL FY2023 revenue was $383.3bn; margin 99.9%."}}]}, "[DONE]"))
     return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tc}}]}, "[DONE]"))
 
 
@@ -1480,7 +1480,7 @@ service.HTTP_TRANSPORT = httpx.MockTransport(model)
 _, buf = read_stream({"workspace_id": rid, "message": "AAPL revenue trend"})
 evs = sse_events(buf)
 fin = dict(evs).get("final") or {}
-check(fin.get("text", "").startswith("FY2024 revenue was $391.0bn"), f"HTTP turn final text ({[e for e, _ in evs]})")
+check(fin.get("text", "").startswith("AAPL FY2024 revenue was $391.0bn"), f"HTTP turn final text ({[e for e, _ in evs]})")
 check([u["raw"] for u in fin["verification"]["verified"]] == ["$391.0bn", "$383.3bn"] and [u["raw"] for u in fin["verification"]["unverified"]] == ["99.9%"],
       "scaled figures verified against the USD-millions rows, the invented margin flagged")
 check(any(e == "workspace" for e, _ in evs) and any(i["kind"] == "table" for i in fin["workspace"]["items"]), "workspace event and table item")
