@@ -174,7 +174,7 @@ test_state_holds 34 - - browser holds
 test_state_installs 4 4 4 browser installs
 test_state_restore 1 1 1 browser restore
 test_state_share 2 2 2 browser share
-test_state_store 73 73 73
+test_state_store 98 98 98
 test_state_windows 2 2 2 browser windows
 test_statement_filings 26 26 26
 test_statement_fx 39 39 39

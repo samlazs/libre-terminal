@@ -210,6 +210,14 @@ def prune_backups(keep: int = KEEP_BACKUPS) -> list:
     return gone
 
 
+def _carry(doc, rev):
+    """A new revision for work that is only put back. The stamp of the version that saved it moves along when it was
+    valid; work of an older program stays without one, so that its copy is recognised (state_store.prune)."""
+    if doc.get("_savedRev") == doc.get("_rev", 0):
+        doc["_savedRev"] = rev
+    doc["_rev"] = rev
+
+
 def load_state():
     """(state, notice). Called with _state_lock held. A state.json that cannot be used is moved aside as
     state.corrupt-<time>.json and the newest valid daily copy takes its place (notice says so); with no valid copy,
@@ -234,7 +242,7 @@ def load_state():
             raise OSError("damaged copy mismatch")
         good["_generation"] = str(time.time_ns())
         if "_op" in good:
-            good["_rev"] = max(good.get("_rev", 0) + 1, time.time_ns() // 1_000_000)
+            _carry(good, max(good.get("_rev", 0) + 1, time.time_ns() // 1_000_000))
         atomic_write(STATE_FILE, json.dumps(good, allow_nan=False), durable=True)
         log(f"invalid state.json kept aside as {aside.name}, restored from {bak.name}")
         return good, (f"Your saved layout file {problem}. It was kept as local/state/{aside.name} and the copy from "
@@ -487,8 +495,9 @@ def repair_state(scope, action, expected, op, best):
         return 409, {"detail": "Reload before recovery."}, None
     if action == "recover" and best is None:
         return 404, {"detail": "No readable copy was found."}, None
-    restored = dict(best) if action == "recover" else {"v": 4, "dashboards": {}}
-    restored.update(_rev=max(time.time_ns() // 1_000_000, (best or {}).get("_rev", 0) + 1), _op=op, _generation=op)
+    restored = dict(best) if action == "recover" else {"v": 4, "dashboards": {}, "_rev": 0, "_savedRev": 0, "_app": VERSION}
+    _carry(restored, max(time.time_ns() // 1_000_000, (best or {}).get("_rev", 0) + 1))
+    restored.update(_op=op, _generation=op)
     raw = json.dumps(restored, ensure_ascii=False, allow_nan=False)
     if STATE_FILE.exists():
         aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"

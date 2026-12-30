@@ -249,9 +249,9 @@ for i in range(29):
 for i in range(4):
     server.snapshot_before_update()
 rows = server._snapshot_list("")
-check(sum(r.get("kind") == "update" for r in rows) == 3 + 1 and sum(r.get("kind") == "newer" for r in rows) == 1 and
+check(sum(r.get("kind") == "update" for r in rows) == 3 + 2 and key in {r["id"] for r in rows} and sum(r.get("kind") == "newer" for r in rows) == 1 and
       sum(r.get("kind") in ("delete", "layout") for r in rows) == 25 and
-      any(r.get("kind") == "layout" for r in rows), "keep 3 updates and 25 operations including rare kinds")
+      any(r.get("kind") == "layout" for r in rows), "keep 3 updates, the newest of each version, the oldest one, and 25 operations including rare kinds")
 check(not orphan.exists() and fresh.exists() and foreign.exists() and
       any(r["id"] == foreign.name and r.get("damaged") for r in rows), "name damaged copies and prune old orphans only")
 with patch.object(state_store, "COPY_BYTES", 1):
@@ -297,8 +297,9 @@ with installed("versions"):
         last = server.snapshot_before_update()
     left = kinds()
     prior = [k for k in left if request(path="/api/state/snapshots/" + k)[1]["groups"] == draft["groups"]]
-    check({newer20, last} <= left.keys() and [left[k] for k in prior] == ["update"] and list(left.values()).count("update") == 4,
-          "repeated updates keep the only older and the only newer copy")
+    # Two of the older version: the oldest copy of all and the newest one, which the first save here made.
+    check({newer20, last, upd19} <= left.keys() and [left[k] for k in prior] == ["update"] * 2 and list(left.values()).count("update") == 5,
+          "repeated updates keep the older and the only newer copy")
     old = json.loads(server.STATE_FILE.read_text(encoding="utf-8"))
     old["_rev"] += 1  # the older program saved again and left our receipt as it was
     server.STATE_FILE.write_text(json.dumps(old), encoding="utf-8")
@@ -309,6 +310,58 @@ with installed("versions"):
         bound(f"del{i}", "delete")
     check(returned in kinds() and sum(v == "delete" for v in kinds().values()) == 25,
           "operations keep the last copy of work done in the older version")
+
+# The copy of the older program outlives every repair: the stamp of 2.0 moves with the work, and work that never had one gets none.
+def stamp():
+    now = json.loads(server.STATE_FILE.read_text(encoding="utf-8"))
+    return now.get("_savedRev") == now["_rev"] and now.get("_app")
+
+
+def outlived(name, prepare, stamped):
+    with installed(name):
+        server.STATE_FILE.write_text(json.dumps({**draft, "_rev": 5}), encoding="utf-8")
+        k19 = server.snapshot_before_update()
+        prepare(k19)
+        check(stamp() == (server.VERSION if stamped else False), f"{name}: stamped only when 2.0 saved it")
+        for _ in range(5):
+            key = server.snapshot_before_update()
+        rows = {row["id"]: row for row in server._snapshot_list("")}
+        check(k19 in rows and rows[key].get("app") == (server.VERSION if stamped else None), f"{name}: the older program's copy stays")
+        check(bound("after", groups={"two": {"Symbol": "C"}})[0] == 200 and stamp() == server.VERSION, f"{name}: the next save stamps it")
+        for _ in range(5):
+            server.snapshot_before_update()
+        check(k19 in kinds(), f"{name}: and it still stays")
+
+
+def repaired(action, after=()):
+    def prepare(_):
+        bound("work", groups={"two": {"Symbol": "B"}})
+        for op in after:
+            bound(op, "delete")
+        server.STATE_FILE.unlink()
+        check(request({}, request()[2], "fix", action)[0] == 200, f"repair by {action}")
+    return prepare
+
+
+def daily(source):
+    def prepare(_):
+        bound("work", groups={"two": {"Symbol": "B"}})
+        good = json.loads(server.STATE_FILE.read_text(encoding="utf-8"))
+        if source == "1.9":  # the older program saved on: it keeps both stamps and only moves the revision
+            good["_rev"] += 1
+        for path in server._backups():
+            path.unlink()
+        (server.STATE_DIR / "state.20990101.bak.json").write_text(json.dumps(good), encoding="utf-8")
+        server.STATE_FILE.write_bytes(b"{")
+        check(request()[0] == 200 and request()[1]["_rev"] > 10**11, f"repair from the daily copy of {source}")
+    return prepare
+
+
+outlived("recovered", repaired("recover", ["del"]), True)
+outlived("recovered19", repaired("recover"), False)
+outlived("startfresh", repaired("fresh"), True)
+outlived("daily20", daily("2.0"), True)
+outlived("daily19", daily("1.9"), False)
 
 real_time = state_store.time.time_ns
 for label, shift in (("fast", 86400 * 10**9), ("short", 946684800 * 10**9 - real_time())):

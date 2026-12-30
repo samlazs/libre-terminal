@@ -305,7 +305,8 @@ def drop(directory, keys):
 
 def prune(directory, protect):
     """Keep the newest 3 `update`, the newest 3 `newer`, and 25 others within COPY_BYTES. The newest copy of every
-    kind and of every saved version always stays, and so does each copy whose place in the order is unclear."""
+    kind and of every saved version always stays, and so does each copy whose place in the order is unclear. So does the
+    oldest `update` copy without a version: the work as the program before 2.0 left it."""
     with suppress(*BAD_COPY):
         root = recovery(directory)
         for folder in root.iterdir():
@@ -317,6 +318,8 @@ def prune(directory, protect):
         rows = [(folder, doc) for folder, doc in _manifests(directory) if doc]
         numbers = [doc.get("seq", 0) for _, doc in rows]
         groups, reserved = {}, set()
+        first = next((folder for folder, doc in reversed(rows) if doc["kind"] == "update" and doc.get("seq", 0) > 0
+                      and doc.get("app") is None), None)
         for folder, doc in rows:
             if doc.get("seq", 0) < 1 or numbers.count(doc["seq"]) > 1:
                 continue
@@ -324,7 +327,7 @@ def prune(directory, protect):
             firsts = {(doc["kind"],), (group, str(doc.get("uidrev")), str(doc.get("app")))}
             with suppress(*BAD_COPY):
                 size = sum(_direct(folder / "state" / name).stat().st_size for name in doc["files"])
-                groups.setdefault(group, []).append((folder, doc, size, folder.name in protect or not firsts <= reserved))
+                groups.setdefault(group, []).append((folder, doc, size, folder == first or folder.name in protect or not firsts <= reserved))
                 reserved |= firsts
         for group, found in groups.items():
             count = 0 if group else sum(keep for *_, keep in found)
