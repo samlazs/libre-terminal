@@ -222,8 +222,12 @@ check(C.preset_for("equity/compare/company_facts")[:5] == ["period_ending", "fis
       "company_facts: period and value first")
 
 # ---- boards: one precision per instrument
-check(composite.price_decimals(5432.1) == 2 and composite.price_decimals(1.1052) == 4 and composite.price_decimals(152.3) == 2, "index 2, EUR/USD 4, USD/JPY 2")
-check(composite.price_decimals(0.153) == 5 and composite.price_decimals(0.00002) == 6, "sub-dollar coins keep their digits")
+dp = composite.price_decimals
+check(dp(5432.1, "^GSPC") == 2 and dp(1.1052, "EURUSD=X") == 4 and dp(152.3, "JPY=X") == 2, "index 2, EUR/USD 4, USD/JPY 2")
+check(dp(0.153, "DOGE-USD") == 5 and dp(0.00002, "SHIB-USD") == 6 and dp(5.6, "LINK-USD") == 4, "coins keep their digits")
+check({dp(v, s) for v, s in ((49.13, "XLB"), (165.25, "XLK"), (22.13, "EWH"), (16.82, "^VIX"), (1.05, "PLUG"), (24.4, "U-UN.TO"))} == {2}, "a share, a fund or an index reads the same at any price")
+check(dp(0.4312, "NAKD") == 4 and dp(0.0042, "ABCD") == 6, "a penny stock keeps the digits it trades in")
+check((dp(49, "CL=F"), dp(2.762, "NG=F"), dp(5.51, "HG=F"), dp(40.65, "SI=F"), dp(105.6875, "ZN=F"), dp(14.21, "SB=F")) == (2, 3, 4, 3, 4, 2), "a future shows its tick, not its size")
 row = composite._quote_row("Euro", "EURUSD=X", [("2026-01-0%d" % (i + 1), 1.10 + i / 1000) for i in range(5)])
 check(row["_fmt"]["price"]["decimalPlaces"] == 4 and row["_fmt"]["chg"]["decimalPlaces"] == 4, "EUR/USD row: price and change at 4 decimals")
 yen = composite._quote_row("Japanese Yen", "JPY=X", [("2026-01-0%d" % (i + 1), 150.0 + i) for i in range(5)])

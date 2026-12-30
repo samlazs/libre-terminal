@@ -63,7 +63,7 @@ test_chat_sync 170 170 170
 test_chat_unread 64 64 64
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
-test_columns 1014 1014 1014
+test_columns 1023 1023 1023
 test_comparison 50 50 50
 test_comps_stats 31 31 31
 test_congress_store 30 30 30

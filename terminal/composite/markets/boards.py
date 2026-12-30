@@ -250,7 +250,7 @@ def _fx_columns(row, s, ser, prev_close=None):
     move = compare(last, prev, "change")["value"]
     row.update(pair_last=row["price"], pair_pct=move / 100 if move is not None else None, pair_ytd=C._ret(ser, "YTD"), usd_pct=None, usd_ytd=None)
     pair = C.fx_pair(s)
-    dp = C.price_decimals(row["price"])
+    dp = C.price_decimals(row["price"], s)
     if 0.1 <= abs(row["price"]) < 1:          # pairs are quoted to the pip (0.6623 AUD/USD): the pair beside it needs the room
         dp = 4
     row["_fmt"]["pair_last"] = {"decimalPlaces": dp, "suffix": " " + C.fx_pair_label(s) if pair else ""}
@@ -332,16 +332,24 @@ FUTURES_UNITS = {"CL=F": "$/bbl", "BZ=F": "$/bbl", "NG=F": "$/MMBtu", "TTF=F": "
                  "ZT=F": "% of par", "ZF=F": "% of par", "ZN=F": "% of par", "ZB=F": "% of par", "UB=F": "% of par",
                  "6E=F": "$/EUR", "6J=F": "$/JPY", "6B=F": "$/GBP", "6C=F": "$/CAD", "6A=F": "$/AUD", "6S=F": "$/CHF",
                  "BTC=F": "$/BTC", "ETH=F": "$/ETH"}
-# Decimals where size-based precision hides the exchange tick: Treasury futures move in 32nds (ZT 1/256 = 0.0039),
-# currency futures in 0.00005 (6J in 0.0000005).
-FUTURES_DECIMALS = {"ZT=F": 4, "ZF=F": 4, "ZN=F": 4, "ZB=F": 4, "UB=F": 4,
+# Decimals of the exchange tick, whatever the price is today: Treasury futures move in 32nds (ZT 1/256 = 0.0039), currency
+# futures in 0.00005 (6J in 0.0000005), copper in 0.0005, live cattle in 0.025. A contract that is not here goes by its size.
+FUTURES_DECIMALS = {"CL=F": 2, "BZ=F": 2, "NG=F": 3, "TTF=F": 3, "RB=F": 4, "HO=F": 4, "GC=F": 2, "SI=F": 3, "PL=F": 2, "PA=F": 2, "HG=F": 4,
+                    "ZC=F": 2, "ZW=F": 2, "KE=F": 2, "ZS=F": 2, "ZM=F": 2, "ZL=F": 2, "KC=F": 2, "SB=F": 2, "CT=F": 2, "CC=F": 2, "LE=F": 3, "HE=F": 3,
+                    "ZT=F": 4, "ZF=F": 4, "ZN=F": 4, "ZB=F": 4, "UB=F": 4,
                     "6E=F": 5, "6B=F": 5, "6C=F": 5, "6A=F": 5, "6S=F": 5, "6J=F": 7}
 
 
-def price_decimals(v) -> int:
-    """Quote precision by size: 2 at 50 and above (indices, futures, USD/JPY, BTC), 4 from 1 (EUR/USD), 5 below 1, 6 below 0.01."""
+def price_decimals(v, symbol) -> int:
+    """Quote precision by what is quoted. A share, a fund or an index reads the same at 43 as at 430: 2 decimals, 4 under 1
+    (U.S. penny stocks trade in 0.0001), 6 under 0.01. A future shows its exchange tick. Currencies, coins and futures without
+    a known tick go by size: 2 at 50 and above (USD/JPY, BTC), 4 from 1 (EUR/USD), 5 below 1, 6 below 0.01."""
     a = abs(v or 0)
-    return 2 if a >= 50 else 4 if a >= 1 else 5 if a >= 0.01 else 6
+    if symbol in FUTURES_DECIMALS:
+        return FUTURES_DECIMALS[symbol]
+    if symbol.endswith(("=X", "=F")) or is_crypto(symbol):
+        return 2 if a >= 50 else 4 if a >= 1 else 5 if a >= 0.01 else 6
+    return 2 if a >= 1 else 4 if a >= 0.01 else 6
 
 
 def _quote_windows(symbol, ser):
@@ -401,8 +409,7 @@ def _quote_row(label, s, ser, divs=None, prev_close=None):
         row["note"] = note
     if pair:
         row["quote"] = pair
-    # one precision per instrument: 2 decimals for indices, futures and USD/JPY, 4 for EUR/USD, more for sub-dollar coins
-    dp = FUTURES_DECIMALS.get(s) or C.price_decimals(last)
+    dp = C.price_decimals(last, s)
     row["_fmt"] = {"price": {"decimalPlaces": dp}, "chg": {"decimalPlaces": dp}}
     if s in FUTURES_UNITS:                      # TTF 85.48 EUR/MWh beside Henry Hub 3.10 $/MMBtu (review A6)
         row["_fmt"]["price"]["suffix"] = " " + FUTURES_UNITS[s]

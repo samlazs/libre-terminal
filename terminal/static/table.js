@@ -121,6 +121,7 @@
    * A unit (percent, fraction, %) is never decided here: it comes from the source or from terminal/columns.py UNITS.
    * An undeclared column shows the number as delivered, so it cannot change unit with the day's data.
    */
+  var PRICE = /(^|_)(price|open|high|low|close|bid|ask)$|^target_(low|high|mean|median|consensus)$/i;
   function settle(c, scan) {
     var d = c.def;
     if (c.type !== "number" || d.renderFn === "sparkline" || d.renderFn === "range" || d.renderFn === "heat") return;
@@ -141,6 +142,7 @@
       c.def = Object.assign({}, d, { scale: u[0], scaleUnit: u[1], decimalPlaces: 2 });
       return;
     }
+    if (allInt && PRICE.test(c.field)) allInt = false;           // a price target of 360 beside a price of 339.98 is 360.00
     c.def = Object.assign({}, d, { decimalPlaces: allInt ? 0 : p90 >= 1 || p90 === 0 ? 2 : p90 >= 0.01 ? 4 : 6 });
   }
   T.settleColumn = settle;
