@@ -11,7 +11,6 @@
   var CASE_UPPER = { symbol: 1, symbols: 1, company: 1, cusip: 1 };
   var CASE_LOWER = { country: 1, provider: 1, period: 1, duration: 1, metric: 1, option_type: 1 };
   var VOLATILE_DATES = { start_date: 1, end_date: 1, date: 1 };
-  var SHOWCASE_DASHES = { "d:markets": 1, "d:eq-company": 1, "d:credit": 1, "d:rates": 1, "d:options": 1, "d:energy": 1, "d:trade": 1 };
   var DEMO_ERR = {
     error: { kind: "demo_unavailable", message: "Not included in this frozen preview.", retryable: false },
     detail: "Not included in this frozen preview.",
@@ -57,6 +56,20 @@
       });
     }
     return manifestP;
+  }
+
+  function previewDashboards(data) {
+    // Keep navigation and deep links, but don't mount a grid of identical missing-data notices.
+    data.dashboards.forEach(function (dash) {
+      dash.tabs.forEach(function (tab) {
+        if (!tab.demo) {
+          tab.items = [];
+          tab.previewMissing = true;
+        }
+      });
+      dash.tabs.sort(function (a, b) { return Number(!!b.demo) - Number(!!a.demo); });
+    });
+    return jsonResp(data, 200, { "X-Dashboards": "built" });
   }
 
   function loadPack(packFile) {
@@ -244,7 +257,7 @@
     var isV5 = String(url || "").indexOf(VIRTUAL_V5) === 0;
 
     if (path === "/api/config") return loadStatic("config.json").then(function (d) { return jsonResp(d, 200); });
-    if (path === "/api/dashboards") return loadStatic("dashboards.json").then(function (d) { return jsonResp(d, 200, { "X-Dashboards": "built" }); });
+    if (path === "/api/dashboards") return loadStatic("dashboards.json").then(previewDashboards);
     if (path === "/widgets.json" && !isV5) return loadStatic("widgets-x.json").then(function (d) { return jsonResp(d, 200); });
     if (path === "/widgets.json" && isV5) return loadStatic("widgets-v5.json").then(function (d) { return jsonResp(d, 200); });
     if (path === "/apps.json" && isV5) return Promise.resolve(jsonResp([], 200));
@@ -296,6 +309,24 @@
     function syncActive() {
       var S = T.S;
       if (!S || !S.cur) return;
+      var tab = S.cur.tabs.find(function (t) { return t.id === S.tabId; });
+      var canvas = document.getElementById("canvas");
+      if (tab && tab.previewMissing && !tab.items.length && !canvas.querySelector(".demo-guide")) {
+        document.getElementById("empty").classList.add("hidden");
+        var guide = document.createElement("div");
+        guide.className = "msg center demo-guide";
+        var heading = document.createElement("strong");
+        heading.textContent = S.cur.name + " / " + tab.name;
+        guide.appendChild(heading);
+        guide.appendChild(document.createTextNode(DEMO_ERR.detail + " Open this tab in the app for live data."));
+        var first = S.cur.tabs.find(function (t) { return t.demo; });
+        var link = document.createElement("a");
+        link.className = "demo-btn primary";
+        link.href = first ? "#" + S.cur.id + "/" + first.id : "#d:markets/overview";
+        link.textContent = first ? "Preview " + first.name : "Preview Markets";
+        guide.appendChild(link);
+        canvas.appendChild(guide);
+      }
       var btns = document.querySelectorAll("#demo-bar .demo-jump");
       Array.prototype.forEach.call(btns, function (b) {
         var on = b.getAttribute("data-dash") === S.cur.id;
@@ -315,7 +346,7 @@
         var nm = node.querySelector(".nm");
         var txt = nm ? nm.textContent : "";
         var S = T.S;
-        var match = S && S.generated && S.generated.filter(function (d) { return d.name === txt && SHOWCASE_DASHES[d.id]; })[0];
+        var match = S && S.generated && S.generated.find(function (d) { return d.name === txt && d.tabs.some(function (t) { return t.demo; }); });
         if (match) {
           var dot = document.createElement("span");
           dot.className = "demo-ready";
@@ -329,7 +360,7 @@
       var raw = (window.location.hash || "").replace(/^#/, "");
       if (!raw || !T.openDashboard) return false;
       var parts = raw.split("/");
-      if (parts[0] && SHOWCASE_DASHES[parts[0]] || /^d:/.test(parts[0])) {
+      if (/^d:/.test(parts[0])) {
         return !!T.openDashboard(parts[0], parts[1] || null);
       }
       return false;
