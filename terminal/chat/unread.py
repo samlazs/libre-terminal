@@ -13,10 +13,17 @@ under an earlier key on another device, with no such trace here, counts like any
 Read marks and mutes: opening a muted person's direct thread shows nothing, so it moves no mark and their messages are
 unread again once unmuted. A room has one mark for everyone in it: reading it while someone there is muted also passes
 over their hidden messages, and they stay read after the mute ends.
+
+What was handed out: wait_for_events() notes which arrival numbers it gave to a page (in memory, for this run of the
+program). A read without a number covers only the messages from the mark on that were handed out without a gap, so a
+message nobody was given stays unread. A page that says what it shows (seq, and from: the oldest number it shows)
+is refused while an older unread message is missing on it (OlderUnread).
 """
 
 import json
 import sqlite3
+import threading
+import time
 
 from . import constants, crypto
 from .events import is_hex64
@@ -26,10 +33,26 @@ _OWN_AUTHORS = """
     UNION SELECT DISTINCT pubkey FROM events WHERE scope='room' AND (id IN (SELECT event_id FROM relay_acks)
         OR (outer_id != '' AND outer_id IN (SELECT event_id FROM relay_acks)) OR id IN (SELECT event_id FROM outbox))"""
 
+HANDED_MAX = 64                         # ranges kept per chat, and chats with ranges (times 8)
+READ_WAIT_SEC = 1.5                     # a read waits this long for the history the page has just asked for
+
+
+class OlderUnread(ValueError):
+    """A read mark refused: unread messages older than the shown ones; `first` names the first of them."""
+    code = "older_unread"
+
+    def __init__(self, first: dict):
+        super().__init__("older unread messages were not shown")
+        self.first = first
+
 
 class UnreadMixin:
     """Needs of the service: store, _state_lock, _pubkey, _own_known, _mutes(), _pubkey_muted(), _visible(), _sql(),
-    _notify(), _room_entry() and get_peer_dm_relays()."""
+    _notify(), _room_entry(), _history_of() and get_peer_dm_relays()."""
+
+    def _init_unread(self) -> None:
+        self._handed: dict = {}                 # (scope, peer) -> [[after, up to], ...], ascending, never touching
+        self._handed_cond = threading.Condition()
 
     # ------------------------------------------------------------------ the owner's own keys
     def _own_keys(self) -> list[str]:
@@ -70,7 +93,7 @@ class UnreadMixin:
         where, args = self._unread_where(scope, peer)
         if containing:
             where, args = where + " AND e.tags_json LIKE ?", [*args, f"%{containing}%"]
-        rows = self._sql("SELECT e.id AS id, e.pubkey AS pubkey, e.peer AS peer, e.scope AS scope, e.content AS content, "
+        rows = self._sql("SELECT e.id AS id, e.seq AS seq, e.created_at AS created_at, e.pubkey AS pubkey, e.peer AS peer, e.scope AS scope, e.content AS content, "
                          "e.tags_json AS tags_json " + where, args)
         return self._visible([dict(r) for r in rows])
 
@@ -144,12 +167,50 @@ class UnreadMixin:
                         "last_mine": bool(last) and last[0]["pubkey"] in own, "muted": hush})
         return sorted(out, key=lambda t: t["muted"])
 
+    # ------------------------------------------------------------------ what a page was given
+    def _note_handed(self, scope: str, peer: str, after: int, upto: int) -> None:
+        """Every message of this chat with after < seq <= upto was handed out."""
+        if upto <= after:
+            return
+        key = (scope or "all", peer or "")
+        with self._handed_cond:
+            spans = self._handed.pop(key, [])
+            self._handed[key] = _merged([*spans, [after, upto]])[-HANDED_MAX:]     # the chat used last comes last
+            for old in [k for k in self._handed if k[0] != "all"][:-8 * HANDED_MAX]:
+                del self._handed[old]
+            self._handed_cond.notify_all()
+
+    def _handed_from(self, scope: str, peer: str, seq: int) -> int:
+        """The number up to which everything after seq was handed out without a gap; caller holds _handed_cond."""
+        spans = _merged([s for key in (("all", ""), (scope, ""), (scope, peer)) for s in self._handed.get(key, [])])
+        return next((b for a, b in spans if a <= seq < b), seq)
+
+    def handed_out(self, scope: str, peer: str, wait: float = READ_WAIT_SEC) -> int:
+        """How far one chat may be marked read without naming a message. While unread messages lie beyond, wait for the
+        history the page may have asked for a moment ago."""
+        mark = int(self.store.get_meta(read_key(scope, peer)) or 0)
+        newest = max((r["seq"] for r in self._unread_rows(scope, peer)), default=0)
+        deadline = time.monotonic() + wait
+        with self._handed_cond:
+            while True:
+                upto = self._handed_from(scope, peer, mark)
+                left = deadline - time.monotonic()
+                if upto >= newest or left <= 0 or self._stop.is_set():
+                    return upto
+                self._handed_cond.wait(min(left, 0.25))
+
+    def unread_state(self, scope: str, peer: str = "") -> dict:
+        """One chat: {unread, first_unread: null | {id, seq, created_at} (the oldest by time: where the page puts its
+        line), from_seq (the lowest unread arrival number, 0 without any), read_seq (the mark), history (see
+        history_state)}."""
+        peer = self._chat_id(scope, peer)
+        rows = [] if scope == "dm" and self._pubkey_muted(peer) else self._unread_rows(scope, peer)
+        return {"unread": len(rows), "first_unread": _first(rows), "from_seq": min((r["seq"] for r in rows), default=0),
+                "read_seq": int(self.store.get_meta(read_key(scope, peer)) or 0),
+                "history": self._history_of(scope, peer)}
+
     # ------------------------------------------------------------------ read marks
-    def mark_read(self, scope: str, peer: str = "", seq: int | None = None) -> dict:
-        """Move the read mark of a room (peer = room id, default the global room) or of one DM thread forward (to seq,
-        default the newest row; never past the newest row). A muted person's thread keeps its mark: nothing of it was
-        shown. -> {scope, peer, seq: the mark now}."""
-        self._check_open()
+    def _chat_id(self, scope: str, peer: str) -> str:
         if scope == "room":
             peer = peer or constants.GLOBAL_CHANNEL_ID
             if not is_hex64(peer):
@@ -161,13 +222,44 @@ class UnreadMixin:
                 raise ValueError("peer must be 64 lowercase hex characters")
         else:
             raise ValueError("scope must be room or dm")
-        if seq is not None and (not isinstance(seq, int) or isinstance(seq, bool) or seq < 0):
-            raise ValueError("seq must be a non-negative integer")
+        return peer
+
+    def mark_read(self, scope: str, peer: str = "", seq: int | None = None, first: int | None = None) -> dict:
+        """Move the read mark of a room (peer = room id, default the global room) or of one DM thread forward (to seq,
+        default the newest row; never past the newest row). first: the lowest number the page shows; with an unread
+        message before it nothing is marked (OlderUnread). A muted person's thread keeps its mark: nothing of it was
+        shown. -> {scope, peer, seq: the mark now}."""
+        self._check_open()
+        peer = self._chat_id(scope, peer)
+        for name, v in (("seq", seq), ("from", first)):
+            if v is not None and (not isinstance(v, int) or isinstance(v, bool) or v < 0):
+                raise ValueError(f"{name} must be a non-negative integer")
+        if first is not None and (seq is None or first > seq):
+            raise ValueError("from needs a seq that is not before it")
         if scope == "dm" and self._pubkey_muted(peer):
             seq = 0
+        elif first is not None:                 # numbers only grow: no unread message can still appear before this one
+            missing = [r for r in self._unread_rows(scope, peer) if r["seq"] < first]
+            if missing:
+                raise OlderUnread(_first(missing))
         new = self.store.advance_read(read_key(scope, peer), scope, peer, seq)
         self._notify()
         return {"scope": scope, "peer": peer, "seq": new}
+
+
+def _merged(spans: list) -> list:
+    out: list = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1] = [out[-1][0], max(out[-1][1], b)]
+        else:
+            out.append([a, b])
+    return out
+
+
+def _first(rows: list[dict]) -> dict | None:
+    row = min(rows, key=lambda r: (r["created_at"], r["seq"]), default=None)
+    return {k: row[k] for k in ("id", "seq", "created_at")} if row else None
 
 
 def read_key(scope: str, peer: str) -> str:

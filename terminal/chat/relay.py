@@ -187,7 +187,7 @@ class _RelayConn(threading.Thread):
         subs = self.pool.subscriptions(self.url) if self.pool.subscriptions else []
         self.subs = {sub_id: list(filters) for sub_id, filters in subs or []}
         # in-order marker: the reader resets its per-subscription state (EOSE, cursor tracking) before new answers
-        self.pool._deliver(self, ["_CONNECTED", list(self.subs)], 0)
+        self.pool._deliver(self, ["_CONNECTED", list(self.subs), dict(self.subs)], 0)
         for sub_id, filters in self.subs.items():
             self._send(ws, ["REQ", sub_id, *filters])
 

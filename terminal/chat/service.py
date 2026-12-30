@@ -64,6 +64,7 @@ from urllib.parse import urlsplit
 from websockets.sync.client import connect
 
 from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room, sync
+from .backfill import BackfillMixin
 from .events import is_hex64
 from .outbox import NotTakenBack, SendMixin, digest, fresh
 from .relay import RelayPool, is_auth_required
@@ -159,7 +160,7 @@ class RoomFileBusy(ValueError):
                          "moment.")
 
 
-class ChatService(UnreadMixin, SendMixin):
+class ChatService(UnreadMixin, SendMixin, BackfillMixin):
     def __init__(self, chat_dir: Path | None = None, *, backoff_base: float = 2.0, backoff_max: float = 60.0,
                  on_secret=None):
         self.store = ChatStore(chat_dir)
@@ -188,8 +189,8 @@ class ChatService(UnreadMixin, SendMixin):
         self._gen = 0
         self._dedupe: OrderedDict = OrderedDict()
         self._dedupe_lock = threading.Lock()
-        self._sub_lock = threading.Lock()
-        self._sub_state: dict = {}           # (relay_url, sub_id) -> {"eose": bool, "max_seen": int, "closed": str}
+        self._init_backfill()
+        self._init_unread()
         self._discovery: dict = {}           # ad hoc kind-10050 lookups: sub_id -> relay urls still answering
         self._discovery_authors: dict = {}   # ad hoc kind-10050 lookups: sub_id -> the author looked up
         self._dm_relay_misses: dict = {}     # pubkey -> monotonic time of the last lookup that found nothing
@@ -465,7 +466,7 @@ class ChatService(UnreadMixin, SendMixin):
         for url in urls:
             h = dict(live.get(url) or {"url": url, "state": "down", "connected": False, "since": 0, "reconnects": 0,
                                        "failures": 0, "last_error": "", "last_notice": "", "auth": "none"})
-            mine = [v for (u, _), v in subs.items() if u == url]
+            mine = [v for (u, _), v in subs.items() if u == url and "parent" not in v]
             h["eose"] = bool(h["connected"] and mine and all(v["eose"] for v in mine))
             h["closed"] = next((v["closed"] for v in mine if v["closed"]), "")
             out.append(h)
@@ -517,7 +518,7 @@ class ChatService(UnreadMixin, SendMixin):
         with self._sub_lock:
             self._epoch += 1
             epoch = self._epoch
-            self._sub_state.clear()
+            self._clear_subs()
         disp = threading.Thread(target=self._dispatch_loop, args=(pool, halt, epoch), name="chat-dispatch",
                                 daemon=True)
         syncer = threading.Thread(target=self._sync_loop, args=(halt,), name="chat-sync", daemon=True)
@@ -543,7 +544,7 @@ class ChatService(UnreadMixin, SendMixin):
         self._hook("pool-stopped")
         with self._sub_lock:
             if self._epoch == epoch:        # a pool enable() started meanwhile keeps its subscription state
-                self._sub_state.clear()
+                self._clear_subs()
                 self._discovery.clear()
                 self._discovery_authors.clear()
 
@@ -605,6 +606,7 @@ class ChatService(UnreadMixin, SendMixin):
         while not (halt.is_set() or self._stop.is_set()):
             item = pool.recv(0.2)
             if item is None:
+                self._late_pages()
                 continue
             try:
                 self._on_message(*item, epoch=epoch)
@@ -612,8 +614,10 @@ class ChatService(UnreadMixin, SendMixin):
                 if self._stop.is_set():
                     return
                 self.errors += 1
-            except Exception:
+            except Exception as e:
                 self.errors += 1
+                if isinstance(e, (sqlite3.Error, OSError)) and item[1][0] == "EVENT" and len(item[1]) > 1:
+                    self._hold_cursor(item[0], item[1][1])      # not stored (disk full, file in use): read it again
 
     def _on_message(self, relay_url: str, msg: list, size: int, epoch: int | None = None) -> None:
         if epoch is not None and epoch != self._epoch:
@@ -624,37 +628,20 @@ class ChatService(UnreadMixin, SendMixin):
             with self._sub_lock:
                 if epoch is not None and epoch != self._epoch:
                     return
-                for key in [k for k in self._sub_state if k[0] == relay_url]:
-                    del self._sub_state[key]
-                for sub_id in sub_ids:
-                    self._sub_state[(relay_url, sub_id)] = {"eose": False, "max_seen": 0, "closed": "", "backfill": 0}
+                self._reset_subs(relay_url, sub_ids, msg[2] if len(msg) > 2 and isinstance(msg[2], dict) else {})
         elif typ == "EVENT":
             if len(msg) >= 3 and isinstance(msg[1], str):
                 self._ingest(relay_url, msg[1], msg[2], size)
             else:
                 self.dropped += 1
         elif typ == "EOSE":
-            if len(msg) >= 2 and isinstance(msg[1], str):
-                with self._sub_lock:
-                    st = self._sub_state.get((relay_url, msg[1]))
-                    if st is not None:
-                        st["eose"] = True
-                        ts = st["max_seen"]
-                if st is None:
-                    self._discovery_answered(relay_url, msg[1])
-                    return
-                if ts:
-                    self._write_cursor(relay_url, msg[1], ts)
-                self._notify()
+            if len(msg) >= 2 and isinstance(msg[1], str) and not self._answer_ended(relay_url, msg[1]):
+                self._discovery_answered(relay_url, msg[1])
         elif typ == "OK":
             if len(msg) >= 3 and is_hex64(msg[1]) and isinstance(msg[2], bool):
                 self.store.record_ack(msg[1], relay_url, msg[2], msg[3] if len(msg) > 3 else "")
         elif typ == "CLOSED":
-            with self._sub_lock:
-                st = self._sub_state.get((relay_url, msg[1]))
-                if st is not None:
-                    st["closed"] = str(msg[2])[:200] if len(msg) > 2 else "closed"
-            if st is None:
+            if not self._answer_ended(relay_url, msg[1], str(msg[2]) if len(msg) > 2 else "closed"):
                 self._discovery_answered(relay_url, msg[1])
 
     def _discovery_answered(self, relay_url: str, sub_id) -> None:
@@ -665,19 +652,8 @@ class ChatService(UnreadMixin, SendMixin):
             waiting.discard(relay_url)
         self._notify()
 
-    def _live(self, relay_url: str, sub_id: str) -> bool:
-        """True once the subscription reached EOSE (or is unknown): backfill before EOSE is bounded by the REQ limit
-        instead, so a reconnect that replays a busy history is not mistaken for a flood. A relay that sends more than
-        the REQ limit (plus a margin) without EOSE is treated as live from then on."""
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            return st is None or st["eose"] or st["backfill"] > constants.REQ_LIMIT + constants.BACKFILL_MARGIN
-
-    def _count_backfill(self, relay_url: str, sub_id: str) -> None:
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            if st is not None and not st["eose"]:
-                st["backfill"] += 1
+    def _history_of(self, scope: str, peer: str) -> str:
+        return self.history_state(room_sub_id(peer) if scope == "room" else DM_SUB)
 
     def _room_live(self, room_id: str) -> bool:
         """The room is still listed, subscribed and keyed (checked again right before its data is written)."""
@@ -692,15 +668,11 @@ class ChatService(UnreadMixin, SendMixin):
             return self._dms_active()
         return False
 
-    def _write_cursor(self, relay_url: str, sub_id: str, created_at: int) -> None:
-        """Save a cursor unless its chat was closed or left meanwhile (under the write lock, like leave_room)."""
-        self._hook("cursor", sub_id)
-        with self._write_lock:
-            if self._sub_live(sub_id):
-                self.store.update_cursor(relay_url, sub_id, created_at)
-
     def _ingest(self, relay_url: str, sub_id: str, ev, size: int) -> None:
         eid = ev.get("id") if isinstance(ev, dict) else None
+        self._note_frame(relay_url, sub_id, ev)
+        live = self._live(relay_url, sub_id)
+        sub_id = self._parent_sub(relay_url, sub_id)
         if isinstance(eid, str):
             hit, ts = self._seen(eid)
             if hit:                     # already validated once; the copy itself is not trusted
@@ -708,18 +680,17 @@ class ChatService(UnreadMixin, SendMixin):
                 if ts is not None:
                     self._track(relay_url, sub_id, ts)
                 return
-        self._count_backfill(relay_url, sub_id)
         if sub_id == ROOM_SUB or sub_id.startswith(ROOM_SUB_PREFIX):
             rk = self._room_for_sub(sub_id)
             if rk is None:              # a room closed or left since the REQ: nothing of it is read
                 self.dropped += 1
                 return
-            self._ingest_room(relay_url, sub_id, ev, size, rk)
+            self._ingest_room(relay_url, sub_id, ev, size, rk, live)
             return
         if sub_id in (DM_SUB, DM_RELAYS_SUB) and not self._dms_active():
             self.dropped += 1           # direct messages closed (without notifications) since the REQ
             return
-        if sub_id == DM_SUB and self._live(relay_url, sub_id) and not self._dm_pre_decrypt.allow("dm", DM_SUB):
+        if sub_id == DM_SUB and live and not self._dm_pre_decrypt.allow("dm", DM_SUB):
             self.pre_decrypt_dropped += 1   # live gift-wrap cap, before any signature check or decryption
             self.dropped += 1
             return
@@ -727,7 +698,7 @@ class ChatService(UnreadMixin, SendMixin):
         if not ok:
             self.dropped += 1
             return
-        accepted = self._handle_event(relay_url, sub_id, ev)
+        accepted = self._handle_event(sub_id, ev, live)
         if accepted is None:            # not final (locked key, chat closed meanwhile, wrong subscription): forgotten
             self.dropped += 1
             return
@@ -737,7 +708,7 @@ class ChatService(UnreadMixin, SendMixin):
         else:
             self.dropped += 1
 
-    def _ingest_room(self, relay_url: str, sub_id: str, ev, size: int, rk: room.RoomKey) -> None:
+    def _ingest_room(self, relay_url: str, sub_id: str, ev, size: int, rk: room.RoomKey, live: bool) -> None:
         """One outer room wrap: kind and size, live pre-decrypt cap, proof of work, unwrap (outer signature, decrypt,
         inner validation, same room, close in time), inner de-duplication, per-author flood cap, dispatch."""
         if not isinstance(ev, dict) or ev.get("kind") != constants.KIND_CHANNEL_MESSAGE:
@@ -752,7 +723,6 @@ class ChatService(UnreadMixin, SendMixin):
         if size > constants.ROOM_MAX_OUTER_BYTES:
             self.dropped += 1
             return
-        live = self._live(relay_url, sub_id)
         if live and not self._room_pre_decrypt.allow("room", rk.room_id):
             self.pre_decrypt_dropped += 1   # not remembered: the genuine event may come again later
             self.dropped += 1
@@ -801,24 +771,13 @@ class ChatService(UnreadMixin, SendMixin):
         else:
             self.dropped += 1
 
-    def _track(self, relay_url: str, sub_id: str, created_at: int) -> None:
-        """Cursor bookkeeping: during backfill remember the newest created_at (saved at EOSE); afterwards save it."""
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            if st is None:
-                return
-            if not st["eose"]:
-                st["max_seen"] = max(st["max_seen"], created_at)
-                return
-        self._write_cursor(relay_url, sub_id, created_at)
-
-    def _handle_event(self, relay_url: str, sub_id: str, ev: dict) -> bool | None:
+    def _handle_event(self, sub_id: str, ev: dict, live: bool) -> bool | None:
         """A validated event not seen before. -> True when it belongs to the subscription (stored or applied), False
         when refused for good, None when not final (not remembered: the genuine copy may come on its subscription)."""
         if ev["kind"] == constants.KIND_DM_RELAYS:
             return self._on_dm_relays(ev) if self._dm_relays_wanted(sub_id, ev["pubkey"]) else None
         if sub_id == DM_SUB and ev["kind"] == constants.KIND_GIFT_WRAP:
-            return self._on_gift_wrap(ev, self._live(relay_url, sub_id))
+            return self._on_gift_wrap(ev, live)
         return None                          # cleartext room and deletion kinds, profiles and lists are never honoured
 
     def _dm_relays_wanted(self, sub_id: str, author: str) -> bool:
@@ -1131,11 +1090,14 @@ class ChatService(UnreadMixin, SendMixin):
             if self._stop.is_set():
                 return self._poll_result([], cursor)
             try:
+                top = self.store.latest_seq()
                 rows = self.store.query_events(cursor, scope, peer, limit)
             except RuntimeError:            # store closed by shutdown
                 return self._poll_result([], cursor)
+            last = rows[-1]["seq"] if rows else 0
+            self._note_handed(scope, peer, cursor, last if len(rows) >= limit else max(top, last))
             if rows:
-                cursor = rows[-1]["seq"]     # past hidden rows too, so a poller never spins on a muted row
+                cursor = last                # past hidden rows too, so a poller never spins on a muted row
                 visible = self._visible(rows)
                 if visible:
                     return self._poll_result(visible, cursor)

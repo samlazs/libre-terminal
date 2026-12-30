@@ -533,6 +533,7 @@ def test_threads_unread_http():
             check(st == 400 and j["code"] == "invalid_message", f"bad DM peer {str(bad)[:50]} -> 400 (got {st} {j})")
 
         # read marks
+        api("GET", "/api/chat/feed", query="cursor=0&scope=all")           # a page shows them, then marks them read
         st, j = api("POST", "/api/chat/read", {"scope": "dm", "peer": PK_A})
         check(st == 200 and j["ok"] is True and j["unread"] == {"room": 1, "dm": 1}, f"alice thread read (got {st} {j})")
         st, j = api("POST", "/api/chat/read", {"scope": "room"})

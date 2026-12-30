@@ -22,6 +22,10 @@ Contract (every route but status and enable answers 409 {"code": "disabled"} whi
   GET  /api/chat/feed      ?cursor&wait (<= 25 s)&limit (<= 200)&scope=all|room|dm|dmreq&room_id&peer
                             -> {cursor, events, profiles, relays, errors}; rows of scope "dmctl" are edits / unsends
                             of a DM (["lt-edit" | "lt-unsend", id]) already applied to the stored row
+  GET  /api/chat/unread    ?scope=room|dm&room_id|peer -> {scope, peer, unread, first_unread: null | {id, seq,
+                            created_at} (the oldest by time), from_seq (the lowest unread seq, 0 without any), read_seq,
+                            history: "loading" (missed messages are still being fetched) | "complete" | "partial" (a relay
+                            did not give everything) | "offline"}
   GET  /api/chat/dms       -> {threads, requests, decrypt_failed}; a thread of a muted person has muted: true, comes last and
                             carries no unread number, time or preview
   GET  /api/chat/card      -> {code, qr, npub, name, relays} (the owner's contact card; no-store)
@@ -57,7 +61,10 @@ Contract (every route but status and enable answers 409 {"code": "disabled"} whi
   POST /api/chat/card      {action: reset} -> card | {action: read, code} -> {pubkey, npub, name, relays,
                             has_intro, is_me, is_contact, nickname} | {action: add, code, nickname?, hello?}
                             -> {ok, contact, hello, contacts}
-  POST /api/chat/read      {scope: room|dm, room_id? | peer, seq?} -> {ok, unread, unread_mentions, rooms}
+  POST /api/chat/read      {scope: room|dm, room_id? | peer, seq?, from?} -> {ok, unread, unread_mentions, rooms}
+                            seq = the highest arrival number shown, from = the lowest: with an unread message before it
+                            -> 409 older_unread with first_unread, nothing is marked. Without seq only what the feed has
+                            given out without a gap since the last mark counts as read.
   POST /api/chat/delete    {id, reason?, room_id?} -> {id, deletion_id, relays} (one of the owner's DMs: an unsend)
   POST /api/chat/mute      {action: mute|unmute|hide, pubkey | event_id | word, reason?} -> {ok, mutes} (local only)
   POST /api/chat/contacts  {action: set|delete, pubkey, nickname?, note?}
@@ -97,6 +104,7 @@ from . import cards, constants, crypto
 from .events import is_hex64
 from .folder_lock import FolderBusy
 from .outbox import SendRefused
+from .unread import OlderUnread
 from .service import ChatService, IdentityChanged, IdentityExists, RoomFileBusy, RoomSecretsUnreadable
 
 MAX_POLLERS = 4
@@ -124,9 +132,9 @@ _pollers = threading.BoundedSemaphore(MAX_POLLERS)
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, detail: str, headers: dict | None = None):
+    def __init__(self, status: int, code: str, detail: str, headers: dict | None = None, extra: dict | None = None):
         super().__init__(detail)
-        self.status, self.code, self.detail, self.headers = status, code, detail, headers or {}
+        self.status, self.code, self.detail, self.headers, self.extra = status, code, detail, headers or {}, extra or {}
 
 
 class _Bucket:
@@ -186,8 +194,8 @@ def shutdown() -> None:
 
 
 # ---------------------------------------------------------------------- helpers
-def _err(status: int, code: str, detail: str, headers: dict | None = None):
-    raise ApiError(status, code, detail, headers)
+def _err(status: int, code: str, detail: str, headers: dict | None = None, extra: dict | None = None):
+    raise ApiError(status, code, detail, headers, extra)
 
 
 def _str(body: dict, key: str, *, required: bool = False, code: str = "bad_request") -> str | None:
@@ -683,23 +691,38 @@ def _state_error(e: ValueError, locked: str = "Unlock the identity to use privat
         _err(409, "identity_locked", locked)
 
 
-def _read(body: dict) -> tuple:
+def _one_chat(svc: ChatService, body: dict) -> tuple[str, str]:
+    """(scope, room id | peer) of one room or one direct message thread."""
     scope = body.get("scope")
     if scope not in ("room", "dm"):
         _err(400, "bad_request", "scope must be room or dm.")
-    svc = service()
-    peer = ""
     if scope == "room":
-        peer = _room_id(svc, body.get("room_id"))
-    else:
-        peer = _peer_hex(body.get("peer"))
-        if peer is None:
-            _err(400, "bad_request", "peer must be 64 lowercase hex characters or an npub.")
-    seq = body.get("seq")
-    if seq is not None and (not isinstance(seq, int) or isinstance(seq, bool) or seq < 0):
-        _err(400, "bad_request", "seq must be a non-negative integer.")
+        return scope, _room_id(svc, body.get("room_id"))
+    peer = _peer_hex(body.get("peer"))
+    if peer is None:
+        _err(400, "bad_request", "peer must be 64 lowercase hex characters or an npub.")
+    return scope, peer
+
+
+def _unread_get(query: dict) -> tuple:
+    svc = service()
+    scope, peer = _one_chat(svc, query)
+    return 200, {"scope": scope, "peer": peer, **svc.unread_state(scope, peer)}, dict(NO_STORE)
+
+
+def _read(body: dict) -> tuple:
+    svc = service()
+    scope, peer = _one_chat(svc, body)
+    seq, first = body.get("seq"), body.get("from")
+    for name, v in (("seq", seq), ("from", first)):
+        if v is not None and (not isinstance(v, int) or isinstance(v, bool) or v < 0):
+            _err(400, "bad_request", f"{name} must be a non-negative integer.")
     try:
-        svc.mark_read(scope, peer, seq)
+        if seq is None and first is None:
+            seq = svc.handed_out(scope, peer)
+        svc.mark_read(scope, peer, seq, first)
+    except OlderUnread as e:
+        _err(409, e.code, "Older unread messages are not shown yet.", extra={"first_unread": e.first})
     except ValueError as e:
         _err(400, "bad_request", str(e))
     return 200, {"ok": True, "unread": svc.unread_counts(), "unread_mentions": _unread_mentions(svc),
@@ -927,7 +950,7 @@ def _settings(body: dict) -> tuple:
 
 _GET = {"/api/chat/status": None, "/api/chat/feed": None, "/api/chat/dms": None, "/api/chat/contacts": None,
         "/api/chat/mutes": None, "/api/chat/search": None, "/api/chat/export": None, "/api/chat/card": None,
-        "/api/chat/outbox": None}
+        "/api/chat/outbox": None, "/api/chat/unread": None}
 _POST = {"/api/chat/enable": _enable, "/api/chat/identity": _identity_route, "/api/chat/send": _send,
          "/api/chat/delete": _delete, "/api/chat/mute": _mute, "/api/chat/settings": _settings, "/api/chat/read": _read,
          "/api/chat/contacts": _contacts_post, "/api/chat/rooms": _rooms_route, "/api/chat/requests": _requests_route,
@@ -960,6 +983,8 @@ def _route(method: str, path: str, query: str, body: bytes | None) -> tuple:
             return _card_get()
         if path == "/api/chat/outbox":
             return _outbox_get(q)
+        if path == "/api/chat/unread":
+            return _unread_get(q)
         return _dms()
     try:
         data = json.loads((body or b"{}").decode("utf-8") or "{}")
@@ -977,7 +1002,7 @@ def handle(method: str, path: str, query: str = "", body: bytes | None = None, l
     try:
         return _route(method, path, query, body)
     except ApiError as e:
-        return e.status, {"detail": redact(e.detail), "code": e.code}, e.headers
+        return e.status, {**e.extra, "detail": redact(e.detail), "code": e.code}, e.headers
     except RuntimeError:                 # the service was shut down under this request
         return 503, {"detail": "Chat is restarting; try again.", "code": "unavailable"}, {"Retry-After": "1"}
     except Exception as e:  # noqa: BLE001
