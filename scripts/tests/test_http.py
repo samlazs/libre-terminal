@@ -93,6 +93,26 @@ with no_retry_delays(), fake_clock():
         except C.CompositeError:
             pass
         check(rec.calls == 2, "another upstream provider behind the backend is still asked")
+    # ---- the data service puts a source's "too many requests" into a 500: held back like the refusal itself, and remembered (cached)
+    limited = C.V5 + "/equity/price/historical?symbol=AAPL&provider=tiingo"
+    with fault("http5xx", code=500, body={"detail": "Too Many Requests. Rate limited. Try after a while."}) as rec:
+        kinds = []
+        for i in range(3):
+            try:
+                C.cached(("wrapped", 1), 60, lambda: C.http_json(limited, timeout=5))
+            except C.CompositeError as e:
+                kinds.append(e.kind)
+        try:
+            C.http_json(limited + "&start_date=2026-01-01", timeout=5)
+        except C.CompositeError as e:
+            kinds.append((e.kind, e.retry_after))
+    check(kinds == ["rate_limited"] * 3 + [("rate_limited", 30)] and rec.calls == 1, f"a wrapped 429: asked once, then remembered for every card of that source ({kinds}, {rec.calls} requests)")
+    with fault("http5xx", code=500, body={"detail": "Unexpected error at 0x429 while parsing"}) as rec:
+        try:
+            C.http_json(C.V5 + "/equity/price/historical?symbol=AAPL&provider=intrinio", timeout=5)
+        except C.CompositeError as e:
+            kinds = [e.kind]
+        check(kinds == ["upstream"] and not H._cool.get("backend:intrinio"), f"any other 500 is a fault of the source ({kinds})")
     with fault("http429", retry_after=5000):
         try:
             C.fetch("https://api.nasdaq.com/api/x", parse="json")

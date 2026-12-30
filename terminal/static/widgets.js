@@ -1455,9 +1455,25 @@
       }, seconds * 1000);
     }
     function clockTime(at) { return T.mtlParts(new Date(at)).slice(11, 16); }
+    // ---------- a source that is down, said once for all its cards (sourceFault in app.js) ----------
+    /** The one source that did not answer, "" when it was something else or cannot be told. */
+    function faultSource(e, c) {
+      if (!/^(upstream|ratelimit|message)$/.test(c.cls) || e && (e.errorKind === "unavailable" || e.waitsFor)) return "";
+      var names = Array.from(new Set(cardFrame.sources().map(function (s) { return s.name; }))).filter(Boolean), msg = String(e && e.message || "");
+      if (names.length > 1) names = names.filter(function (n) { return msg.indexOf(n) >= 0; });
+      return names.length === 1 ? names[0] : "";
+    }
+    /** say(said) writes what failed on this card; said: a line above the cards names the source already. */
+    function tellFault(e, c, my, say) {
+      var name = c && ctx.sourceFault ? faultSource(e, c) : "";
+      if (!name) { clearFault(); return say(false); }
+      ctx.sourceFault(node, { source: name, limited: c.cls === "ratelimit", kept: shown !== null, retry: function () { refresh(true); },
+        say: function (said) { if (alive && my === seq) say(said); } });
+    }
+    function clearFault() { if (ctx.sourceFault) ctx.sourceFault(node, null); }
     /** The answer on screen matches the choice and stays, with its own time; the footer says what failed and what happens next. */
     async function keepAnswer(e, msg, silent, my) {
-      var why, next, down = !!(e && e.backendDown);
+      var why, next, c = null, down = !!(e && e.backendDown);
       failed = true;                                          // asked again as soon as the service, the network or the computer is back
       if (!down && /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
         down = !await T.request(base + "/", { mode: "no-cors", timeout: 5000 }).then(function () { return true; }, function () { return false; });
@@ -1470,14 +1486,17 @@
       } else if (e && e.cameEmpty) why = srcName() + " returned nothing";
       else if (msg === "TOO_LARGE") why = "the new answer is very large (" + Math.round(e.size / 1e6) + " MB)";
       else {
-        var c = classified(e, msg), delay = nextTry(e, c);
+        c = classified(e, msg);
+        var delay = nextTry(e, c);
         if (c.cls === "bug") reportBug(c);
         why = String(c.text || "no answer").replace(/\.$/, "");
         if (delay) { askAgain(delay, my, true); next = "Next try " + clockTime(retryAt) + "."; }
       }
       if (!next) next = every ? "Next try " + clockTime(nextTick()) + ", or press ↻." : "Press ↻ to try again.";
-      cardFrame.hourly = (silent ? "Auto-refresh failed: " : "Refresh failed: ") + why + ". " + next;
-      stamp(cardFrame.stampInfo);
+      tellFault(e, c, my, function (said) {
+        cardFrame.hourly = (silent ? "Auto-refresh failed" : "Refresh failed") + (said ? ". " : ": " + why + ". ") + next;
+        stamp(cardFrame.stampInfo);
+      });
     }
     var repeating = false, retryAt = 0; // the card asks again by itself: that does not start its count over; when it will
     var loading = 0;                    // loads the user is waiting for: the hourly refresh does not cut into one
@@ -1488,7 +1507,10 @@
       if (!silent) loading++;
       askedAt = Date.now();
       try { return await fetchNow(force, !!silent); }
-      finally { if (!silent) loading--; if (inFlight === mine) inFlight = null; }
+      finally {
+        if (!silent) loading--;
+        if (inFlight === mine) { inFlight = null; if (!failed) clearFault(); }
+      }
     }
     /** Nobody sees the card any more: the request ends here and in the server, and the card asks again when it is seen. */
     function giveUp() {
@@ -1501,7 +1523,7 @@
       if (shown === null) message("load", "Loads when scrolled into view…");
     }
     async function fetchNow(force, silent) {
-      pending = pendingQuiet = false;
+      pending = pendingQuiet = failed = false;
       if (force && !repeating) slowRetries = 0;
       repeating = false;
       retryAt = 0;
@@ -1695,11 +1717,11 @@
             if (!alive || my !== seq) return;
             // Which of several sources is the slow one is not known here, so all that the card reads are named.
             var sp = body.querySelector(".msg span"), from = T.sourceLabel(expectedSources()) || "the source";
-            if (sp) sp.textContent = "Waiting for " + from + "…";
+            if (sp) sp.textContent = def.waits ? def.waits + "…" : "Waiting for " + from + "…";
             loadTimer = setTimeout(function () {
               if (!alive || my !== seq) return;
               var sp2 = body.querySelector(".msg span");
-              if (sp2) sp2.textContent = "Still waiting for " + from + ". The card fills by itself when the answer is there.";
+              if (sp2) sp2.textContent = (def.waits || "Still waiting for " + from) + ". The card fills by itself when the answer is there.";
             }, 10000);
           }, 5000);
         }
@@ -1848,6 +1870,7 @@
           if (c.cls === "slow") message("load", c.text || "This dataset is still building in the background.", T.slowRetryMessage(delayS));
           else message("info", c.text, "This card asks again by itself in " + delayS + " s (or press ↻ now).", c.cls);
           askAgain(delayS, my, false);
+          tellFault(e, c, my, function (said) { reword(said ? "No answer yet." : c.text); });
           return;
         }
         if (c.cls === "key" || c.cls === "paid") item._keyBlocked = true;
@@ -1855,12 +1878,19 @@
         if (c.cls === "bug") reportBug(c);
         var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid" || c.cls === "key") ? sibsHint(c.cls === "paid" || c.cls === "key") : null;
         message(c.kind, c.text, sh ? (c.hint || "") + " " + sh : c.hint, c.cls);
+        tellFault(e, c, my, function (said) { reword(said ? "No answer yet. The line above the cards says why." : c.text, said ? sh || "" : sh ? (c.hint || "") + " " + sh : c.hint); });
         if (def.reader === "transcript") {
           body.firstChild.appendChild(T.transcriptLinks(eff().symbol));
           // the picker went with the answer: a remembered pick that cannot be read must not hold the card
           if (item.call && eff().report === item.call.call) body.firstChild.appendChild(el("button", { class: "btn", type: "button", onclick: function () { pref("call", null); refresh(false); } }, "Back to the call of the tab"));
         }
       }
+    }
+    /** Other words in the message that is on the card. */
+    function reword(text, hint) {
+      var s = body.querySelector(".msg > span"), h = body.querySelector(".msg > .hint");
+      if (s) s.textContent = T.redact(text);
+      if (h && hint !== undefined) h.textContent = hint || "";
     }
     var onScreen = false, far = false;
     /** Is something else over the whole page: the Agent Workspace, or another card that is maximized? */
@@ -1955,6 +1985,7 @@
       if (abort) { abort.abort(); abort = null; }
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
       slowRetries = 0;
+      clearFault();
       lastJson = lastEnvelope = cardFrame.answerSources = null;
       clearFoot();
       message("load", "Waiting…");
@@ -2024,7 +2055,7 @@
         drawParams(); paintTitle(); paintSource();
         if ((isFrame || isFiles) && node.isConnected) load(false); else refresh(false);
       },
-      destroy: function () { alive = false; ++seq; if (heldTimer) clearTimeout(heldTimer); if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }
+      destroy: function () { alive = false; ++seq; clearFault(); if (heldTimer) clearTimeout(heldTimer); if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }
     };
   };
 })(window.T);

@@ -639,23 +639,27 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
                 raw = e.read() or b""
             except Exception:  # noqa: BLE001
                 pass
-            if e.code == 429:
+            detail = None
+            if parse == "json":
+                try:
+                    detail = json.loads(raw).get("detail")
+                except Exception:  # noqa: BLE001
+                    detail = None
+            # the data service wraps a source's refusal in a 500: it holds the source's cards back like the refusal itself
+            limited_there = is_local and e.code >= 500 and bool(_contract._RATE_RE.search(str(detail or "")))
+            if e.code == 429 or limited_there:
                 ra = _retry_after(e.headers)
                 cool = max(min(COOLDOWN_CAP, ra if ra is not None else float(pol["cooldown_on_429"] or 0)), COOLDOWN_MIN.get(pname, 0.0))
                 if cool > 0:
                     with _state_lock:
                         _cool[ckey] = max(_cool.get(ckey, 0.0), time.monotonic() + cool)
             if parse == "json":
-                try:
-                    detail = json.loads(raw).get("detail")
-                except Exception:  # noqa: BLE001
-                    detail = None
                 msg = str(detail) if detail else f"HTTP {e.code} from {url.split('?')[0]}"
             else:
                 msg = f"{urllib.parse.urlsplit(url).hostname} is not reachable ({e})."
-            kind = _status_kind(e.code)
-            last = outage_err = _fail(msg, kind=kind, http_status=e.code, retry_after=_retry_after(e.headers) if e.code == 429 else None)
-            if e.code in retry_on and attempt + 1 < attempts and time.monotonic() < deadline:
+            kind = "rate_limited" if limited_there else _status_kind(e.code)
+            last = outage_err = _fail(msg, kind=kind, http_status=e.code, retry_after=_retry_after(e.headers) if kind == "rate_limited" else None)
+            if e.code in retry_on and not limited_there and attempt + 1 < attempts and time.monotonic() < deadline:
                 continue
             break
         except (urllib.error.URLError, TimeoutError, OSError, *_READ_FAILURES) as e:

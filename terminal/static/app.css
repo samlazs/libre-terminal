@@ -85,6 +85,7 @@ a:hover { text-decoration: underline; }
 .tab .x:hover { color: var(--down); }
 .tab.add { color: var(--muted); }
 .banner { background: #3a2d0a; color: #f5d98a; padding: 8px 12px; border-bottom: 1px solid #5a4510; font-size: 12px; }
+.banner .btn { padding: 1px 8px; font-size: 11px; background: none; border-color: currentColor; color: inherit; }
 .banner.info { background: #13253a; color: #c7dffb; border-bottom: 1px solid #24456b; display: flex; align-items: center; gap: 8px; }
 .banner.info .spin.sm { width: 12px; height: 12px; border-width: 1.5px; flex: none; }
 .banner code { font-family: var(--mono); background: rgba(0,0,0,.3); padding: 1px 4px; border-radius: 3px; }

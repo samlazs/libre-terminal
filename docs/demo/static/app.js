@@ -282,6 +282,35 @@
     b.doubted = true;
     fetchT(b.url + "/", 4000).then(null, function () { backendDown(bid); }).then(function () { b.doubted = false; });
   }
+  /** Change what stands above the cards without moving what is being read further down. */
+  function steady(change) {
+    var wrap = $("canvas-wrap"), top = wrap.getBoundingClientRect().top;
+    change();
+    if (wrap.scrollTop > 0) wrap.scrollTop += wrap.getBoundingClientRect().top - top;
+  }
+  // ---------- one fault, one message: a source that fails several cards is named once, above them ----------
+  var faults = new Map(), faultsSaid = {}, faultTimer = null;            // card -> {source, limited, kept, retry(), say(said)}
+  function sourceFault(card, fault) {
+    if (fault) { faults.set(card, fault); fault.say(hasOwn(faultsSaid, fault.source)); }
+    else if (!faults.delete(card)) return;
+    clearTimeout(faultTimer);
+    faultTimer = setTimeout(paintStatus, 400);                          // the cards of one source fail within moments
+  }
+  function faultLines() {
+    var by = new Map(), was = faultsSaid, lines = [];
+    faults.forEach(function (f) { by.set(f.source, (by.get(f.source) || []).concat(f)); });
+    faultsSaid = {};
+    by.forEach(function (list, source) {
+      if (list.length < 2) return;
+      faultsSaid[source] = 1;
+      var kept = list.some(function (f) { return f.kept; }), limited = list.some(function (f) { return f.limited; });
+      lines.push(el("div", null, [source + (limited ? " is limiting requests" : " is not answering") + ": " + list.length + " cards wait for it." +
+        (kept ? " Answers already on screen stay, with their own time. " : " "),
+        limited ? null : el("button", { class: "btn", type: "button", onclick: function () { list.forEach(function (f) { f.retry(); }); } }, "Try again")]));
+    });
+    faults.forEach(function (f) { var on = hasOwn(faultsSaid, f.source); if (on !== hasOwn(was, f.source)) f.say(on); });
+    return lines;
+  }
   function paintStatus() {
     var box = $("backend-status"); box.textContent = "";
     box.className = "be-wrap"; box.title = "Data status: sources that are down upstream and API keys that are not set";
@@ -307,10 +336,15 @@
     if (down.length) parts.push(el("div", null, [are(down) + " not answering. Its cards load by themselves when it is back; if it stays down for minutes, double-click ", el("code", null, "Start.cmd"), " (or start.sh). Logs: local/logs."]));
     if (stopped.length) parts.push(el("div", null, [are(stopped) + " stopped: it crashed repeatedly and the launcher no longer restarts it, so this page has stopped waiting for it. Look at local/logs, then start the terminal again with ", el("code", null, "Start.cmd"), " (or start.sh) and reload this page."]));
     if (absent.length) parts.push(el("div", null, [are(absent) + " not running (not started by the launcher). Its cards stay empty; start the terminal with ", el("code", null, "Start.cmd"), " (or start.sh)."]));
-    ban.classList.toggle("hidden", !parts.length);
-    ban.textContent = "";
-    parts.forEach(function (p) { ban.appendChild(p); });
-    paintWarm(S.warm);
+    parts = parts.concat(faultLines());
+    steady(function () {
+      ban.classList.toggle("hidden", !parts.length);
+      if (S.recovery || ban.contains(document.activeElement) || parts.map(function (p) { return p.textContent; }).join() !== [].map.call(ban.children, function (p) { return p.textContent; }).join()) {
+        ban.textContent = "";                                            // the same words are not read out again
+        parts.forEach(function (p) { ban.appendChild(p); });
+      }
+      paintWarm(S.warm);
+    });
   }
   function startsNow(b) { return b.up === false && (b.starting || b.service === "restarting"); }
   /** A message that stays in the banner for this page (unreadable layout file, restored copy, dashboards missing). */
@@ -1383,7 +1417,7 @@
     if (!def || !b) return T.missingWidget(item, remove, b);
     return T.widget({
       item: item, def: def, backend: b, scroller: $("canvas-wrap"), initialLive: initialLive, initialPlace: initialPlace,
-      groupOf: groupOf, groupsOf: groupsOf, groupRef: groupRef, setGroup: setGroup, broadcast: broadcast, siblings: siblings, swapChoice: swapChoice, backendDown: backendDown, backendDoubt: backendDoubt, setPref: setPref,
+      groupOf: groupOf, groupsOf: groupsOf, groupRef: groupRef, setGroup: setGroup, broadcast: broadcast, siblings: siblings, swapChoice: swapChoice, backendDown: backendDown, backendDoubt: backendDoubt, sourceFault: sourceFault, setPref: setPref,
       alternatives: alternatives, pickSource: pickSource, overrides: overrides, setView: setView, colsel: colsel, setCols: setCols, member: function (it) { var m = memberOf(it); return m ? m.member : null; },
       hasFreeOnTab: function (it) { var tab = curTab(); return !!(tab && (tab.items || []).some(function (o) { return o !== it && !o.needsKey && !o._nocover && !o._keyBlocked; })); },
       conceptTitle: function (it) { var m = memberOf(it); return m ? S.concepts[m.id].title || null : null; },
