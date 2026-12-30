@@ -136,7 +136,7 @@ def http(svc, method, path, body=None, query=""):
 def test_1200_missed():
     n, first = 1200, NOW - 90_000
     gate, seen = threading.Event(), []
-    relay = Relay(K.REQ_LIMIT, lambda i, f: gate.wait(20) and None if i == 1 else None).start()
+    relay = Relay(K.REQ_LIMIT, lambda i, f: (gate.wait(60), None)[1] if i == 1 else None).start()
     svc = None
     try:
         check(K.REQ_LIMIT == 500, "a relay is asked for 500 messages at a time")

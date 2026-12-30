@@ -49,7 +49,7 @@ class BackfillMixin:
     saw in it (got: {id: bytes} of what counts, oldest, at_oldest: got of that second, forged, cut, newer, older), fetched, paging (older pages are due),
     stalled (a page got no answer: nothing more until the next connection), partial (something was given up, now or earlier),
     lost (now), hold (a message could not be stored), second ({id: bytes} known of the second being asked for), answers
-    ((messages, bytes) of each answer so far), before (the relay showed a message from before the start), one_second (the first answer held nothing but one second), asked_again (the last second asked for
+    ((messages, bytes) of each answer so far), before (asked for a proof, the relay showed a message from before the start), one_second (the first answer held nothing but one second), asked_again (the last second asked for
     with the higher limit), unproven (how many messages were known when its proof failed). A page has parent (the subscription it
     belongs to), until and step (see above; "" for an ordinary page)."""
 
@@ -184,7 +184,7 @@ class BackfillMixin:
         oldest, since, until, step, ids = st["oldest"], main["since"], st.get("until"), st.get("step", ""), st["at_oldest"]
         main["fetched"] += st["frames"]
         main["answers"].add((len(st["got"]), sum(st["got"].values())))
-        main["before"] = main["before"] or st["older"]
+        main["before"] = main["before"] or bool(step) and st["older"]       # one shown unasked proves nothing
         if until is None:
             main["one_second"] = len(ids) == st["frames"]
         if oldest is None:
