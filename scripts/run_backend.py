@@ -3442,6 +3442,34 @@ def install_sec_fact_failures(applied: list):
     applied.append("SEC company facts: a failed request is an error, not a tag without data")
 
 
+def sec_search_answer(body):
+    """Only a completed EDGAR response can establish that a query has no matches."""
+    if not isinstance(body, dict) or body.get("error") or body.get("timed_out"):
+        return False
+    hits = body.get("hits")
+    return isinstance(hits, dict) and isinstance(hits.get("hits"), list)
+
+
+def install_sec_search_failures(applied: list):
+    """Validate the response before the provider turns a malformed page into an empty list."""
+    import functools
+
+    from openbb_core.app.model.abstract.error import OpenBBError
+    from openbb_core.provider.utils import helpers
+
+    request = helpers.amake_request
+
+    @functools.wraps(request)
+    async def checked(url, *args, **kwargs):
+        body = await request(url, *args, **kwargs)
+        if str(url).startswith("https://efts.sec.gov/LATEST/search-index?") and not sec_search_answer(body):
+            raise OpenBBError("SEC full-text search did not answer correctly. Try again later.")
+        return body
+
+    helpers.amake_request = checked
+    applied.append("SEC full-text search: distinguish service failures from no matches")
+
+
 def funding_apr(funding_8h, interval_hours=8):
     """OpenBB converts Deribit's funding fractions to percent before this step."""
     from composite.core.comparison import funding_apr as annualize
@@ -7862,6 +7890,7 @@ PATCHES = [
     Patch("cot_search_aliases", "COT search aliases", install_cot_search_aliases, targets=_targets("openbb-cftc")),
     Patch("sec_fact_any_tag", "SEC company facts tags", install_sec_fact_any_tag, targets=_targets("openbb-sec")),
     Patch("sec_pit_facts", "SEC company facts point-in-time filing versions", install_sec_pit_facts, targets=_targets("openbb-sec")),
+    Patch("sec_search_failures", "SEC full-text search response validation", install_sec_search_failures, targets=_targets("openbb-sec")),
     Patch("sec_fact_failures", "SEC company facts failures told from missing tags", install_sec_fact_failures, targets=_targets("openbb-sec")),
     Patch("deribit_funding_apr", "Deribit funding APR", install_deribit_funding_apr, targets=_targets("openbb-deribit")),
     Patch("deribit_book_ladder", "Deribit order book ladder", install_deribit_book_ladder, targets=_targets("openbb-deribit")),

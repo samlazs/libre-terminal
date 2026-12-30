@@ -324,4 +324,9 @@ with patch.object(C, "_bis_policy", return_value={"GB": [("2026-09", 4)]}), \
     view = C.policy_rate_history(central_bank="GB")
     check("BIS" in str(view.get("notes")) and "2026-09" in str(view["notes"]), "saved month, no new rate date")
 
+
+check(backend.sec_search_answer({"hits": {"hits": [], "total": {"value": 0}}}), "valid SEC no matches")
+for body in (None, "<html>", {"error": "busy"}, {"hits": {}}, {"timed_out": True, "hits": {"hits": []}}):
+    check(not backend.sec_search_answer(body), "SEC search failure cannot mean zero results")
+
 done("number_rules")
