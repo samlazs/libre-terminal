@@ -28,6 +28,8 @@ if not browser:
 import server  # noqa: E402
 import local_paths  # noqa: E402
 
+server.start_state.SEED = local_paths.LOCAL / "no-bundled-set"        # the checks bring their own dashboards: the page starts without any
+
 local_paths.ensure()
 STATIC = ROOT / "terminal" / "static"
 CHECKS = (ROOT / "scripts" / "tests" / "frontend_checks.js").read_text(encoding="utf-8")
@@ -44,7 +46,7 @@ def uid_moves():
     A card's place today is looked up by what it shows, not by the table of moves."""
     cat = catalog("v5")
     if not cat.exists():
-        return None
+        raise AssertionError("missing V5 layout fixture")
     import build_dashboards as bd
     import xwidgets
     from dashboards import moved as mv
@@ -64,13 +66,16 @@ def uid_moves():
                     at = [u]
                 if len(at) < 2 and list(old.values()).count(s) == 1:             # one of a kind: its place today is certain
                     cards.setdefault(did, {})[u] = at[0] if at else None
-        states.append({"rev": revs[revs.index(first) - 1], "cards": cards})
+        states.append({"rev": revs[revs.index(first) - 1] if first in revs else revs[-1],
+                       "unchanged": first not in revs, "cards": cards})
     dash = [{"id": d["id"], "tabs": [{"id": t["id"], "items": [{"uid": i["uid"]} for i in t["items"]]} for t in d["tabs"]], "moved": d.get("moved", [])}
             for d in out["dashboards"] if d["id"].startswith("d:")]
     return {"rev": out["layoutRev"], "dashboards": dash, "states": states}
 
 
 moves = uid_moves()
+moves["golden"] = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "scripts/tests/fixtures").glob("*.json")
+                   if p.stem.startswith(("state_", "export_"))}
 SCRIPTS = {
     "/__capture.js": CAPTURE,
     "/__checks.js": "window.__uidMoves = " + json.dumps(moves) + ";\ntry {\n" + CHECKS + "\n} catch (e) { window.__fcError = String(e && e.message || e); }\n",
@@ -85,6 +90,10 @@ class Handler(server.Handler):
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if path in SCRIPTS:
             return self._send(200, SCRIPTS[path].encode("utf-8"), "application/javascript; charset=utf-8")
+        if path == "/api/services":
+            return self._json(200, {"dashboards": {"shown": "built"}})
+        if path == "/api/dashboards":
+            return self._json(200, {"dashboards": []}, {"X-Dashboards": "built"})
         if path == "/api/config":            # no data backends in this test: only the terminal's own views
             return self._json(200, {"product": "Test", "backends": [{"id": "x", "name": "Terminal views", "url": ""}],
                                     "budgets": server.contract.client_budgets()})       # the route timeouts, as the real server serves them
@@ -124,7 +133,7 @@ print("CASE page")
 if moves and moves["states"]:
     from dashboards import moved as mv
     revs = list(mv.MOVED_UIDS)
-    expected = "migration ran " + ",".join(revs[revs.index(first) - 1] for first in layouts)
+    expected = "migration ran " + ",".join(revs[revs.index(first) - 1] if first in revs else revs[-1] for first in layouts)
     check(notes and expected in notes.group(1).split(" | "), "all migration inputs executed")
     print("CASE migration")
 else:

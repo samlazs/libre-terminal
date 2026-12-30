@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Libre Terminal</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230d0d0d'/%3E%3Cpath d='M3 11l3-4 3 2 4-5' fill='none' stroke='%233987e5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script src="/static/glass.js"></script>
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/glass.css">
 </head>
 <body>
 <div id="app">
@@ -20,11 +23,11 @@
     <div class="side-foot">
       <div id="backend-status"></div>
       <div id="warm-status" class="warm-status hidden"></div>
-      <div id="save-status" class="muted small"></div>
       <div class="side-links"><a href="https://github.com/samlazs/libre-terminal/issues/new?labels=bug&amp;title=Wrong+number%3A+" target="_blank" rel="noopener" title="Open a GitHub issue to report a wrong number or bug">Report a wrong number</a><span>·</span><a href="https://github.com/samlazs/libre-terminal/discussions" target="_blank" rel="noopener" title="Share feedback or feature ideas on GitHub Discussions">Feedback</a></div>
     </div>
   </aside>
   <main id="main">
+    <div id="command-stack">
     <header id="topbar">
       <button id="btn-expand" class="icon-btn hidden" title="Show sidebar">»</button>
       <div id="ws-switch" class="ws-switch" role="tablist" aria-label="Workspace mode">
@@ -47,9 +50,11 @@
       <button id="btn-keys" class="btn" title="Settings: API keys &amp; AI connection">Keys</button>
       <button id="btn-help" class="btn" title="Quick guide: shortcuts, search, sources, exports, keys (?)">?</button>
     </header>
+      <div id="save-status" class="muted small"></div>
     <nav id="tabs" class="tabs"></nav>
     <div id="banner" class="banner hidden"></div>
     <div id="warm-banner" class="banner info hidden"></div>
+    </div>
     <section id="canvas-wrap"><div id="canvas"></div><div id="empty" class="empty hidden"></div></section>
   </main>
 </div>
@@ -65,9 +70,16 @@
 <script src="/static/transcript.js"></script>
 <script src="/static/controls.js"></script>
 <script src="/static/securities.js"></script>
+<script src="/static/search_words.js"></script>
+<script src="/static/search.js"></script>
 <script src="/static/grid.js"></script>
 <script src="/static/news.js"></script>
 <script src="/static/widgets.js"></script>
+<script src="/static/merge.js"></script>
+<script src="/static/workspace.js"></script>
+<script src="/static/dashboards.js"></script>
+<script src="/static/restore.js"></script>
+<script src="/static/state.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/chat.js"></script>
 </body>

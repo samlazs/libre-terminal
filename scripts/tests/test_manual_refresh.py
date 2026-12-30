@@ -5,12 +5,14 @@ import http.client
 import json
 import threading
 import time
+import urllib.error
 from unittest.mock import patch
 
 from _common import check, done
 from _fixtures import FakeResponse
 
 import composite as C
+from composite.core import http as http_core
 from composite.core.cache import REFRESH_SINCE
 import server
 
@@ -107,6 +109,79 @@ for i in range(2):
         REFRESH_SINCE.reset(token)
 check(len(errors) == 2, "repeat refresh respects both backoff and negative cache")
 check(C.cached("negative", 3600, limited) == 9, "ordinary readers keep last good answer")
+
+# ---- what the terminal remembers of a failure holds for cards that load by themselves, never for someone who presses refresh
+def click(fn):
+    time.sleep(0.03)                             # past the last tick of the clock
+    token = REFRESH_SINCE.set(time.monotonic_ns())
+    time.sleep(0.03)
+    try:
+        return fn()
+    finally:
+        REFRESH_SINCE.reset(token)
+
+
+def tries(fn, n=1):
+    for _ in range(n):
+        try:
+            return fn()
+        except C.CompositeError as e:
+            last = e
+    return last
+
+
+for reader in (lambda fn: C.cached("down", 3600, fn), lambda fn: C.cached_disk("down", 3600, fn)):
+    C.reset_runtime_caches()
+    asked = []
+
+    def broken():
+        asked.append(1)
+        raise C.CompositeError("HTTP 503", kind="upstream")
+    tries(lambda: reader(broken))
+    tries(lambda: reader(broken))
+    check(len(asked) == 1, "a card that loads by itself does not ask again at once")
+    click(lambda: (tries(lambda: reader(broken)), tries(lambda: reader(broken))))
+    check(len(asked) == 2, f"a click really asks, once for all that it needs ({len(asked)})")
+    check(click(lambda: tries(lambda: reader(lambda: 5))) == 5, "and gets the answer when the source is back")
+
+up = [False]
+reached = []
+
+
+def local(req, *_):
+    reached.append(1)
+    if not up[0]:
+        raise urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
+    return FakeResponse(b'{"results": [7]}')
+
+
+for reader in (lambda fn: C.cached("v5", 3600, fn), lambda fn: C.cached_disk("v5", 3600, fn)):
+    def ask():
+        return tries(lambda: reader(lambda: C.api(C.V5, "test")[0]))
+
+    def reworded():
+        try:
+            return C.api(C.V5, "test")[0]
+        except C.CompositeError:
+            raise C.CompositeError("Yahoo Finance returned no prices.") from None
+    with patch.object(C, "_transport", local), patch.object(http_core, "_RETRY_DELAYS", ()):
+        C.reset_runtime_caches()
+        up[0] = False
+        ask()
+        up[0], n = True, len(reached)
+        check(isinstance(ask(), C.CompositeError) and len(reached) == n, "a closed port: other cards fail at once for a moment")
+        check(click(ask) == 7, "a click asks the data service that has just come up")
+        for fn in (lambda: ask(), lambda: tries(lambda: reader(reworded))):
+            C.reset_runtime_caches()
+            [f.unlink() for f in C.CACHE_DIR.glob("v5*.json")]
+            up[0] = False
+            fn()
+            up[0] = True
+            began = time.monotonic()
+            while isinstance(fn(), C.CompositeError) and time.monotonic() - began < 12:
+                time.sleep(0.1)
+            check(time.monotonic() - began < 2.5, f"a card that loads by itself is not held back once the service is up ({time.monotonic() - began:.1f} s)")
+C.reset_runtime_caches()
 
 start = dt.date(2026, 12, 10)
 old = [("2026-12-11", 11.0)]

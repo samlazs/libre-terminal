@@ -447,6 +447,12 @@ for cli in providers.CLIS:
 lines = [json.loads(x) for x in LOG.read_text(encoding="utf-8").splitlines()]
 check(all(x["files"] == [] and x["token"] is None and not Path(x["cwd"]).is_relative_to(ROOT) and not Path(x["cwd"]).exists() for x in lines),
       "every probe ran in an empty disposable folder outside the project, without a turn token")
+held = acp_client.prepare_workdir("held")
+holder = subprocess.Popen([sys.executable, "-c", "import sys, time; print(1, flush=True); time.sleep(0.6)"], cwd=held, stdout=subprocess.PIPE)
+holder.stdout.readline()
+acp_client.cleanup_workdir(held)
+check(not held.exists(), "a folder its program still holds for a moment is removed all the same")
+holder.communicate(timeout=10)
 check("incomplete" in look("claude", fake("claude", "half"))["next"]["text"], "an npm install that skipped its last step is named")
 r = look("claude", fake("claude"))
 check([(m["id"], m["efforts"], m["default"]) for m in r["models"]] == [("default", ["low", "high"], True), ("opus", ["low", "high"], False)],

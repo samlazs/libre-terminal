@@ -1149,6 +1149,10 @@ def _test_tvchart_and_warm_route():
         _html = asyncio.run(_tvn.tvchart_widget_html("SPY", "1d", "dark"))
         check('id="obb-tv-loading"' in _html and "openbb-chart-ready" in _html, "tvchart_widget_html injects loading overlay and ready notifier")
 
+        import start_state
+
+        _st, _, _body = _call_r("GET", start_state.WHO)
+        check(_st == 200 and _json.loads(_body) == {"service": "v5"}, f"the data service says by itself which one it is ({_st}, {_body})")
         _st403, _, _ = _call_r("GET", "/_terminal/warm_chart", [(b"origin", b"http://evil.example")])
         check(_st403 == 403, "/_terminal/warm_chart rejects foreign Origin")
 

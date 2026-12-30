@@ -41,6 +41,8 @@ sys.path.append(str(ROOT / "terminal"))        # appended, so no module there ca
 import day_close  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
+import sec_pace  # noqa: E402
+import start_state  # noqa: E402
 from redact import redact  # noqa: E402
 
 LOGS = local_paths.LOGS_DIR
@@ -1012,6 +1014,20 @@ def install_rss_feed_errors(applied: list):
 
     nreg.list_providers = list_providers
     applied.append("RSS news feeds say why a feed failed; Benzinga and Brutalist News default to feeds that answer")
+
+
+def install_sec_pace(applied: list):
+    """The SEC allows 10 requests a second from one address in all. openbb_sec keeps this process under 9, beside the page server's own requests, and its
+    full-text searches and ZIP downloads are not counted at all. Every request to sec.gov takes a turn at this process's share
+    (terminal/sec_pace.py), in each HTTP library openbb uses, and openbb_sec's own limiter gets the same rate."""
+    rate = sec_pace.share("v4" if sys.argv[1:2] == ["v4"] else "v5")
+    own = os.environ.get("OPENBB_SEC_REQUESTS_PER_SECOND", "")
+    with contextlib.suppress(ValueError):                   # somebody who asked for less keeps it
+        rate = min(rate, float(own)) if float(own or 0) > 0 else rate
+    os.environ["OPENBB_SEC_REQUESTS_PER_SECOND"] = str(rate)
+    sec_pace.OURS.rate = lambda: rate
+    sec_pace.cover("http", "requests", "aiohttp", "httpx")         # the legacy service has no httpx
+    applied.append(f"SEC asked at most {rate:g} times a second")
 
 
 SEC_SUBMISSIONS_TTL = 15 * 60
@@ -5292,6 +5308,90 @@ def install_sec_growth_fix(applied: list):
     applied.append("SEC growth: q/q as a fraction like y/y, adjacent quarters only, TTM growth for period=ttm")
 
 
+SEC_SETS_KEPT_S, SEC_SETS_MAX = 60.0, 6          # how long, and how many, finished statement sets are shared
+
+
+def install_sec_statements_once(applied: list):
+    """openbb_sec works all three statements out of a company's facts for every request and gives one of them: the six
+    requests of Growth & Ratios (three statements, by year and by quarter) did the same work three times over, 10 s and
+    more of computing on the event loop, during which no other request was answered. The set of one company, period and
+    options is now worked out once, in a worker thread, and shared by the requests that ask for it within SEC_SETS_KEPT_S
+    (the filing data under it are kept for six hours by the provider). Each request gets records of its own."""
+    import asyncio
+    import dataclasses
+
+    try:
+        from openbb_sec.utils import company_facts as cf
+    except ImportError:
+        return  # lt-allow: the legacy OpenBB 4 has no openbb_sec 2; the patch registry reports a patch that was not applied
+    if not all(hasattr(cf, n) for n in ("get_standardized_financials", "resolve_company_facts", "_STATEMENT_NAMES")):
+        return                                        # older openbb_sec (legacy backend)
+    orig, resolve = cf.get_standardized_financials, cf.resolve_company_facts
+    if getattr(orig, "_lt_once", False):
+        return
+    later = _contextvars.ContextVar("sec_resolve_later", default=False)
+    kept, running, one = collections.OrderedDict(), {}, threading.Lock()
+    asking = weakref.WeakValueDictionary()            # (event loop, company) -> lock: its facts are downloaded once
+
+    def resolve_company_facts(*a, **k):
+        return (a, k) if later.get() else resolve(*a, **k)        # get_standardized_financials returns it as it is
+
+    async def work(a):
+        who = (asyncio.get_running_loop(), str(a[0]).upper(), str(a[1]))
+        lock = asking.get(who)
+        if lock is None:
+            lock = asking[who] = asyncio.Lock()
+        token = later.set(True)
+        try:
+            async with lock:
+                job = await orig(*a)
+        finally:
+            later.reset(token)
+
+        def run():
+            with one:                                 # computing only: two at once would each take twice as long
+                return resolve(*job[0], **job[1])
+        return await asyncio.to_thread(run)
+
+    def own(got):
+        return dataclasses.replace(got, diagnostics=list(got.diagnostics), **{n: [dict(r) for r in getattr(got, n)] for n in cf._STATEMENT_NAMES})
+
+    async def get_standardized_financials(symbol=None, cik=None, fiscal_years=None, period="both", use_cache=True, pit_mode=False,
+                                          include_preliminary=False):
+        args = (symbol, cik, fiscal_years, period, use_cache, pit_mode, include_preliminary)
+        key = (asyncio.get_running_loop(), str(symbol).upper(), str(cik), str(fiscal_years), period, pit_mode, include_preliminary, SEC_TTM_GROWTH.get())
+        now = time.monotonic()
+
+        def keep(got):                                    # what was asked for later is the newer one, whichever is ready first
+            if key not in kept or kept[key][2] <= now:
+                kept[key] = (time.monotonic(), got, now)
+                kept.move_to_end(key)
+                while len(kept) > SEC_SETS_MAX:
+                    kept.popitem(last=False)
+        if not use_cache or FORCE_REFRESH.get():
+            got = await work(args)
+            keep(got)                                     # those who ask next get this one, not the one from before the refresh
+            return own(got)
+        for k in [k for k, (at, *_) in kept.items() if now - at >= SEC_SETS_KEPT_S]:
+            del kept[k]
+        if key in kept:
+            return own(kept[key][1])
+        task = running.get(key)
+        if task is None:
+            task = running[key] = asyncio.ensure_future(work(args))         # goes on when the first who asked has gone
+
+            def over(t):
+                running.pop(key, None)
+                if not t.cancelled() and t.exception() is None:
+                    keep(t.result())
+            task.add_done_callback(over)
+        return own(await asyncio.shield(task))
+
+    get_standardized_financials._lt_once = True
+    cf.resolve_company_facts, cf.get_standardized_financials = resolve_company_facts, get_standardized_financials
+    applied.append("SEC statements of one company worked out once for the requests that share them, off the event loop")
+
+
 def fred_keyless_answer(path: str, query: dict, fetch_obs, fetch_meta):
     """The JSON the FRED API would give for `path`/`query`, built from FRED's public download (no key).
     Only series observations and series metadata can be served; anything else raises the missing-key message.
@@ -5551,6 +5651,37 @@ PATCH_RESULTS: list = []
 _GUARD_PORT = ["6900"]
 
 
+def _scope_screener(html):
+    """Give embedded Yahoo builders an opaque per-card slot before their first request."""
+    anchor = 'sessionStorage.getItem("ob_screener_iid_"'
+    if anchor not in html:
+        return html
+    pos = html.index(anchor)
+    start = html.rindex("(function () {", 0, pos)
+    before = html.rindex("var INSTANCE_ID;", start, pos)
+    end = html.index("var CONFIG_WID =", pos)
+    # Only public random identities cross the frame boundary. A standalone builder
+    # can still load its legacy configuration. Never assign that slot to two cards.
+    init = """var embedded = window.parent !== window;
+  var INSTANCE_ID;
+  if (embedded) {
+    INSTANCE_ID = await new Promise(function (resolve) {
+      var link = new MessageChannel();
+      var timer = setTimeout(function () { link.port1.close(); resolve(crypto.randomUUID()); }, 2000);
+      link.port1.onmessage = function (e) {
+        if (!/^[a-f0-9]{32}$/.test(e.data)) return;
+        clearTimeout(timer); link.port1.close(); resolve(e.data);
+      };
+      parent.postMessage({ type: "terminal:screen" }, "*", [link.port2]);
+    });
+  } else {
+    """
+    body = html[before + len("var INSTANCE_ID;"):end]
+    tail = html[end:].replace("localStorage.setItem(_STATE_KEY", "(embedded ? sessionStorage : localStorage).setItem(_STATE_KEY")
+    tail = tail.replace("localStorage.getItem(_STATE_KEY", "(embedded ? sessionStorage : localStorage).getItem(_STATE_KEY")
+    return html[:start] + "(async " + html[start + 1:before] + init + body + "}\n  " + tail
+
+
 def install_selection_bridge(applied):
     """Add row/point selection only to the three local discovery frames."""
     from openbb_tmx.utils import screener_iframe as tmx
@@ -5562,7 +5693,7 @@ def install_selection_bridge(applied):
         return html + "<script>" + script + "</script>"
 
     def wrap(build):
-        return lambda *a, **kw: inject(build(*a, **kw))
+        return lambda *a, **kw: inject(_scope_screener(build(*a, **kw)))
 
     original = rotation.rrg_widget_html
 
@@ -5576,7 +5707,7 @@ def install_selection_bridge(applied):
 
 
 def _install_guard_patch(applied: list):
-    install_guard(_GUARD_PORT[0])
+    install_guard(_GUARD_PORT[0], "v4" if sys.argv[1:2] == ["v4"] else "v5")
 
 
 _install_guard_patch._wraps = "install_guard"
@@ -7482,14 +7613,15 @@ def sanitize_error_body(text: str) -> str:
     return out
 
 
-def install_guard(port: str):
+def install_guard(port: str, name: str = "v5"):
     """Wrap the ASGI app uvicorn loads:
       * only Host 127.0.0.1 / localhost (this port) is answered (blocks DNS rebinding);
       * a request carrying an Origin other than the terminal UI or this backend itself is refused (other web pages
         can neither read data nor spend keyed quotas), and CORS answers name that origin instead of "*";
       * origins the owner lists in TERMINAL_EXTRA_ORIGINS (a desktop client such as a Tauri app) are let in the same
         way, whatever Sec-Fetch-Site says; empty by default (terminal/extra_origins.py);
-      * error bodies are passed through redact(), so no key reaches the browser.
+      * error bodies are passed through redact(), so no key reaches the browser;
+      * start_state.WHO says which data service this is: any other program on this port answers something else.
     """
     import uvicorn.config as uc
 
@@ -7526,6 +7658,10 @@ def install_guard(port: str):
                 return await send({"type": "http.response.body", "body": body})
             if scope["type"] == "websocket":
                 return await self.app(scope, receive, send)
+            if scope.get("path") == start_state.WHO:
+                body = json.dumps({"service": name}).encode()
+                await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+                return await send({"type": "http.response.body", "body": body})
             if scope.get("path") == "/_terminal/chart_drawings":
                 return await serve_chart_drawings(scope, receive, send, origin, headers.get("content-type", ""))
             if scope.get("path") == "/_terminal/warm_chart":
@@ -7688,6 +7824,7 @@ PATCHES = [
     Patch("richmond_sheet_rename", "Richmond Fed survey renamed workbook sheet", install_richmond_sheet_rename, targets=_targets("openbb-federal-reserve")),
     Patch("rss_feed_errors", "RSS news feed errors and working default feeds", install_rss_feed_errors, targets=_targets("openbb-news")),
     Patch("yfinance_losers_fix", "Yahoo Finance top losers filter", install_yfinance_losers_fix, targets=_targets("openbb-yfinance")),
+    Patch("sec_pace", "SEC requests within this service's share of the limit", install_sec_pace, targets=_targets("openbb-sec", "aiohttp")),
     Patch("sec_filings_cache_ttl", "SEC company filings list cached 15 minutes", install_sec_filings_cache_ttl, targets=_targets("openbb-sec")),
     Patch("sec_quarters_fix", "SEC company facts quarters from year-to-date chains", install_sec_quarters_fix, targets=_targets("openbb-sec")),
     Patch("fx_session_closes", "Yahoo FX daily closes", install_fx_session_closes, targets=_targets("openbb-yfinance")),
@@ -7695,6 +7832,7 @@ PATCHES = [
     Patch("nasdaq_etf_fallback", "Nasdaq ETF fallback for quotes, profiles, history and short interest", install_nasdaq_etf_fallback, targets=_targets("openbb-nasdaq")),
     Patch("nasdaq_calendar_date_fix", "Nasdaq economic calendar dates (it lists releases a day late)", install_nasdaq_calendar_date_fix, targets=_targets("openbb-nasdaq")),
     Patch("sec_growth_fix", "SEC growth units, adjacent quarters and TTM growth", install_sec_growth_fix, targets=_targets("openbb-sec")),
+    Patch("sec_statements_once", "SEC statements of one company worked out once for its cards", install_sec_statements_once, targets=_targets("openbb-sec")),
     Patch("yfinance_price_target_fix", "Yahoo analyst actions order and empty price targets", install_yfinance_price_target_fix, targets=_targets("openbb-yfinance")),
     Patch("yfinance_quote_regular_market", "Yahoo quote last price for funds and day change", install_yfinance_quote_regular_market, targets=_targets("openbb-yfinance")),
     Patch("yfinance_historical_end_date", "Yahoo historical default end date across time zones", install_yfinance_historical_end_date, targets=_targets("openbb-yfinance")),

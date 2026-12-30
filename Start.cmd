@@ -26,6 +26,10 @@ set "LOGDIR=%~dp0local\logs"
 setlocal enabledelayedexpansion
 (
   ".venv-v5\Scripts\python.exe" scripts\launcher.py start %*
+  if !errorlevel! equ 3 (
+    timeout /t 4 >nul 2>nul
+    endlocal & exit /b 0
+  )
   if errorlevel 1 (
     echo.
     echo Something did not start. The reason is in the lines above.

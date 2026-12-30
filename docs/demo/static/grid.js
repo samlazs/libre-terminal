@@ -118,6 +118,7 @@
           try { if (handle.setPointerCapture) handle.setPointerCapture(ev.pointerId); } catch (e) {}
         }
         function move(e) {
+          if (e.pointerId !== ev.pointerId) return;
           var dx = e.clientX - sx, dy = e.clientY - sy + (scroller.scrollTop - st0);
           if (!started) { if (Math.abs(dx) + Math.abs(dy) < 5) return; begin(); }
           entry.node.style.left = o.left + dx + "px"; entry.node.style.top = o.top + dy + "px";
@@ -131,8 +132,8 @@
           if (e.clientY > sr.bottom - 40) scroller.scrollTop += 14;
           else if (e.clientY < sr.top + 40) scroller.scrollTop -= 14;
         }
-        function up() {
-          if (done) return;
+        function up(e) {
+          if (done || (e.type !== "blur" && e.pointerId !== ev.pointerId)) return;
           done = true;
           document.removeEventListener("pointermove", move);
           document.removeEventListener("pointerup", up);
@@ -143,6 +144,7 @@
           hideGhost();
           if (!started) return;
           entry.node.classList.remove("dragging");
+          if (e.type !== "pointerup" || !target || !items.includes(entry)) { place(); return; }
           if (target) { entry.item.x = target.x; entry.item.y = target.y; }
           commit(entry.item);
         }
@@ -162,6 +164,7 @@
         document.body.classList.add("grid-dragging");
         try { if (handle.setPointerCapture) handle.setPointerCapture(ev.pointerId); } catch (e) {}
         function move(e) {
+          if (e.pointerId !== ev.pointerId) return;
           var u = unit();
           var w = Math.max(MIN_W, Math.min(COLS - entry.item.x, Math.round((o.width + GAP + e.clientX - sx) / u)));
           var h = Math.max(MIN_H, Math.round((o.height + GAP + e.clientY - sy) / ROW));
@@ -170,8 +173,8 @@
           entry.node.style.height = Math.max(80, o.height + e.clientY - sy) + "px";
           showGhost(target);
         }
-        function up() {
-          if (done) return;
+        function up(e) {
+          if (done || (e.type !== "blur" && e.pointerId !== ev.pointerId)) return;
           done = true;
           document.removeEventListener("pointermove", move);
           document.removeEventListener("pointerup", up);
@@ -180,6 +183,7 @@
           try { if (handle.releasePointerCapture) handle.releasePointerCapture(ev.pointerId); } catch (e) {}
           document.body.classList.remove("grid-dragging");
           hideGhost(); entry.node.classList.remove("dragging");
+          if (e.type !== "pointerup" || !target || !items.includes(entry)) { place(); return; }
           if (target) { entry.item.w = target.w; entry.item.h = target.h; }
           commit(entry.item);
         }
@@ -213,6 +217,8 @@
         }
         place();
       },
+      /** Take a card out without moving the others or reporting an edit: another window already did both. */
+      drop: function (item) { items = items.filter(function (e) { if (e.item === item) e.node.remove(); return e.item !== item; }); },
       remove: function (item) {
         items = items.filter(function (e) { if (e.item === item) { e.node.remove(); return false; } return true; });
         commit(null);

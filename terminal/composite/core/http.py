@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import http.client
 import json
 import os
@@ -16,9 +17,14 @@ import urllib.request
 from collections import deque
 
 import composite as C
+import local_paths
+import sec_pace
+import start_state
 
 from . import contract as _contract
-from .cache import REFRESH_SINCE
+from .cache import REFRESH_SINCE, pressed_since, stamp
+
+sec_pace.cover("http")              # each request to the SEC is counted where it is written, redirects included
 
 # Backend ports: the launcher passes TERMINAL_V5_PORT / TERMINAL_V4_PORT when other ports are chosen.
 V5 = f"http://127.0.0.1:{os.environ.get('TERMINAL_V5_PORT') or 6900}/api/v1"
@@ -54,7 +60,8 @@ _READ_FAILURES = (http.client.IncompleteRead, http.client.BadStatusLine, http.cl
 
 # One outbound policy per provider. timeout: seconds per attempt (a tuple: per attempt); attempts: tries in all;
 # retry_on: HTTP statuses (and "net") worth another attempt; max_concurrency: requests in flight at once (None: no
-# cap); min_interval: seconds kept between one request's end and the next one's start; cooldown_on_429: seconds the
+# cap); min_interval: seconds kept between one request's end and the next one's start (not for the SEC's hosts, which all share the
+# pace of sec_pace.py); cooldown_on_429: seconds the
 # provider is not asked after a 429 without Retry-After (Retry-After wins, capped at COOLDOWN_CAP; 0: no cooldown);
 # down_for: seconds the provider is skipped after every attempt failed; ua: User-Agent.
 PROVIDERS = {
@@ -205,9 +212,11 @@ PROVIDERS = {
 
 _state_lock = threading.Lock()
 _cool: dict = {}                    # cooldown key -> monotonic time the provider may be asked again
-_down: dict = {}                    # provider -> (monotonic time it may be asked again, message)
+_down: dict = {}                    # provider -> (monotonic time it may be asked again, message, when that was noted in ns)
 _sems: dict = {}                    # provider -> BoundedSemaphore
 _pace: dict = {}                    # provider -> monotonic time the next request may start
+_refused: dict = {}                 # local data service (C.V5, C.V4) -> (monotonic time it last refused a connection, message, the same time in ns)
+REFUSED_FOR_S = 1.5                 # that long its other requests fail at once: Windows takes 2 s to say a local port is closed
 
 
 # Quota usage survives cache invalidation and manual refresh. Only the last day's cap can matter.
@@ -336,6 +345,8 @@ def _cool_key(url: str, provider: str) -> str:
 def reset_outbound(provider: str | None = None) -> None:
     """Forget cooldowns, outages and pacing (all, or one provider's): after a restart, and between tests."""
     with _state_lock:
+        if provider in (None, "backend"):
+            _refused.clear()
         for d in (_cool, _down, _pace):
             for k in [k for k in d if provider is None or k == provider or str(k).startswith(provider + ":")]:
                 d.pop(k, None)
@@ -422,6 +433,38 @@ class _ShortConnect(urllib.request.HTTPSHandler):
         return self.do_open(self.connection, req, context=self.context)
 
 
+# What failed while the view of this context ran, as a set of: "refused" (the data service took no connection), "local" (it, or the
+# optional V4, broke off or said nothing), "other" (any source that was reached or asked on its own, also through the data service).
+FAILURES = contextvars.ContextVar("view_failures", default=None)
+
+
+def note_failure(e, what):
+    """Say on the error itself, and to the running view, what failed."""
+    e.failed = what
+    seen = FAILURES.get()
+    if seen is not None and what:
+        seen.add(what)
+    return e
+
+
+def failed_in(e):
+    """"refused", "local", "other" or None: what the error itself says, then the one it was made from. Views put failures into
+    words of their own ("Yahoo returned no prices")."""
+    for _ in range(20):
+        if e is None:
+            return None
+        if getattr(e, "failed", None):
+            return e.failed
+        e = e.__cause__ or e.__context__
+    return None
+
+
+def cause_of(e):
+    """failed_in(e), or for an error made later and apart, what failed in this view when that was the data service alone."""
+    seen = FAILURES.get() or set()
+    return failed_in(e) or (None if "other" in seen else "refused" if "refused" in seen else "local" if seen else None)
+
+
 def _transport(req, timeout, context=None):
     """The single outbound seam: every request is opened here (through fetch).
     Offline tests inject faults by replacing composite._transport (scripts/tests/_fixtures.py)."""
@@ -453,8 +496,19 @@ def _read_capped(r, max_bytes, label):
     return body
 
 
-def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None, headers=None, headers_out=None,
-          max_bytes=None, status=None, opener=None):
+def fetch(url, **how):
+    """_fetch, with the failure noted for the view that asked (failed_in, cause_of)."""
+    try:
+        with sec_pace.asking():
+            return _fetch(url, **how)
+    except CompositeError as e:
+        if not getattr(e, "failed", None):
+            note_failure(e, "local" if url.startswith((C.V5, C.V4)) and not getattr(e, "http_status", None) and e.kind in ("upstream", "timeout") else "other")
+        raise
+
+
+def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None, headers=None, headers_out=None,
+           max_bytes=None, status=None, opener=None):
     """GET (or POST `data`) one URL under its provider's policy; the one place the terminal opens a connection.
 
     parse: "json" (NaN -> None; empty body -> {"results": []}; non-JSON -> upstream error), "text" (UTF-8) or "bytes".
@@ -475,6 +529,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
     deadline = time.monotonic() + max(1.0, budget)
     outer = deadline if timeout else None                 # a limit set from outside (caller's timeout, view deadline)
     is_local = url.startswith((C.V5, C.V4))
+    to_sec = sec_pace.is_sec(url)
     label = C._which(url)
     ckey = _cool_key(url, pname)
     left = _contract.time_left()                          # a view's deadline (dispatch): never wait past it
@@ -485,14 +540,20 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
         deadline = min(deadline, view_end)
         outer = view_end if outer is None else min(outer, view_end)
 
+    base = (C.V5 if url.startswith(C.V5) else C.V4) if is_local else None
     now = time.monotonic()
     with _state_lock:
         until = _cool.get(ckey, 0.0)
         down = _down.get(pname)
+        refused = _refused.get(base) if base else None
+    if refused and now < refused[0] + REFUSED_FOR_S and not pressed_since(refused[2]):
+        raise note_failure(_fail(refused[1], kind="upstream"), "refused" if base == C.V5 else "local")
+    if base and (taken := start_state.port_taken(local_paths.RUN_DIR, "v5" if base == C.V5 else "v4")):      # what answers there is another program
+        raise note_failure(_fail(f"{label} is not running: {taken['why']}.", kind="upstream"), "refused" if base == C.V5 else "local")
     if now < until:                                       # cooling down after a 429: no network I/O at all
         left = until - now
         raise _fail(f"{label} is limiting requests; try again in ~{int(left) + 1} s.", kind="rate_limited", retry_after=left)
-    if down and now < down[0]:
+    if down and now < down[0] and not pressed_since(down[2]):
         raise _fail(down[1], kind="upstream")
 
     h = {"User-Agent": ua or pol["ua"], "Accept": "application/json" if parse == "json" else "*/*"}
@@ -518,6 +579,13 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
             delay = _RETRY_DELAYS[min(attempt - 1, len(_RETRY_DELAYS) - 1)] if _RETRY_DELAYS else 0.0
             if delay > 0:
                 time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        if to_sec:                      # every policy, host and kind of file of the SEC takes its turn at one pace (sec_pace.py), and
+            try:                        # before a place of its policy: whoever has least time left goes first
+                sec_pace.OURS.turn(until=deadline)
+            except sec_pace.TooLate:
+                if last is not None:
+                    break
+                raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout") from None
         now = time.monotonic()
         rem = deadline - now
         if rem <= 0 and attempt:
@@ -530,7 +598,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
         try:
             if pname == "riksbank":
                 _reserve_riks_call()
-            if pol["min_interval"]:
+            if pol["min_interval"] and not to_sec:
                 while True:             # re-check: a sleep may wake early (Windows), and min_interval must still hold
                     with _state_lock:
                         now = time.monotonic()
@@ -558,11 +626,13 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
                             # A V5 fallback must not be saved as a fresh, complete dataset by an outer cache.
                             C.note_partial([f"fresh observations ({stale})"])
             finally:
-                if pol["min_interval"]:
+                if pol["min_interval"] and not to_sec:
                     with _state_lock:
                         _pace[pname] = time.monotonic() + pol["min_interval"]
         except CompositeError:
             raise
+        except sec_pace.TooLate:        # a redirect whose turn comes too late
+            raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout") from None
         except urllib.error.HTTPError as e:
             raw = b""
             try:
@@ -602,6 +672,10 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
             else:
                 msg = f"{who} is not reachable ({reason if parse == 'json' else e})."
             last = _fail(msg, kind=kind)
+            if base and isinstance(reason, ConnectionRefusedError):
+                with _state_lock:
+                    _refused[base] = (time.monotonic(), msg, stamp())
+                note_failure(last, "refused" if base == C.V5 else "local")
             if not cut_short:
                 outage_err = last
             if _NET in retry_on and attempt + 1 < attempts and time.monotonic() < deadline:
@@ -622,7 +696,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
     o = outage_err      # its own text is what other views see for down_for seconds, never this view's budget message
     if pol["down_for"] and o is not None and o.kind in ("upstream", "timeout") and getattr(o, "http_status", None) not in (400, 404, 429):
         with _state_lock:
-            _down[pname] = (time.monotonic() + pol["down_for"], str(o))
+            _down[pname] = (time.monotonic() + pol["down_for"], str(o), stamp())
     raise last
 
 

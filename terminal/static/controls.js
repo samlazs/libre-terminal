@@ -317,7 +317,7 @@
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || !layers.length) return;
     var at = document.activeElement, pop = topPop(), box = pop && pop.node.contains(at) ? pop.node : topLayer().node;
-    var list = focusables(box), i = list.indexOf(at);
+    var list = focusables(box).concat([].slice.call(document.querySelectorAll(".toast.offer button"))), i = list.indexOf(at);
     if (!list.length) { e.preventDefault(); box.focus(); return; }
     if (i > 0 && i < list.length - 1 || i === 0 && !e.shiftKey && list.length > 1 || i > 0 && e.shiftKey) return;      // the browser's own next step
     if (i < 0 && box.contains(at) && at !== box) return;
@@ -364,14 +364,26 @@
   };
 
   var toastT;
-  T.toast = function (msg) {
-    var old = document.querySelector(".toast"); if (old) old.remove();
+  T.toast = function (msg, bad, ms) {
+    var old = document.querySelector(".toast:not(.offer)"); if (old) old.remove();
     var t = el("div", { class: "toast" }, msg);
     document.body.appendChild(t);
     clearTimeout(toastT);
-    toastT = setTimeout(function () { t.remove(); }, 2600);
+    toastT = setTimeout(function () { t.remove(); }, ms || 2600);
   };
 
+  /** A message with one action, for 10 seconds, longer while the pointer or the focus is on it. It stays through other
+   *  messages. focus: put the focus on the action, for someone who works by keyboard. Returns {el, close}. */
+  T.offer = function (msg, label, act, focus) {
+    var timer, button = el("button", { class: "btn", type: "button", title: label + " (Ctrl+Z)", onclick: act }, label);
+    var t = el("div", { class: "toast offer", role: "status" }, [msg + " · ", button]);
+    function close() { clearTimeout(timer); t.remove(); }
+    function wait() { clearTimeout(timer); timer = setTimeout(function () { if (t.matches(":hover, :focus-within")) wait(); else close(); }, 10000); }
+    document.body.appendChild(t);
+    wait();
+    if (focus) button.focus({ preventScroll: true });
+    return { el: t, close: close };
+  };
   T.download = function (name, text, mime) {
     // a byte-order mark lets Excel open UTF-8 CSV files (accents, €, ×) correctly
     var body = /csv/.test(mime || "") ? "﻿" + text : text;

@@ -789,6 +789,8 @@ def client_budgets() -> dict:
 
 
 _DEADLINE = contextvars.ContextVar("view_deadline", default=None)
+PLACE = contextvars.ContextVar("view_place", default=None)          # admission.Place of the view running in this context
+FETCHING = contextvars.ContextVar("cache_fetch", default=False)     # inside a cache's fetch, which other requests may be waiting for
 DEADLINE_RESERVE_S = 1.0           # kept back from every outbound call to build and send the answer
 
 
@@ -800,9 +802,18 @@ def set_deadline(seconds: float):
     return _DEADLINE.set(new if cur is None else min(cur, new))
 
 
+def stopping() -> bool:
+    """True when nobody waits for the view running here any more and it was asked to wind down (admission.py): no new fetch
+    starts. Never true inside a cache's fetch, whose answer others may be waiting for."""
+    place = PLACE.get()
+    return place is not None and place.stop and not FETCHING.get()
+
+
 def time_left(cap: float | None = None) -> float | None:
     """Seconds an outbound call or a wait may still take under the request's deadline (minus the reserve), at most cap.
     None when no deadline is running and no cap is given (background work: the caller's own timeouts apply)."""
+    if stopping():
+        return 0.0
     dl = _DEADLINE.get()
     if dl is None:
         return cap

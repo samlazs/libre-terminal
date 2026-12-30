@@ -189,6 +189,7 @@ for f in sd.glob("state*"):
     f.unlink()
 
 # dashboards: 503 with a reason when missing or damaged; ETag / 304; re-read only when the file changes
+_seed, server.start_state.SEED = server.start_state.SEED, sd / "no-bundled-copy.gz"       # without the copy that comes with the program (that one: test_start)
 st, _, body = full("GET", "/api/dashboards")
 check(st == 503 and "not built yet" in json.loads(body)["detail"], "missing dashboards.json: 503 with a reason")
 local_paths.DASHBOARDS_FILE.write_text("{broken", encoding="utf-8")
@@ -203,6 +204,7 @@ time.sleep(0.05)
 local_paths.DASHBOARDS_FILE.write_text(json.dumps({"sections": [], "dashboards": [{"id": "d:b"}]}), encoding="utf-8")
 st, _, body = full("GET", "/api/dashboards", {"If-None-Match": hs["ETag"]})
 check(st == 200 and json.loads(body)["dashboards"][0]["id"] == "d:b", "a rebuilt file is served at once")
+server.start_state.SEED = _seed
 
 # origin compared without case / spaces; CSP on the page; backend URLs on the page's own host name; services
 check(req("GET", "/x/macro_chart?preset=nope", {"Origin": f"HTTP://127.0.0.1:{port}"})[0] == 502, "origin compared case-insensitively")
@@ -315,7 +317,8 @@ settings.write_text('{"credentials": {"fred_api_key": "abc"', encoding="utf-8")
 check(apply_keys.apply(env, settings, quiet=True) == 2 and settings.read_text(encoding="utf-8") == '{"credentials": {"fred_api_key": "abc"', "damaged user_settings.json is never overwritten")
 check(not list(settings.parent.glob("*.tmp")), "no temporary file left")
 lsrc = (ROOT / "scripts" / "launcher.py").read_text(encoding="utf-8")
-check("apply_keys_if_changed(" in lsrc.split("def cmd_start")[1][:600], "start applies changed keys before the backends start")
+start_src = lsrc.split("def _start(")[1].split("\ndef ")[0]
+check(0 < start_src.index("apply_keys_if_changed(") < start_src.index("def launch(") < start_src.index("launch(\"ui\""), "start applies changed keys before anything is started")
 check("return 0\n    py = venv_python" not in lsrc, "keys without an editor still applies the file")
 check('stopped_file.write_text' in lsrc, "a supervisor that gives up leaves a note for the page")
 
@@ -966,9 +969,10 @@ def _no_status():
     raise AssertionError("service_status is not asked for a failing card")
 
 
-saved_disp, saved_svc, saved_po = server.composite.dispatch, server.service_status, server._port_open
+saved_disp, saved_svc, saved_po, saved_who = server.composite.dispatch, server.service_status, server._port_open, server.start_state.who_answers
 try:
     server.service_status = _no_status
+    server.start_state.who_answers = lambda *_a, **_k: True      # whatever runs on that port of this computer is not asked
     server.composite.dispatch = _refused
     with server._restart_lock:
         server._restart_state.update({"restarting": False, "finished_at": 0.0})
@@ -1008,7 +1012,7 @@ finally:
     with server._restart_lock:
         server._restart_state.update({"restarting": False, "finished_at": 0.0})
     pid5.unlink(missing_ok=True)
-    server.composite.dispatch, server.service_status, server._port_open = saved_disp, saved_svc, saved_po
+    server.composite.dispatch, server.service_status, server._port_open, server.start_state.who_answers = saved_disp, saved_svc, saved_po, saved_who
 
 httpd.shutdown()
 
