@@ -222,7 +222,7 @@ def two_starts(fits):
 
 
 def start_beside_a_waiting_one():
-    with App("later", v5=6) as a:                               # the page is open, its data service needs a while
+    with App("later", v5=12) as a:                               # the page is open, its data service needs a while
         first = a.start()
         until(a.opened, "the page opens")
         time.sleep(2.3)

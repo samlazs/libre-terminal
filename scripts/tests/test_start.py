@@ -73,14 +73,24 @@ job.parent.mkdir()
 said = []
 HERE = {"app": "2.0.0", "v4": False, "keys": [], "packages": "p1"}
 now = [HERE]
+tick, texts = [time.time_ns()], {}
 
 
 def dash(name, made=None, rev="1.9.2"):
     return json.dumps({"dashboards": [{"id": name}], "sections": [], "layoutRev": rev} | ({"app": made["app"], "madeFor": made} if made else {}))
 
 
+def written_apart():
+    for f in (own, seed):                                # two writes of one length within one tick of the clock look like one file
+        if f.exists() and texts.get(f) != f.read_bytes():
+            texts[f] = f.read_bytes()
+            tick[0] += 1_000_000_000
+            os.utime(f, ns=(tick[0], tick[0]))
+
+
 def got_set():
     """(name, source, layoutRev the page gets) or the error."""
+    written_apart()
     try:
         out = json.loads(d.get()[0])
     except (OSError, ValueError) as e:
@@ -146,6 +156,7 @@ with patch.object(start_state, "SEED", seed):
     now[0] = HERE
     for text, says in ((dash("mine", HERE), ("built", "1.9.2", None)), (dash("mine", HERE | {"packages": "p9"}), ("bundled", "", "1.9.2"))):
         own.write_text(text, encoding="utf-8")
+        written_apart()
         raw, etag, source = d.get()
         out = json.loads(raw)
         check((source, out["layoutRev"], out.get("cardRev")) == says and start_state.dashboards_status(d)["rev"] == etag, f"{says[0]}: said with the set, and an earlier or bundled one says which card ids it has only as cardRev")

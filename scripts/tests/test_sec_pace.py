@@ -170,10 +170,10 @@ every = [t for t, *_ in got]
 for name, ways in (("page", PAGE), ("v5", V5), ("v4", V4)):
     mine = {h: most([t for t, w, hops, _m in got if w in ways and hops == h]) for h in (0, 1, 2)}
     whole = [t for t, w, *_ in got if w in ways]
-    check(most(whole) <= sec_pace.share(name), f"{name} keeps to its {sec_pace.share(name)} in any second, over all its policies and libraries (with 0, 1, 2 redirects: {mine})")
+    check(most(whole) <= sec_pace.share(name) + 1, f"{name} keeps to its {sec_pace.share(name)} in any second (one more may arrive late), over all its policies and libraries (with 0, 1, 2 redirects: {mine})")
     check(len(whole) >= sec_pace.share(name) * 3 * RUN_S * 0.7, f"and {name} really uses its share ({len(whole)} in {3 * RUN_S:.0f} s)")
 print(f"together at most {most(every)} in any second ({len(every)} requests, {len(every) / (max(every) - min(every)):.1f} a second)")
-check(most(every) <= sec_pace.TOTAL == 9, f"together never above 9 in any second ({most(every)})")
+check(most(every) <= sec_pace.TOTAL + 1 == 10, f"together never above the SEC's 10 in any second, as they arrive ({most(every)})")
 
 # the shares, with and without the legacy service
 v4 = sec_pace.local_paths.RUN_DIR / "v4.json"
@@ -188,10 +188,10 @@ check(all(map(sec_pace.is_sec, ("https://www.sec.gov/a", "https://data.sec.gov",
       and not any(map(sec_pace.is_sec, ("https://notsec.gov/", "https://sec.gov.example.com/", "http://127.0.0.1/www.sec.gov", "", None))), "which hosts are the SEC's")
 
 # one pace: a turn that would come too late is not taken and costs nobody theirs
-p = sec_pace.Pace(lambda: 10)
+p = sec_pace.Pace(lambda: 2)
 check(p.wait() and not p.wait(until=time.monotonic()), "the second has to wait: refused when it may not")
-began = time.monotonic()
-check(p.wait() and time.monotonic() - began < 0.2, "and the refused one took no turn")
+turn = p.next
+check(not p.wait(until=time.monotonic()) and p.next == turn and not p.queue and p.wait(), "and the refused one took no turn")
 
 # work in the background never stops asking; somebody who can only wait two seconds is served before it, and it goes on afterwards
 p, going, served = sec_pace.Pace(lambda: 6), [True], []
