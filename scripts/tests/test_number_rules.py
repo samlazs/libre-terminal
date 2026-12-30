@@ -257,4 +257,18 @@ with patch.object(C, "api", return_value=fiscal + [dict(fiscal[-1], value=57.006
     check(filings._fetch_sec_fact_series(["NVDA"], ["Revenues"], False)["NVDA"]["quarter"][-1] ==
           ["2026-01-25", 68.127e9], "comparatives still cover Q1-Q3")
 
+
+for ticker, close, payments, yld in (("NWG.L", 602.2, (23, 12), 5.81), ("FSR.JO", 8919, (259, 280), 6.32),
+                                     ("LUMI.TA", 7681, (160, 166), 4.24)):
+    rows = [dict(date="2025-12-31", close=close)] + [
+        dict(date=d, close=close, dividend=v) for d, v in zip(("2026-03-19", "2026-08-15"), payments)]
+    with patch.object(C, "api", return_value=rows), patch.object(C, "_first", return_value={"dividend_yield": yld}):
+        h = C._fetch_history([ticker], "2025-12-31", "1d", False)
+        check(sum(h.divs.get(ticker, {}).values()) == sum(payments), "cash confirmed by yield " + ticker)
+    with patch.object(C, "api", return_value=rows), patch.object(C, "_first", return_value={}):
+        h = C._fetch_history([ticker], "2025-12-31", "1d", False)
+        check(not C.total_return(h[ticker], h.divs.get(ticker)), "no price-only total return")
+        C._sym_hist_save(ticker, "1d", "2025-12-31", h[ticker], h.divs.get(ticker))
+        check(C._sym_hist_load(ticker, "1d") is None, "never persist incomplete cash")
+
 done("number_rules")

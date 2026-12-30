@@ -13,7 +13,7 @@ import urllib.parse
 import composite as C
 import day_close
 from ..core.cache import REFRESH_SINCE
-from ..core.series import UnitCloses, daily_move, unit_factor
+from ..core.series import UnitCloses, daily_move, unit_factor, verified_unit
 
 # ---------------------------------------------------------------- price history
 class PriceHistory(dict):
@@ -154,6 +154,24 @@ def no_day_change(hist, syms):
     return "; ".join(text) or None
 
 
+def _cash_scale(sym, bars):
+    """Check Yahoo's unlabelled cash against its quoted annual yield. A forward
+    yield can differ from trailing payments, but not by a factor of 100."""
+    end, price, unit, _ = bars[-1]
+    if not price or price < 0:
+        return None
+    start = (dt.date.fromisoformat(end) - dt.timedelta(days=365)).isoformat()
+    cash = sum(C.num(r.get("dividend")) or 0 for d, _, u, r in bars if d > start and u == unit)
+    if cash <= 0:
+        return None
+    metrics = C._first("equity/fundamental/metrics", sym, provider="yfinance")
+    yld = C.num(metrics.get("dividend_yield"))
+    if not yld or yld <= 0:
+        return None
+    # One quarterly payment may be all the requested history contains.
+    return verified_unit(None, [k for k in (.01, 1, 100) if .15 <= cash * k / price * 100 / yld <= 3])
+
+
 def _fetch_history(symbols, start, interval, _retry=True):
     try:
         rows = C.api(C.V5, "equity/price/historical", _timeout=25, symbol=",".join(symbols), provider="yfinance", start_date=start, interval=interval)
@@ -185,6 +203,10 @@ def _fetch_history(symbols, start, interval, _retry=True):
         target = bars[-1][2]
         if target:
             out[sym] = UnitCloses()
+        risky = target in C.MINOR_UNITS or sym.endswith((".L", ".JO", ".TA"))
+        infer = risky and any(r.get("dividend") and not (r.get("div_ccy") or r.get("dividend_currency"))
+                              for _, _, _, r in bars)
+        implied = _cash_scale(sym, bars) if infer else None
         for d, c, unit, r in bars:
             scale = unit_factor(unit, target) if unit or target else 1
             if scale is None:
@@ -196,12 +218,10 @@ def _fetch_history(symbols, start, interval, _retry=True):
             div = C.num(r.get("dividend"))
             if div and div > 0:
                 cash = r.get("div_ccy") or r.get("dividend_currency")
-                # OpenBB normally strips both labels. Never assume cash is in pennies
-                # on an exchange quoting both major and minor units.
-                risky = unit in C.MINOR_UNITS or sym.endswith((".L", ".JO", ".TA"))
-                factor = unit_factor(cash, target) if cash or risky else scale
-                if factor is None or (not cash and div > c * .25):
-                    C.note_blank(f"{sym} {d}: cash distribution unit unknown or mismatched, excluded")
+                factor = unit_factor(cash, target) if cash else implied if risky else scale
+                if factor is None or (not cash and div * factor > c * scale * .25):
+                    C.note_blank(f"{sym} {d}: total return unavailable, cash distribution unit unknown or mismatched")
+                    out.divs.setdefault(sym, {})[d] = None
                 else:
                     out.divs.setdefault(sym, {})[d] = div * factor
         prices = out[sym]
@@ -228,7 +248,7 @@ def _fetch_history(symbols, start, interval, _retry=True):
     return _gaps_named(out, interval) if _retry else out
 
 
-HIST_CACHE_VERSION = 3
+HIST_CACHE_VERSION = 4
 HIST_TTL = 300
 
 HIST_STALE_TTL = 24 * 3600
@@ -282,7 +302,7 @@ def _hist_lock(sym):
 
 def _sym_hist_save(sym, interval, start_iso, rows, divs, now=None, prev_close=None):
     """Only stitch a prefix when the overlap confirms the same split and price basis."""
-    if not rows:
+    if not rows or None in (divs or {}).values():
         return
     ts = time.time() if now is None else float(now)
     with C._hist_lock(sym):
@@ -440,7 +460,7 @@ def history(symbols, start: dt.date, interval="1d"):
         # stale-while-revalidate or >50% empty: re-check bundle after PARTIAL_TTL (30 s) so background refresh lands.
         # Only the throttled case is reported (missing names the symbols); the SWR one already says "refreshing".
         thin = sum(1 for s in symbols if out.get(s)) * 2 < len(symbols)
-        out.partial = bool(stale_syms) or thin
+        out.partial = bool(stale_syms) or thin or any(None in ds.values() for ds in out.divs.values())
         out.missing = [f"Yahoo Finance prices for {s}" for s in symbols if not out.get(s)] if thin else []
         return out
 

@@ -92,6 +92,9 @@ def total_return(series, divs, *, quote_ccy=None, div_ccy=None):
         if not _is_finite_num(c):
             continue
         x = divs.get(d)
+        if d in divs and x is None and prev is not None:
+            C.note_blank(f"Total return unavailable: cash distribution unit unverified on {d}")
+            return []
         if _is_finite_num(x) and _is_finite_num(prev) and prev > 0 and c > 0 and x >= 0:
             factor *= 1 + x * scale / c
         out.append((d, c * factor))
