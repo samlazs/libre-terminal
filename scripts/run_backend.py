@@ -978,7 +978,8 @@ def install_sec_pace(applied: list):
     with contextlib.suppress(ValueError):                   # somebody who asked for less keeps it
         rate = min(rate, float(own)) if float(own or 0) > 0 else rate
     os.environ["OPENBB_SEC_REQUESTS_PER_SECOND"] = str(rate)
-    sec_pace.cover(sec_pace.Pace(lambda: rate), "requests", "aiohttp", "urllib", "httpx")
+    sec_pace.OURS.rate = lambda: rate
+    sec_pace.cover("http", "requests", "aiohttp", "httpx")         # the legacy service has no httpx
     applied.append(f"SEC asked at most {rate:g} times a second")
 
 

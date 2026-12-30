@@ -2,13 +2,22 @@
 
 The SEC allows 10 requests a second from one address, whatever they ask for and whichever program asks. The page server and the
 data services are separate processes, so each has a fixed share, and the shares together never pass TOTAL. Inside a process every
-request to the SEC takes its turn at one Pace, whatever provider policy, view or library it comes from: Pace keeps the
-starts further apart than a second divided by the share, so no second of the clock holds more of them than the share."""
+request to the SEC goes through one Pace (OURS), whatever provider policy, view or library it comes from, in two steps:
+  turn()    before a connection is looked for: a queue, whoever has least time left first.
+  sent()    right before the request is written to its connection, inside the library. Here the requests are kept further
+            apart than a second divided by the share, so no second of the clock holds more of them than the share.
+A redirect that a library follows by itself, and a request it repeats, come through both like any other: cover() hooks each
+library where one request is written, not where a caller asks for a page."""
 
 from __future__ import annotations
 
 import asyncio
+import bisect
+import contextlib
+import contextvars
 import functools
+import importlib.util
+import itertools
 import os
 import threading
 import time
@@ -18,7 +27,8 @@ import local_paths
 
 TOTAL = 9
 SHARES = {"page": 6, "v5": 3, "v4": 1}          # the page server gives one of its six to the legacy service where that runs
-MARGIN = 1.05                                   # the starts of one share spread over this many seconds, not over exactly one
+MARGIN = 1.05                                   # the requests of one share spread over this many seconds, not over exactly one
+PATIENCE_S = 30.0                               # the time left of a request that does not say: it is overtaken by others, not for ever
 
 
 def legacy_runs() -> bool:
@@ -33,124 +43,235 @@ def share(process: str) -> int:
 
 def is_sec(url) -> bool:
     try:
-        host = (urllib.parse.urlsplit(str(url)).hostname or "").rstrip(".").lower()
+        return is_sec_host(urllib.parse.urlsplit(str(url)).hostname)
     except ValueError:
         return False
+
+
+def is_sec_host(host) -> bool:
+    host = (host or "").rstrip(".").lower()
     return host == "sec.gov" or host.endswith(".sec.gov")
 
 
+class TooLate(Exception):
+    """The turn of a request comes after the moment it was given (no OSError: urllib would wrap it into one of its own)."""
+
+
+_held = contextvars.ContextVar("sec_turn", default=(False, None))       # of the request under way here: has it had its turn, and until when may it wait
+
+
 class Pace:
-    """Turns, in the order they were asked for. rate: a function giving the requests a second."""
+    """rate: a function giving the requests a second."""
 
     def __init__(self, rate):
         self.rate, self.lock = rate, threading.Lock()
-        self.next, self.last = 0.0, float("-inf")       # when the next turn is due; when the last one was really taken
+        self.queue, self.count = [], itertools.count()  # those waiting for their turn: (until, order of asking)
+        self.next = 0.0                                 # when the next turn is due
+        self.last = float("-inf")                       # when a request was last written
 
-    def _due(self, until):
+    def _enter(self, until):
+        me = (time.monotonic() + PATIENCE_S if until is None else until, next(self.count))
+        with self.lock:
+            bisect.insort(self.queue, me)
+        return me
+
+    def _leave(self, me):
+        with self.lock:
+            if me in self.queue:
+                self.queue.remove(me)
+
+    def _step(self, me, until):
+        """Seconds to sleep before asking again; 0 is the turn, None says it would come after `until`."""
         gap = MARGIN / self.rate()
         with self.lock:
-            due = max(time.monotonic(), self.next)
+            now, place = time.monotonic(), self.queue.index(me)
+            due = max(now, self.next) + place * gap
             if until is not None and due > until:
                 return None                             # nobody waits for a turn that comes too late, and nobody loses one to it
-            self.next = due + gap
-        return due
+            if place or due > now:
+                return min(due - now, gap)              # not longer: those in front may give up
+            self.queue.remove(me)
+            self.next = now + gap
+        return 0.0
 
-    def _wait(self, due):
-        """Seconds still to wait; 0 takes the turn. A thread that woke late pushes the next one back, so two never close up."""
+    def wait(self, until=None) -> bool:
+        """Block until it is this request's turn; False when that would be after `until` (monotonic)."""
+        me = self._enter(until)
+        try:
+            while left := self._step(me, until):
+                time.sleep(left)
+        finally:
+            self._leave(me)
+        return left is not None
+
+    async def wait_async(self, until=None) -> bool:
+        me = self._enter(until)
+        try:
+            while left := self._step(me, until):
+                await asyncio.sleep(left)
+        finally:
+            self._leave(me)
+        return left is not None
+
+    def turn(self, until=None) -> None:
+        """wait(), unless the request under way has had its turn already. until: also for the redirects that follow it."""
+        had, before = _held.get()
+        until = before if until is None else until
+        if not had:
+            if not self.wait(until):
+                raise TooLate("too many requests waiting for the SEC")
+            _held.set((True, until))
+
+    async def turn_async(self) -> None:
+        had, until = _held.get()
+        if not had:
+            if not await self.wait_async(until):
+                raise TooLate("too many requests waiting for the SEC")
+            _held.set((True, until))
+
+    def _write(self):
+        """Seconds until a request may be written; 0 takes the place."""
         gap = MARGIN / self.rate()
         with self.lock:
             now = time.monotonic()
-            left = max(due, self.last + gap) - now
-            if left <= 0:
-                self.last = now
-                self.next = max(self.next, now + gap)
-                return 0.0
-        return left
+            left = self.last + gap - now
+            if left > 0:
+                return left
+            self.last = now
+        return 0.0
 
-    def wait(self, until=None) -> bool:
-        """Block until this request may go; False when that would be after `until` (monotonic)."""
-        due = self._due(until)
-        if due is None:
-            return False
-        while (left := self._wait(due)) > 0:
+    def sent(self) -> None:
+        """The last thing before a request is written. The next one from here needs a turn of its own."""
+        self.turn()
+        while left := self._write():
             time.sleep(left)
-        return True
+        _held.set((False, _held.get()[1]))
 
-    async def wait_async(self) -> None:
-        due = self._due(None)
-        while (left := self._wait(due)) > 0:
+    async def sent_async(self) -> None:
+        await self.turn_async()
+        while left := self._write():
             await asyncio.sleep(left)
-
-    def also(self, count: int) -> None:
-        """Requests a library sent by itself after its turn (redirects it followed)."""
-        if count > 0:
-            with self.lock:
-                self.next = max(self.next, time.monotonic()) + count * MARGIN / self.rate()
+        _held.set((False, _held.get()[1]))
 
 
-def cover(pace: Pace, *libraries: str) -> None:
-    """Make these HTTP libraries take a turn before each request to the SEC, at the call all their users go through."""
+@contextlib.contextmanager
+def asking():
+    """Around one call of a library: a turn taken for it, and not used, ends with it."""
+    token = _held.set((False, _held.get()[1]))
+    try:
+        yield
+    finally:
+        _held.reset(token)
+
+
+def cover(*libraries: str) -> None:
+    """Send every request of these HTTP libraries to the SEC through OURS, once each. "http" is Python's own (urllib) and what requests is built on.
+    One that is not installed here sends nothing."""
     for name in libraries:
-        _COVER[name](pace)
+        if name not in _covered and importlib.util.find_spec(name) is not None:
+            _COVER[name]()
+            _covered.add(name)
 
 
-def _requests(pace):
+def _http():
+    from http.client import HTTPConnection
+    end = HTTPConnection.endheaders
+
+    @functools.wraps(end)
+    def paced(self, *a, **kw):                          # every request of every connection, once its headers are complete
+        line = (self._buffer[0] if self._buffer else b"").split(b" ")       # a plain proxy is asked for the whole address
+        if is_sec_host(getattr(self, "_tunnel_host", None) or self.host) or (len(line) > 1 and is_sec(line[1].decode("latin-1"))):
+            OURS.turn()
+            if self.sock is None and self.auto_open:
+                self.connect()                          # may take a while: not between sent() and the request
+            OURS.sent()
+        return end(self, *a, **kw)
+    HTTPConnection.endheaders = paced
+
+
+def _requests():
     from requests.sessions import Session
     send = Session.send
 
     @functools.wraps(send)
     def paced(self, request, **kw):                     # a redirect comes through here again
-        if is_sec(request.url):
-            pace.wait()
-        return send(self, request, **kw)
+        if not is_sec(request.url):
+            return send(self, request, **kw)
+        with asking():
+            OURS.turn()                                 # before its connection is opened: that would be idle meanwhile
+            return send(self, request, **kw)
     Session.send = paced
+    cover("http")
 
 
-def _aiohttp(pace):
-    from aiohttp import ClientSession
-    ask = ClientSession._request
+def _aiohttp():
+    from aiohttp import BaseConnector, ClientRequest, ClientSession
+    ask, connect, send = ClientSession._request, BaseConnector.connect, ClientRequest.send
 
     @functools.wraps(ask)
-    async def paced(self, method, url, **kw):
+    async def asked(self, method, url, **kw):
         if not is_sec(url):
             return await ask(self, method, url, **kw)
-        await pace.wait_async()
-        r = await ask(self, method, url, **kw)
-        pace.also(len(getattr(r, "history", ()) or ()))
-        return r
-    ClientSession._request = paced
+        with asking():
+            await OURS.turn_async()                     # here the time limit of the request has not begun
+            return await ask(self, method, url, **kw)
+
+    @functools.wraps(connect)
+    async def connected(self, req, *a, **kw):           # each redirect
+        if is_sec(req.url):
+            await OURS.turn_async()
+        return await connect(self, req, *a, **kw)
+
+    @functools.wraps(send)
+    async def paced(self, conn):
+        if is_sec(self.url):
+            await OURS.sent_async()
+        return await send(self, conn)
+    ClientSession._request, BaseConnector.connect, ClientRequest.send = asked, connected, paced
 
 
-def _urllib(pace):
-    from urllib.request import OpenerDirector
-    opened = OpenerDirector.open
-
-    @functools.wraps(opened)
-    def paced(self, fullurl, *a, **kw):                 # a redirect comes through here again
-        if is_sec(getattr(fullurl, "full_url", fullurl)):
-            pace.wait()
-        return opened(self, fullurl, *a, **kw)
-    OpenerDirector.open = paced
+WRITES = ("http11.send_request_headers.started", "http2.send_request_headers.started")      # httpcore says so right before it does
 
 
-def _httpx(pace):
+def _httpx():
     import httpx
     send, asend = httpx.Client._send_single_request, httpx.AsyncClient._send_single_request
 
     @functools.wraps(send)
     def paced(self, request):                           # one hop, redirects included
-        if is_sec(request.url):
-            pace.wait()
-        return send(self, request)
+        if not is_sec(request.url):
+            return send(self, request)
+        before = request.extensions.get("trace")
+
+        def trace(name, info):
+            if name in WRITES:
+                OURS.sent()
+            if before:
+                before(name, info)
+        with asking():
+            OURS.turn()
+            request.extensions = {**request.extensions, "trace": trace}
+            return send(self, request)
 
     @functools.wraps(asend)
     async def apaced(self, request):
-        if is_sec(request.url):
-            await pace.wait_async()
-        return await asend(self, request)
+        if not is_sec(request.url):
+            return await asend(self, request)
+        before = request.extensions.get("trace")
+
+        async def trace(name, info):
+            if name in WRITES:
+                await OURS.sent_async()
+            if before:
+                await before(name, info)
+        with asking():
+            await OURS.turn_async()
+            request.extensions = {**request.extensions, "trace": trace}
+            return await asend(self, request)
     httpx.Client._send_single_request, httpx.AsyncClient._send_single_request = paced, apaced
 
 
-_COVER = {"requests": _requests, "aiohttp": _aiohttp, "urllib": _urllib, "httpx": _httpx}
+_COVER = {"http": _http, "requests": _requests, "aiohttp": _aiohttp, "httpx": _httpx}
+_covered = set()
 
-PAGE = Pace(lambda: share("page"))              # the page server's; a data service makes its own (scripts/run_backend.py)
+OURS = Pace(lambda: share("page"))              # of this process: the page server's, unless a data service says otherwise (scripts/run_backend.py)

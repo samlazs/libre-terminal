@@ -22,6 +22,8 @@ import sec_pace
 from . import contract as _contract
 from .cache import REFRESH_SINCE, pressed_since, stamp
 
+sec_pace.cover("http")              # each request to the SEC is counted where it is written, redirects included
+
 # Backend ports: the launcher passes TERMINAL_V5_PORT / TERMINAL_V4_PORT when other ports are chosen.
 V5 = f"http://127.0.0.1:{os.environ.get('TERMINAL_V5_PORT') or 6900}/api/v1"
 
@@ -495,7 +497,8 @@ def _read_capped(r, max_bytes, label):
 def fetch(url, **how):
     """_fetch, with the failure noted for the view that asked (failed_in, cause_of)."""
     try:
-        return _fetch(url, **how)
+        with sec_pace.asking():
+            return _fetch(url, **how)
     except CompositeError as e:
         if not getattr(e, "failed", None):
             note_failure(e, "local" if url.startswith((C.V5, C.V4)) and not getattr(e, "http_status", None) and e.kind in ("upstream", "timeout") else "other")
@@ -572,6 +575,13 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
             delay = _RETRY_DELAYS[min(attempt - 1, len(_RETRY_DELAYS) - 1)] if _RETRY_DELAYS else 0.0
             if delay > 0:
                 time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        if to_sec:                      # every policy, host and kind of file of the SEC takes its turn at one pace (sec_pace.py), and
+            try:                        # before a place of its policy: whoever has least time left goes first
+                sec_pace.OURS.turn(until=deadline)
+            except sec_pace.TooLate:
+                if last is not None:
+                    break
+                raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout") from None
         now = time.monotonic()
         rem = deadline - now
         if rem <= 0 and attempt:
@@ -584,10 +594,7 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
         try:
             if pname == "riksbank":
                 _reserve_riks_call()
-            if to_sec:                  # every policy, host and kind of file of the SEC takes its turn at one pace (sec_pace.py)
-                if not sec_pace.PAGE.wait(until=deadline):
-                    raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout")
-            elif pol["min_interval"]:
+            if pol["min_interval"] and not to_sec:
                 while True:             # re-check: a sleep may wake early (Windows), and min_interval must still hold
                     with _state_lock:
                         now = time.monotonic()
@@ -604,8 +611,6 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
                                 retry_after=left)
             try:
                 with (opener or C._transport)(req, this_timeout, ctx) as r:
-                    if to_sec and getattr(r, "url", None) not in (None, url):
-                        sec_pace.PAGE.also(1)                   # it was sent on to another address
                     if status is not None and getattr(r, "status", None) != status:
                         raise _fail(f"{label} answered HTTP {getattr(r, 'status', None)} where {status} was asked for.", kind="upstream")
                     if headers_out is not None and getattr(r, "headers", None) is not None and hasattr(r.headers, "items"):
@@ -622,6 +627,8 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
                         _pace[pname] = time.monotonic() + pol["min_interval"]
         except CompositeError:
             raise
+        except sec_pace.TooLate:        # a redirect whose turn comes too late
+            raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout") from None
         except urllib.error.HTTPError as e:
             raw = b""
             try:

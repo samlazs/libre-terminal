@@ -557,7 +557,7 @@ def _load_ai_api():
         if _ai_api is None:
             import sec_pace  # noqa: PLC0415
             from ai import http_api  # noqa: PLC0415
-            sec_pace.cover(sec_pace.PAGE, "httpx")          # the assistant reads filings with a client of its own
+            sec_pace.cover("httpx")                         # the assistant reads filings with a client of its own
             _ai_api = http_api
         return _ai_api
 
