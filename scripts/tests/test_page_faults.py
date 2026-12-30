@@ -56,6 +56,18 @@ CASES = r"""
     usual(t); again(t); await until(() => !banner(t), "gone"); await wait(100);
     assert(Math.abs(at() - was) <= 1 && Math.abs(wrap.scrollTop - seen) <= 1, "it goes: " + was + " " + at());
   });
+  await scenario("an edit made while a deletion is refused is saved by itself", async () => {
+    const t = await scripted("user:fresh"); usual(t); t.go("user:fresh"); await drawn(t, "w1"); let refuse;
+    t.answer["/api/state"] = (url, n, init) => init.method === "PUT" && init.headers["X-State-Action"] === "delete" ? new Promise(r => { refuse = () => r({status: 500, json: {detail: "The disk is full."}}); }) : null;
+    const gone = t.deleteOwned("d:semis"); t.S.state.private.notes = {ONE: "before"};
+    const doc = t.writer.accepted(); delete doc.dashboards["user:fresh"];
+    const done = refuse ? gone : t.writer.commit(doc, t.writer.version(), "delete", null, "Fresh");
+    await until(() => refuse, "the deletion is on its way");
+    t.S.state.private.notes = {ONE: "kept"}; t.saveState(); refuse();
+    assert(await done === false, "it is refused"); assert(/The disk is full/.test(banner(t)), "and said: " + banner(t));
+    await until(async () => { await wait(20); return !t.writer.pending(); }, "the edit is saved without a click: " + t.$("#save-status").textContent);
+    const s = await read(); assert(s.private.notes.ONE === "kept" && s.dashboards["user:fresh"], "in the file, and nothing was deleted");
+  });
   await scenario("another tab starts without the faults of this one", async () => {
     const t = await scripted(); all(t, down); t.go(); await until(() => banner(t), "the line");
     usual(t); t.go("d:semis", "other"); await wait(700); assert(!banner(t), "gone with its cards: " + banner(t));

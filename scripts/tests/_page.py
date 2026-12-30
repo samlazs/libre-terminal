@@ -41,8 +41,9 @@ SCRIPTED = r"""
       const path = new URL(url, w.location.href).pathname, plan = t.answer[path];
       if (!plan) return real(url, init);
       const ask = {url: String(url), path, init, aborted: false}; t.asked.push(ask);
-      const cancelled = new Promise((_, no) => init.signal.addEventListener("abort", () => { ask.aborted = true; no(new w.DOMException("aborted", "AbortError")); }));
-      const got = await Promise.race([plan(String(url), t.asked.filter(a => a.path === path).length), cancelled]);
+      const cancelled = new Promise((_, no) => init && init.signal && init.signal.addEventListener("abort", () => { ask.aborted = true; no(new w.DOMException("aborted", "AbortError")); }));
+      const got = await Promise.race([plan(String(url), t.asked.filter(a => a.path === path).length, init || {}), cancelled]);
+      if (!got) return real(url, init);                                // the real service answers this one
       if (got.fail) throw new w.TypeError("Failed to fetch");
       return new w.Response(got.status === 204 ? null : got.text != null ? got.text : JSON.stringify(got.json), {status: got.status || 200, headers: got.headers || {}});
     };

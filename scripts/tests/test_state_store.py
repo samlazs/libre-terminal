@@ -437,6 +437,42 @@ with installed("held"):
     broken = request(path=f"/api/state/snapshots/{held}/work")
     check(broken[0] == 404 and not broken[1]["gone"], "a damaged copy is still named damaged")
 
+# The newest copy's manifest is held while another copy is made: its number is not given twice, also by a program that has just started.
+with installed("numbers"):
+    server.STATE_FILE.write_text(json.dumps({**draft, "_rev": 1}), encoding="utf-8")
+    for i in range(3):
+        bound(f"copy{i}", "delete")
+    root, opened = state_store.recovery(server.STATE_DIR), state_store._manifest
+
+    def numbers():
+        return sorted(json.loads(p.read_bytes()).get("seq", 0) for p in root.glob("*/manifest.json"))
+
+    def newest_held(folder):
+        doc = opened(folder)
+        if doc.get("seq") == held_seq:
+            raise state_store.in_use(folder / "manifest.json")
+        return doc
+    for fresh in (False, True):
+        held_seq = numbers()[-1]
+        if fresh:
+            state_store._numbers.clear()
+        with patch.object(state_store, "_manifest", newest_held):
+            bound(f"held{fresh}", "delete")
+        check(len(set(numbers())) == len(numbers()) and numbers()[-1] > held_seq, f"every copy has a number of its own ({numbers()})")
+
+# A damaged file that cannot be replaced yet is looked at again and again, and kept aside once.
+with installed("damage"):
+    server.STATE_FILE.write_text(json.dumps({**draft, "_rev": 1}), encoding="utf-8")
+    (server.STATE_DIR / "state.20990101.bak.json").write_text(json.dumps({**draft, "_rev": 5}), encoding="utf-8")
+    asides = lambda: list(server.STATE_DIR.glob("state.corrupt-*.json"))  # noqa: E731
+    for damage in (b"{", b"{ another"):
+        had = len(asides())
+        server.STATE_FILE.write_bytes(damage)
+        with patch.object(server, "atomic_write", side_effect=PermissionError(13, "held")):
+            tries = [request()[0] for _ in range(3)]
+        check(tries == [503] * 3 and len(asides()) == had + 1, f"one copy per damage ({tries}, {len(asides()) - had})")
+        check(request()[0] == 200 and len(asides()) == had + 1, "and none more when the repair goes through")
+
 srv.shutdown()
 srv.server_close()
 done("test_state_store")

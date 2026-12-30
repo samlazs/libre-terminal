@@ -243,11 +243,7 @@ def load_state():
             continue
         if any(doc.get("rev", -1) > good.get("_rev", 0) for doc in state_store.snapshots(STATE_DIR, "")):
             raise StateUnreadable(f"Your saved layout {problem}. A newer copy than the daily one exists. Choose a recovery option.")
-        aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
-        damaged = state_store.read(STATE_FILE)
-        state_store.preserve(aside, damaged)
-        if aside.read_bytes() != damaged:
-            raise OSError("damaged copy mismatch")
+        aside = state_store.keep_damaged(STATE_DIR, state_store.read(STATE_FILE))
         good["_generation"] = str(time.time_ns())
         if "_op" in good:
             _carry(good, max(good.get("_rev", 0) + 1, time.time_ns() // 1_000_000))
@@ -507,10 +503,7 @@ def repair_state(scope, action, expected, op, best):
     restored.update(_op=op, _generation=op)
     raw = json.dumps(restored, ensure_ascii=False, allow_nan=False)
     if STATE_FILE.exists():
-        aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
-        state_store.preserve(aside, damaged := state_store.read(STATE_FILE))
-        if aside.read_bytes() != damaged:
-            raise OSError("damaged copy mismatch")
+        state_store.keep_damaged(STATE_DIR, state_store.read(STATE_FILE))
     atomic_write(STATE_FILE, raw, durable=True)
     if state_store.read(STATE_FILE, state_store.WAIT) != raw.encode():
         raise OSError("Recovery could not be verified")

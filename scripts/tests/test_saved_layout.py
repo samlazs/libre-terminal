@@ -126,7 +126,7 @@ check(saves and saves[-1][0] == 200 and after["ui"]["pngAttribution"] is False, 
 check([after.get(k) for k in ("dashboards", "cardview", "uidrev", "v")] == [EDITED[k] for k in ("dashboards", "cardview", "uidrev", "v")], "and leaves the layout as it was")
 CURRENT = {**EDITED, "uidrev": REV}
 before, after, same, saves, shown, dom = opened(CURRENT, do=HIDE, job="building")
-check(shown == "bundled" and same and not saves and "The dashboards are still being prepared" in dom and "Not saved, retrying" in dom, f"on the bundled set a changed card waits, and the page says so ({shown}, {saves})")
+check(shown == "bundled" and same and not saves and "The dashboards are still being prepared" in dom and "Not saved yet" in dom, f"on the bundled set a changed card waits, and the page says so ({shown}, {saves})")
 
 
 def put(state, name):

@@ -4,7 +4,7 @@
   var words = T.stateWords = {
     undo: "Undo: deleted ", away: "This was deleted in another window meanwhile.", discard: "Discard your changes to ", reset: "Reset", del: "Delete",
     remove: "Delete ", snapshots: "Restore saved work…", copy: " (restored copy)",
-    saving: "Saving", saved: "Saved", retry: "Not saved, retrying", failed: "Not saved", again: "Retry",
+    saving: "Saving", saved: "Saved", retry: "Not saved, retrying", yet: "Not saved yet", failed: "Not saved", again: "Retry",
     undecided: "Both windows changed the same thing. Your edit is still here: choose which one to keep.",
     other: "This is another copy of the app. Reload.",
     root: "The saved workspace changed. Download your draft, then reopen.",
@@ -98,19 +98,19 @@
     function status(key, detail) {
       why = detail || "";
       signal.textContent = words[key];
-      signal.className = /^(retry|failed)$/.test(key) ? "unsaved" : "muted small";
+      signal.className = /^(retry|yet|failed)$/.test(key) ? "unsaved" : "muted small";
       if (api.problem) api.problem(detail);
       signal.setAttribute("role", "status");
-      if (key === "retry" || key === "failed") {
+      if (/^(retry|yet|failed)$/.test(key)) {
         var button = document.createElement("button");
         button.className = "btn"; button.textContent = words.again; button.onclick = retryAction || function () { T.askNow(); if (api.look) api.look(); flush(); };
-        if (!paused && !S.stateBroken) signal.append(" ", button);
+        if (!paused && !S.stateBroken && key !== "yet") signal.append(" ", button);
         var download = button.cloneNode();
         download.textContent = words.draft;
         download.onclick = function () { api.download(JSON.parse(api.serialize())); };
         signal.append(" ", download);
       }
-      if (key === "retry" || key === "failed" && waiting) draft(); else if (key === "saved" && api.store) api.store(null);
+      if (key === "retry" || key === "yet" || key === "failed" && waiting) draft(); else if (key === "saved" && api.store) api.store(null);
     }
     /** What is not saved yet, for a reload of this tab. */
     function draft() {
@@ -143,7 +143,7 @@
       dirty = waiting = cardsWait(doc);
       if (!waiting) { status("saved"); return true; }
       var why = api.why ? api.why() : { retry: true };
-      status(why.retry ? "retry" : "failed", why.detail);
+      status(why.retry ? "yet" : "failed", why.detail);
       return false;
     }
     // A closing page delivers at most 64 KB, so a document that may exceed it never waits for more edits.
@@ -161,6 +161,12 @@
     function retry(detail, busy) {
       status("retry", detail);
       schedule([2000, 5000, 15000, 60000][Math.min(attempt++, busy ? 1 : 3)]);
+    }
+    /** A reviewed action did not happen. What was edited meanwhile is saved by itself all the same. */
+    function dropped(job, detail, busy) {
+      special = null;
+      if (dirty) { retryAction = null; retry(detail, busy); return; }
+      retryAction = job.review; status("failed", detail);
     }
     function scope(tag) { return (tag || "").split(".")[0]; }
     /** The folder or its history is not the one this window opened: write nothing, adopt nothing. */
@@ -259,7 +265,7 @@
         }
         if (result.failed) {
           if (result.broken) { special = null; broken(result); }
-          else if (special) { special = null; retryAction = job.review; status("failed", result.detail); }
+          else if (special) dropped(job, result.detail, result.busy);
           else if (result.retry) retry(result.detail, result.busy); else status("failed", result.detail);
           return false;
         }
@@ -291,7 +297,7 @@
               return landed;
             }
           } catch (e) { api.notice(words.unreadable); }
-          special = null; retryAction = job.review; status("failed");
+          dropped(job);
         } else retry();
         return false;
       }
