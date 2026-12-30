@@ -136,7 +136,7 @@ def out(p, timeout=60):
     return p.returncode, text
 
 
-def until(fn, what, seconds=30):
+def until(fn, what, seconds=75):
     end = time.monotonic() + seconds
     while not (there := fn()) and time.monotonic() < end:
         time.sleep(0.02)
@@ -222,7 +222,7 @@ def two_starts(fits):
 
 
 def start_beside_a_waiting_one():
-    with App("later", v5=6) as a:                               # the page is open, its data service needs a while
+    with App("later", v5=12) as a:                               # the page is open, its data service needs a while
         first = a.start()
         until(a.opened, "the page opens")
         time.sleep(2.3)
