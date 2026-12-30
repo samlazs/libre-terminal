@@ -235,13 +235,14 @@ check(all(C.lane(k) == k for k in ("a", ("b", 1))) and C.OUTSIDE.get() is None, 
 policy = dict(H.PROVIDERS["default"], max_concurrency=1, min_interval=0.0, attempts=1, timeout=20)
 H.PROVIDERS["one_at_a_time"] = policy
 H.PROVIDERS["eight"] = dict(policy, max_concurrency=8)
-now, most, lk = [0], [0], threading.Lock()
+now, most, turns, lk = [0], [0], [], threading.Lock()
 
 
 def slowly(req, timeout, ctx=None):
     with lk:
         now[0] += 1
         most[0] = max(most[0], now[0])
+        turns.append(C.OUTSIDE.get())
     time.sleep(0.4)
     with lk:
         now[0] -= 1
@@ -251,10 +252,12 @@ def slowly(req, timeout, ctx=None):
 C._transport = slowly
 many = concurrent.futures.ThreadPoolExecutor(12)
 jobs = [many.submit(as_outside(lambda: C.fetch("https://one.example/", provider="one_at_a_time"))) for _ in range(5)]
-time.sleep(0.1)
-t = time.monotonic()
+while not turns:
+    time.sleep(0.01)
+before = len(turns)
 C.fetch("https://one.example/", provider="one_at_a_time")
-check(time.monotonic() - t < 1.2 and most[0] == 1, f"at a source with one place the page comes next ({time.monotonic() - t:.2f} s)")
+# counted in turns, not in seconds: a busy test machine stretches every wait
+check(None in turns and turns.index(None) <= before + 1 and most[0] == 1, f"at a source with one place the page comes next (turn {turns.index(None) + 1} of {len(turns)}, asked after {before})")
 concurrent.futures.wait(jobs, 20)
 most[0] = 0
 jobs = [many.submit(as_outside(lambda: C.fetch("https://eight.example/", provider="eight"))) for _ in range(8)]
