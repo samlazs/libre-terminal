@@ -383,7 +383,9 @@ def snapshot_before_update():
     """S13 calls with all writers stopped, before replacing any program files."""
     with state_store.locked(STATE_DIR, _state_lock) as scope:
         obj = _read_current()
-        return state_store.snapshot_before_update(STATE_DIR, scope, obj, atomic_write)
+        key = state_store.snapshot_before_update(STATE_DIR, scope, obj, atomic_write)
+        state_store.prune(STATE_DIR, {key})
+        return key
 
 
 def _read_current():
@@ -410,21 +412,28 @@ def rollback_19(key, expected):
                 raise ValueError("Incompatible saved version")
         current = state_store.snapshot_before_update(STATE_DIR, scope, _read_current(), atomic_write, kind="newer")
         state_store.verified(STATE_DIR, scope, key)
+        state_store.prune(STATE_DIR, {key, current})
         return old_root, state_store.recovery(STATE_DIR) / current
 
 
-def _good_copies(scope):
-    for doc in state_store.snapshots(STATE_DIR, scope):
-        if "state.json" in doc["files"]:
-            yield state_store.recovery(STATE_DIR) / doc["id"] / "state" / "state.json"
-    yield from _backups()
+def _best_copy(scope):
+    candidates = (_parse_state(path)[0] for path in _backups())
+    best = max((obj for obj in candidates if obj is not None), key=lambda obj: obj.get("_rev", 0), default=None)
+    for doc in sorted(state_store.snapshots(STATE_DIR, scope), key=lambda d: d.get("rev", -1), reverse=True):
+        if doc.get("damaged") or (best and doc["rev"] < best.get("_rev", 0)):
+            continue
+        try:
+            obj = _open_copy(scope, doc["id"])
+            if obj.get("_rev", 0) == doc["rev"]:
+                return obj
+        except state_store.BAD_COPY:
+            continue  # lt-allow: damaged copies remain listed, try the next candidate
+    return best
 
 
-def repair_state(scope, action, expected, op):
+def repair_state(scope, action, expected, op, best):
     if not state_store.missing(STATE_FILE) or expected != state_store.token(scope, STATE_FILE):
         return 409, {"detail": "Reload before recovery."}, None
-    candidates = (_parse_state(path)[0] for path in _good_copies(scope))
-    best = max((obj for obj in candidates if obj is not None), key=lambda obj: obj.get("_rev", 0), default=None)
     if action == "recover" and best is None:
         return 404, {"detail": "No readable copy was found."}, None
     restored = dict(best) if action == "recover" else {"v": 4, "dashboards": {}}
@@ -437,33 +446,42 @@ def repair_state(scope, action, expected, op):
     return 200, {"ok": True, "op": op, "rev": restored["_rev"]}, state_store.token(scope, STATE_FILE)
 
 
+def _open_copy(scope, key):
+    doc = state_store.verified(STATE_DIR, scope, key)
+    path = state_store.recovery(STATE_DIR) / key / "state" / "state.json"
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != doc["files"]["state.json"]:
+        raise ValueError("Snapshot changed")
+    obj = _state_json(raw)
+    if validate_state(obj, stored=True):
+        raise ValueError("Invalid layout")
+    return obj
+
+
 def _snapshot_list(key):
-    with state_store.locked(STATE_DIR, _state_lock) as scope:
-        if not key:
-            return [{"id": doc["id"], "created": doc["created"], "rev": doc["rev"], "kind": doc["kind"]}
-                    for doc in state_store.snapshots(STATE_DIR, scope) if "state.json" in doc["files"]]
-        doc = state_store.verified(STATE_DIR, scope, key)
-        path = state_store.recovery(STATE_DIR) / key / "state" / "state.json"
-        raw = path.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != doc["files"]["state.json"]:
-            raise ValueError("Snapshot changed")
-        obj = _state_json(raw)
-        if validate_state(obj, stored=True):
-            raise ValueError("Invalid layout")
-        layout = {k: obj[k] for k in (*LAYOUT_SHAPE, "uidrev") if k in obj}
-        if "ui" in layout:
-            layout["ui"] = {k: v for k, v in layout["ui"].items() if k in ("collapsed", "pngAttribution")}
-        return layout
+    with state_store.locked(STATE_DIR, _state_lock) as identity:
+        pass  # Read the profile identity under lock. Copies are immutable once published.
+    if not key:
+        return [{k: doc[k] for k in ("id", "created", "rev", "kind", "earlier", "damaged") if k in doc}
+                for doc in state_store.snapshots(STATE_DIR, identity)]
+    obj = _open_copy(identity, key)
+    layout = {k: obj[k] for k in (*LAYOUT_SHAPE, "uidrev") if k in obj}
+    if "ui" in layout:
+        layout["ui"] = {k: v for k, v in layout["ui"].items() if k in ("collapsed", "pngAttribution")}
+    return layout
 
 
 def _save_state(obj, headers):
+    action = headers.get("X-State-Action", "save")
+    if action in ("recover", "fresh"):
+        op = headers.get("X-State-Op", "")
+        expected = headers.get("X-State-Base")
+        if not re.fullmatch("[a-zA-Z0-9-]{1,64}", op):
+            raise ValueError("Invalid recovery operation")
+        best = _best_copy(expected.split(".")[0]) if action == "recover" and expected else None
+        with state_store.locked(STATE_DIR, _state_lock) as scope:
+            return repair_state(scope, action, expected, op, best)
     with state_store.locked(STATE_DIR, _state_lock) as scope:
-        action = headers.get("X-State-Action", "save")
-        if action in ("recover", "fresh"):
-            op = headers.get("X-State-Op", "")
-            if not re.fullmatch("[a-zA-Z0-9-]{1,64}", op):
-                raise ValueError("Invalid recovery operation")
-            return repair_state(scope, action, headers.get("X-State-Base"), op)
         old = {}
         if state_store.missing(STATE_FILE):
             raise StateUnreadable("Your saved file is missing. Choose a recovery option.")
@@ -520,10 +538,11 @@ def _save_state(obj, headers):
         encoded = text.encode()
         if len(encoded) > MAX_STATE_BYTES:
             return 413, {"detail": "Combined saved work exceeds 5 MB."}, base
+        created = set()
         if expected and old and (old.get("_savedRev") != rev or old.get("uidrev") != result.get("uidrev")):
-            state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write)
+            created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write))
         if action != "save":
-            state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, kind=action)
+            created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, kind=action))
         if STATE_FILE.exists():
             bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
             if not bak.exists():
@@ -533,6 +552,8 @@ def _save_state(obj, headers):
             raise OSError("saved work could not be verified")
         state_store.remember(STATE_FILE, atomic_write)
         prune_backups()
+        if created:
+            state_store.prune(STATE_DIR, created)
         return 200, {"ok": True, "rev": rev + 1, "op": op}, state_store.revision(scope, encoded, result)
 
 
@@ -1159,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"detail": "cross-origin request refused"})
             try:
                 return self._json(200, _snapshot_list(path.partition("/snapshots/")[2]))
-            except (OSError, ValueError, KeyError, TypeError):
+            except state_store.BAD_COPY:
                 return self._json(404, {"detail": "Snapshot unavailable."})
         if path == "/api/state":
             if not self._same_origin():

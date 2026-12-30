@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import shutil
 import sys
 import threading
 from unittest.mock import patch
@@ -185,6 +186,56 @@ with patch.object(state_store, "replace", side_effect=[mapped, OSError("stop")])
     except OSError:
         pass
     check(move.call_count == 2, "retry a mapped file on Windows")
+
+root = file.parent.parent
+original_token = request()[2]
+moved = root / "moved"
+for name in ("state", "recovery"):
+    shutil.copytree(root / name, moved / name)
+shutil.copyfile(root / ".state-lock", moved / ".state-lock")
+with patch.object(server, "STATE_DIR", moved / "state"), patch.object(server, "STATE_FILE", moved / "state/state.json"):
+    update = next(row["id"] for row in server._snapshot_list("") if row["kind"] == "update" and row["id"] != key)
+    check(request()[2] == original_token, "copied root keeps identity")
+    prior_copy, later_copy = server.rollback_19(update, request()[2])
+    check(prior_copy.exists() and later_copy.exists(), "rollback after moving local")
+    (moved / ".state-lock").unlink()
+    with patch.object(state_store, "_inventory", side_effect=AssertionError("hashed on list")):
+        check(all(row.get("earlier") or row.get("damaged") for row in server._snapshot_list("")),
+              "list manifests only and flag earlier folder after secret loss")
+    server.STATE_FILE.unlink()
+    check(request({}, request()[2], "move", "recover")[0] == 200 and request()[1]["_op"] == "move"
+          and request()[1]["_rev"] > 100000000000000, "recover verified earlier snapshot after move")
+
+copies = state_store.recovery(file.parent)
+orphan = copies / "1-1234567890abcdef"
+orphan.mkdir()
+os.utime(orphan, (1, 1))
+foreign = copies / "2-1234567890abcdef"
+foreign.mkdir()
+(foreign / "manifest.json").write_text("{}")
+fresh = copies / "3-1234567890abcdef"
+fresh.mkdir()
+for i in range(29):
+    doc = state_store.snapshot_before_update(file.parent, base.split(".")[0], {}, real, kind="delete")
+    state_store.prune(file.parent, {doc})
+for i in range(4):
+    server.snapshot_before_update()
+rows = server._snapshot_list("")
+check(sum(r.get("kind") in ("update", "newer") for r in rows) == 3 and
+      sum(r.get("kind") in ("delete", "layout") for r in rows) == 25 and
+      any(r.get("kind") == "layout" for r in rows), "keep 3 updates and 25 operations including rare kinds")
+check(not orphan.exists() and fresh.exists() and foreign.exists() and
+      any(r["id"] == foreign.name and r.get("damaged") for r in rows), "name damaged copies and prune old orphans only")
+with patch.object(state_store, "COPY_BYTES", 1):
+    state_store.prune(file.parent, {doc})
+check(sum(r.get("kind") == "delete" for r in server._snapshot_list("")) == 1 and (copies / doc).exists(),
+      "byte cap keeps newest of kind")
+before = set(copies.iterdir())
+with patch.object(state_store.os, "fsync", side_effect=OSError(28, "no space")):
+    try:
+        server.snapshot_before_update()
+    except OSError:
+        check(set(copies.iterdir()) == before, "failed snapshot leaves no partial files")
 
 srv.shutdown()
 srv.server_close()
