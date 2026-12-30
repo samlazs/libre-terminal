@@ -131,6 +131,9 @@ listing = request(path="/api/state/snapshots")[1]
 check(any(item["id"] == key for item in listing), "snapshot is listed")
 layout = request(path="/api/state/snapshots/" + key)[1]
 check("private" not in layout and layout["groups"] == old["groups"], "preview is layout only")
+work = request(path="/api/state/snapshots/" + newer.name + "/work")[1]
+check(work.get("private") == new["private"] and work["groups"] == new["groups"] and
+      "addr" not in work.get("ui", {}), "newer copy offers both parts without consent")
 proposal = {**layout, "private": new["private"], "_rev": latest[1]["_rev"]}
 before = file.read_bytes()
 with patch.object(server, "atomic_write", interrupt):

@@ -87,6 +87,44 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
     assert(!l.dashboards["user:one"] && !l.ui.collapsed.rejected && l.ui.collapsed.sources, "reopen " + i);
     assert(t.writer.accepted()._rev === saved._rev, "unexpected write");
   }
+  const t = await page(), frame = Array.from(document.querySelectorAll("iframe")).at(-1);
+  const draft = JSON.parse(t.serializeState());
+  draft.ui.addr = true;
+  draft.dashboards["user:in19"] = {id:"user:in19", source:"user", name:"In 1.9", groups:[], tabs:[]};
+  draft.private.notes = {C:"from 1.9"};
+  const parsed = t.validateLayoutImport(JSON.stringify(draft));
+  assert(parsed.ok && t.validateLayoutImport(JSON.stringify(draft), true).ok && !("addr" in parsed.data.ui),
+         "draft import and consent");
+  async function preview(data, layouts, personal, replace=false) {
+    const applied = t.previewWork(data);
+    const doc = frame.contentDocument;
+    for (let i=0; i<500 && !doc.querySelector(".modal select"); i++) await new Promise(r => setTimeout(r, 10));
+    const box = doc.querySelector(".modal");
+    const ticks = box.querySelectorAll("input[type=checkbox]");
+    assert(ticks.length >= 2 && box.querySelector("select").value === "add", "one preview, add by default");
+    if (ticks[0].checked !== layouts) ticks[0].click();
+    if (ticks[1].checked !== personal) ticks[1].click();
+    if (replace) {
+      box.querySelector("select").value = "replace";
+      box.querySelector("select").dispatchEvent(new Event("change"));
+    }
+    box.querySelector(".danger").click();
+    assert(await applied, "preview commit");
+  }
+  await preview(parsed.data, true, true);
+  const newer = structuredClone(parsed.data);
+  newer.dashboards["user:in19"].name = "Earlier version";
+  newer.private.notes = {B:"from 2.0"};
+  await preview(newer, true, false);
+  let state = await read();
+  assert(state.dashboards["user:in19"].name === "In 1.9" && Object.values(state.dashboards).some(d =>
+    d.name && d.name.includes("Earlier version") && d.name.includes("copy")) && !state.private.notes.B, "keep both layouts");
+  await preview(newer, false, true);
+  state = await read();
+  assert(state.private.notes.B && state.private.notes.C && !state.ui.addr, "private only preserves newer notes and consent");
+  await preview(newer, true, false, true);
+  state = await read();
+  assert(state.dashboards["user:in19"].name === "Earlier version" && state.private.notes.C, "explicit replace layouts only");
   document.title = "passed";
 })().catch(e => { document.title = "failure " + e.message + " " + e.stack; });
 </script>"""

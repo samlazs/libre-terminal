@@ -464,8 +464,12 @@ def _snapshot_list(key):
     if not key:
         return [{k: doc[k] for k in ("id", "created", "rev", "kind", "earlier", "damaged") if k in doc}
                 for doc in state_store.snapshots(STATE_DIR, identity)]
-    obj = _open_copy(identity, key)
+    combined = key.endswith("/work")
+    obj = _open_copy(identity, key.removesuffix("/work"))
     layout = {k: obj[k] for k in (*LAYOUT_SHAPE, "uidrev") if k in obj}
+    if combined:
+        layout.update(v=4, private=migrate_state(obj)["private"])
+        layout.setdefault("dashboards", {})
     if "ui" in layout:
         layout["ui"] = {k: v for k, v in layout["ui"].items() if k in ("collapsed", "pngAttribution")}
     return layout
@@ -508,18 +512,20 @@ def _save_state(obj, headers):
         else:
             result = {**previous, **incoming, "private": {**previous["private"], **incoming["private"]}}
         result["_rev"] = rev + 1
-        if action not in ("save", "import", "private", "layout", "delete", "undo"):
+        if action not in ("save", "import", "private", "layout", "delete", "undo", "restore"):
             return 400, {"detail": "Unknown save action."}, base
-        if action in ("import", "layout"):
+        if action in ("import", "layout", "restore"):
             prior_ui = old.get("ui", {})
             supplied = incoming.get("ui", {})
-            if (incoming["private"] != previous["private"] or
+            if ((action != "restore" and incoming["private"] != previous["private"]) or
                     any(k in supplied and supplied[k] != prior_ui.get(k, default)
                         for k, default in (("addr", True), ("history", None)))):
                 return 400, {"detail": "Layout contains private changes."}, base
-            result["private"] = previous["private"]
-            result["ui"] = {**prior_ui, **{k: v for k, v in incoming.get("ui", {}).items()
-                                          if k in ("collapsed", "pngAttribution")}}
+            if action != "restore":
+                result["private"] = previous["private"]
+            portable = ("collapsed", "pngAttribution")
+            result["ui"] = {**{k: v for k, v in prior_ui.items() if k not in portable or action == "import"},
+                            **{k: v for k, v in supplied.items() if k in portable}}
             result["last"] = old.get("last")
             if action == "layout":
                 for key in LAYOUT_SHAPE:

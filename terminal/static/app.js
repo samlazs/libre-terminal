@@ -2538,7 +2538,8 @@
       if (p.checkpoints) delete p.checkpoints[id];
       if (p.watchlist === id) p.watchlist = p.watchlists[0].id;
       Object.keys(p.wlsel || {}).forEach(function (k) { if (p.wlsel[k] === id) delete p.wlsel[k]; });
-    } else T.pruneDesk(doc, id);
+    } else if (id.startsWith("user:")) T.pruneDesk(doc, id);
+    else delete doc.dashboards[id];
     if (!await writer.commit(doc, writer.version(), "delete")) {
       T.toast(T.stateWords.stale); return false;
     }
@@ -2715,6 +2716,17 @@
       }
     })(parsed, 0);
     if (bad) return { ok: false, error: bad };
+    var draft = !hasOwn(parsed, "format") && parsed.v === 4 && plainObj(parsed.dashboards) && hasOwn(parsed, "private");
+    if (draft) {
+      if (!validPrivate(parsed.private) || Object.keys(parsed).some(function (k) {
+        return !LAYOUT_KEYS.concat(["v", "_rev", "last", "private"]).includes(k);
+      })) return { ok: false, error: "Invalid draft." };
+      var parts = pickSections(parsed, LAYOUT_KEYS);
+      if (parts.ui) parts.ui = pickSections(parts.ui, ["collapsed", "pngAttribution"]);
+      var checked = T.validateLayoutImport(JSON.stringify(parts));
+      if (checked.ok) { checked.data.private = parsed.private; checked.draft = true; }
+      return checked;
+    }
     var backup = parsed.format === BACKUP_FORMAT, portable = parsed.format === LAYOUT_FORMAT;
     if (backup !== !!restorePrivate || (!backup && !portable && hasOwn(parsed, "format"))) {
       return { ok: false, error: "Choose a matching layout or private backup file." };
@@ -2821,7 +2833,7 @@
   }
   T.migrateCandidate = migrateCandidate;
 
-  function importPlan(target, incoming, both) {
+  function importPlan(target, incoming, both, adding) {
     var st = cloneVal(target), data = cloneVal(incoming), p = data.private, lines = [], clashes = 0;
     var current = T.migratePrivateState(st);
     function move(obj, key, to) {
@@ -2830,6 +2842,7 @@
     (p && p.watchlists || []).forEach(function (l) {
       var old = (current.watchlists || []).find(function (x) { return x.id === l.id; });
       if (!old) { lines.push(l.name + " · " + l.symbols.length); return; }
+      if (normJson(old) === normJson(l)) return;
       clashes++;
       var add = l.symbols.filter(function (s) { return !old.symbols.includes(s); });
       var remove = old.symbols.filter(function (s) { return !l.symbols.includes(s); });
@@ -2842,20 +2855,45 @@
     });
     Object.keys(data.dashboards || {}).forEach(function (id) {
       var d = data.dashboards[id], prior = st.dashboards[id];
-      lines.push((prior ? T.stateWords.replace : T.stateWords.add) + (d.name || id));
-      if (!prior || d.source !== "user") return;
-      clashes++;
-      if (!both) return;
+      if (adding && prior && normJson(prior) === normJson(d)) return;
+      lines.push((prior && !adding ? T.stateWords.replace : T.stateWords.add) + (d.name || id));
+      if (!prior || (!adding && d.source !== "user")) return;
+      if (!adding) clashes++;
+      if (!both && !adding) return;
+      if (d.source !== "user") {
+        var tpl = S.generated.find(function (x) { return x.id === id; });
+        if (!tpl) throw Error("missing template");
+        d = data.dashboards[id] = mergeDashboard(tpl, d);
+        d.source = "user";
+      }
+      d.name = (d.name || id) + T.stateWords.copy;
+      lines[lines.length - 1] = T.stateWords.add + d.name;
       d.id = "user:" + T.newStateId();
       ["dashboards", "groups"].concat(UID_PREFS).forEach(function (k) { move(data[k], id, d.id); });
       if (data.order) data.order = data.order.map(function (x) { return x === id ? d.id : x; });
+      Object.keys(p && p.wlsel || {}).forEach(function (k) {
+        if (k.startsWith(id + ":")) move(p.wlsel, k, d.id + k.slice(id.length));
+      });
     });
+    if (adding) {
+      function fill(target, source) {
+        Object.keys(source).forEach(function (k) {
+          if (!hasOwn(target, k)) target[k] = source[k];
+          else if (plainObj(target[k]) && plainObj(source[k])) fill(target[k], source[k]);
+        });
+      }
+      if (data.order) st.order = Array.from(new Set((st.order || []).concat(data.order)));
+      fill(st, pickSections(data, LAYOUT_KEYS));
+      data = p ? { private: p } : {};
+    }
     if (p) {
       var ids = new Set((current.watchlists || []).concat(p.watchlists || []).map(function (l) { return l.id; }));
       if ([p.watchlist].concat(Object.values(p.wlsel || {}), Object.keys(p.checkpoints || {})).some(function (id) {
         return id && !ids.has(id);
       })) throw Error("missing list");
-      lines.push(Object.keys(p).filter(function (k) { return k !== "v" && k !== "watchlists"; }).join(", "));
+      lines.push(Object.keys(p).filter(function (k) { return k !== "v" && k !== "watchlists"; }).map(function (k) {
+        return k === "notes" ? k + " (" + Object.keys(p[k]).join(", ") + ")" : k;
+      }).join(", "));
     } else {
       lines.push(Object.keys(data).filter(function (k) { return k !== "dashboards" && k !== "uidrev"; }).join(", "));
     }
@@ -2880,49 +2918,76 @@
     });
   }
   async function restoreLayout() {
-    var w = T.stateWords, url = "/api/state/snapshots";
+    var w = T.stateWords, url = "/api/state/snapshots", docs;
+    try { docs = await T.requestJSON(url); }
+    catch (e) { T.toast(w.unavailable, true); return; }
+    if (!docs.length) { T.toast(w.none); return; }
+    var damaged = docs.filter(function (d) { return d.damaged; }).map(function (d) { return d.id; });
+    var list = el("select", { class: "btn" }, docs.filter(function (d) { return !d.damaged; }).map(function (d) {
+      return el("option", { value: d.id }, d.created + " · " + d.kind + " · " + d.rev + (d.earlier ? " · " + w.earlier : ""));
+    }));
+    var box = el("div", null, [list]);
+    if (damaged.length) box.appendChild(el("div", null, w.damaged + " (" + damaged.length + ") " + damaged.join(", ")));
+    var id = await dialog(w.snapshots, box, w.preview, false, function () { return list.value; });
+    if (!id) return;
     try {
-      var docs = await T.requestJSON(url);
-      if (!docs.length) { T.toast(w.none); return; }
-      var list = el("select", { class: "btn" }, docs.map(function (d) {
-        return el("option", { value: d.id }, d.created + " · " + d.kind + " · " + d.rev);
-      }));
-      var id = await dialog(w.snapshots, list, w.preview, false, function () { return list.value; });
-      if (!id) return;
-      var data = T.validateLayoutImport(JSON.stringify(await T.requestJSON(url + "/" + id)));
-      if (!data.ok) throw Error();
-      await commitImport(data.data, "layout");
-    } catch (e) { T.toast(w.unmatched, true); }
+      var data = T.validateLayoutImport(JSON.stringify(await T.requestJSON(url + "/" + id + "/work")));
+      if (!data.ok) { T.toast(w.unmatched, true); return; }
+      await T.previewWork(data.data);
+    } catch (e) { T.toast(w.damaged + " (1) " + id, true); }
   }
+  T.previewWork = function (data) { return commitImport(data, "restore"); };
   async function commitImport(data, kind) {
     var w = T.stateWords;
     if (!await writer.flush() || writer.pending()) { T.toast(w.finish, true); return; }
     if (await writer.refresh() === false) { T.toast(w.stale, true); return; }
-    var tag = writer.version(), st = writer.accepted(), plan, incoming;
-    try {
-      incoming = kind === "private" ? data : migrateCandidate(data);
-      if (kind === "layout") {
-        var original = st;
-        st = cloneVal(st);
+    var tag = writer.version(), original = writer.accepted(), plan, action = kind, mixed = kind === "restore";
+    var box = el("div", { style: { maxHeight: "50vh", overflow: "auto", overflowWrap: "anywhere" } });
+    var layouts = el("input", { type: "checkbox", checked: true }), personal = el("input", { type: "checkbox" });
+    var mode = el("select", { class: "btn" }, [el("option", { value: "add" }, w.missing), el("option", { value: "replace" }, w.replaceAll)]);
+    if (mixed) {
+      box.appendChild(el("label", null, [layouts, w.layouts]));
+      box.appendChild(el("div", null, [mode]));
+      box.appendChild(el("label", null, [personal, w.personal]));
+    }
+    var both = el("input", { type: "checkbox", checked: true }), keep = el("label", null, [both, w.both]);
+    var details = el("div");
+    box.appendChild(details); box.appendChild(keep);
+    function build() {
+      var st = cloneVal(original), incoming = data;
+      if (mixed) {
+        if (!layouts.checked && !personal.checked) throw Error("empty selection");
+        action = !layouts.checked ? "private" : !personal.checked ? "layout" : "restore";
+        incoming = layouts.checked ? pickSections(data, LAYOUT_KEYS) : {};
+        if (personal.checked) incoming.private = data.private;
+      }
+      if (action !== "private") incoming = migrateCandidate(incoming);
+      var replacing = mixed && layouts.checked && mode.value === "replace";
+      if (replacing) {
         LAYOUT_KEYS.forEach(function (k) { if (k !== "ui") delete st[k]; });
         st.dashboards = {};
         delete st.ui.collapsed; delete st.ui.pngAttribution;
       }
-      plan = importPlan(st, incoming, false);
-      if (original) Object.keys(original.dashboards).forEach(function (k) {
+      plan = importPlan(st, incoming, both.checked, mixed && layouts.checked && !replacing);
+      if (replacing) plan.lines.unshift(w.replaceHint);
+      if (replacing) Object.keys(original.dashboards).forEach(function (k) {
         if (!incoming.dashboards[k]) plan.lines.push(T.stateWords.remove + (original.dashboards[k].name || k));
       });
-    } catch (e) { T.toast(w.unmatched, true); return; }
-    var box = el("div", { style: { maxHeight: "50vh", overflow: "auto", overflowWrap: "anywhere" } });
-    plan.lines.forEach(function (s) { box.appendChild(el("div", null, s)); });
-    var both = el("input", { type: "checkbox", checked: true });
-    if (plan.clashes) box.appendChild(el("label", null, [both, w.both]));
-    var action = kind === "layout" ? w.restore : kind === "private" ? w.private : w.layout;
-    if (!await dialog(action, box, w.apply, true, function () { return true; })) return;
-    if (plan.clashes && both.checked) plan = importPlan(st, incoming, true);
+    }
+    function show() {
+      mode.disabled = !layouts.checked;
+      details.textContent = ""; keep.hidden = true;
+      try { build(); } catch (e) { plan = null; details.textContent = w.unmatched; return; }
+      plan.lines.forEach(function (s) { details.appendChild(el("div", null, s)); });
+      keep.hidden = !plan.clashes;
+    }
+    mode.onchange = layouts.onchange = personal.onchange = both.onchange = show;
+    show();
+    var title = mixed ? w.choose : kind === "private" ? w.private : w.layout;
+    if (!await dialog(title, box, w.apply, true, function () { return !!plan; })) return;
     var block = T.modal(el("div", { class: "modal" }, w.saving), function () {});
     var ok;
-    try { ok = await writer.commit(plan.state, tag, kind); } finally { block.close(); }
+    try { ok = await writer.commit(plan.state, tag, action); } finally { block.close(); }
     if (ok) return true;
     if (await confirmBox(w.reviewAgain, w.again)) return commitImport(data, kind);
   }
@@ -2940,6 +3005,7 @@
         var res = T.validateLayoutImport(String(rd.result || ""), restorePrivate);
         if (!res.ok) { T.toast("Import failed: " + res.error, true); return; }
         var data = res.data;
+        if (res.draft) { T.previewWork(data); return; }
         if (!restorePrivate && data.private) {
           var personal = data.private;
           delete data.private;
