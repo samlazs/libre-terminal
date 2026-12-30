@@ -3,6 +3,7 @@
   "use strict";
   var words = T.stateWords = {
     undo: "Undo last deletion",
+    replace: "Replace ", add: "Add ",
     recover: "Restore the latest good copy", fresh: "Start fresh", kept: "Existing copies will be kept.",
     snapshots: "Restore a saved layout", none: "No saved copies yet.", preview: "Preview", remove: "Remove ",
     restore: "Replace this layout? Lists, reviews and privacy settings stay here. Some pins may lose their cards.",
@@ -64,7 +65,7 @@
   T.stateWriter = function (api) {
     var base, token, timer, active, dirty = false, attempt = 0, serial = 0, special, uncertain, paused, channel;
     var S = api.S, signal = api.status, owner;
-    function adopt(st) { api.adopt(st); owner = S.state; }
+    function adopt(st, sync) { api.adopt(st, sync); owner = S.state; }
     function stopTimer() { clearTimeout(timer); timer = null; }
     function status(key) {
       signal.textContent = words[key];
@@ -107,6 +108,7 @@
       Object.keys(x).forEach(function (k) { if (k[0] === "_" && k !== "_rev") delete x[k]; });
       T.migratePrivateState(x);
       x.ui = x.ui || {}; x.ui.collapsed = x.ui.collapsed || {};
+      if (x.ui.addr === undefined) x.ui.addr = true;
       return x;
     }
     async function reconcile(st, tag) {
@@ -123,7 +125,7 @@
       }
       base = copy(other); token = tag;
       result.state._rev = other._rev;
-      adopt(copy(result.state));
+      adopt(copy(result.state), true);
       schedule(0);
     }
     async function send(job, exit) {
@@ -199,11 +201,13 @@
         if (!r.ok || expected === tag || scope(expected) !== scope(tag)) return;
         var st = unpack(await r.json());
         if (dirty || active || token !== expected || document.querySelector(".modal")) return;
-        token = tag; base = copy(st); adopt(st);
+        token = tag; base = copy(st); adopt(st, true);
       } catch (e) { /* writes still require the original token */ }
     }
     function start(st, tag) {
       owner = S.state; token = tag; base = copy(unpack(st));
+      // Stable across saves and fresh starts. The revision and generation stay in the write token.
+      S.stateScope = scope(tag).split("-")[0] || null;
       if (tag && typeof BroadcastChannel === "function") {
         try {
           channel = new BroadcastChannel("terminal.state." + scope(tag));

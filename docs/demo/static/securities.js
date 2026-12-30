@@ -344,7 +344,7 @@
     mark.disabled = !symbols.length || skipped.length === symbols.length || !!issues.length || !unchanged();
     status.textContent = (!symbols.length || skipped.length === symbols.length) ? "Add U.S. SEC tickers to this list first." : issues.length ?
       "Incomplete SEC coverage. Review unchanged." : mark.disabled ? "List or saved state changed. Review unchanged." :
-      "Checked " + checked.size + " of " + symbols.length + " ? " + rows.length + " filings";
+      "Checked " + checked.size + " of " + symbols.length + " · " + rows.length + " filings";
   };
 
   /** Watchlist editor: pick, create, rename, delete lists; add and remove symbols. onDone(listId) when closed. */

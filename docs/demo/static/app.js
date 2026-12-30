@@ -158,7 +158,8 @@
     notice((detail || "Your saved layout could not be read.") + " The default layout is shown and nothing is saved in this window.");
     $("save-status").textContent = "Not saved (saved layout unreadable)";
   }
-  function adoptState(st) {
+  function adoptState(st, sync) {
+    var frame = sync && currentFrame();
     S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
     T.migratePrivateState(S.state);
     S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
@@ -166,6 +167,7 @@
     S.editEpoch = (S.editEpoch || 0) + 1;
     var at = S.cur ? [S.cur.id, S.tabId] : null;
     S.cur = null;
+    if (frame && openDashboard(frame.dash, frame.tab, true, null, frame, frame.refs, true)) return;
     if (at && openDashboard(at[0], at[1])) return;
     openDefault();
   }
@@ -174,6 +176,12 @@
     notice: notice, download: function (doc) { T.download("private-draft.json", JSON.stringify(doc), "application/json"); }
   });
   T.saveState = writer.mark;
+  T.addressHistory = function () { return !S.stateBroken && S.state.ui.addr === true; };
+  T.setAddressHistory = function (on) {
+    if (typeof on !== "boolean" || S.stateBroken || S.state.ui.addr === on) return;
+    S.state.ui.addr = on;
+    T.saveState();
+  };
   /** Chart PNG exports carry a small "Libre Terminal" footer unless turned off: a look preference (state.ui), never a layout edit. */
   T.pngAttribution = function () { return !(S.state.ui && S.state.ui.pngAttribution === false); };
   T.setPngAttribution = function (on) { S.state.ui = S.state.ui || {}; S.state.ui.pngAttribution = !!on; if (T.saveState) T.saveState(); };
@@ -1628,7 +1636,7 @@
   function groupRef(g) {
     return groupRefs.get(g) || T.entities.resolve(g.paramName, g.value);
   }
-  function pushOrigin() {
+  function currentFrame() {
     var tab = curTab();
     if (!tab) return;
     var groups = Object.create(null), refs = Object.create(null), starts = [], live = new Map(), label = S.cur.name + " › " + tab.name;
@@ -1642,7 +1650,12 @@
     S.cards.forEach(function (c) {
       if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams(), place: c.place && c.place() });
     });
-    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts, scroll: $("canvas-wrap").scrollTop });
+    return { dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts, scroll: $("canvas-wrap").scrollTop };
+  }
+  function pushOrigin() {
+    var frame = currentFrame();
+    if (!frame) return;
+    returns.push(frame);
     if (returns.length > 32) returns.shift();
     paintBack();
   }
@@ -1661,22 +1674,28 @@
       paintBack();
     };
   }
-  function openDashboard(id, tabId, preserveLast, picks, returning, refs) {
+  function openDashboard(id, tabId, preserveLast, picks, returning, refs, sync) {
     var d = findDashboard(id);
     if (!d) return false;
     if (!d.tabs.length) d.tabs.push({ id: "main", name: "Main", items: [] });
     if (d.renamed && hasOwn(d.renamed, tabId)) tabId = d.renamed[tabId];
     var target = d.tabs.find(function (t) { return t.id === tabId; });
-    if (returning && !target) return false;
+    if (returning && !target && !sync) return false;
     tabId = (target || d.tabs[0]).id;
     var changes = T.selection.changes(d.groups, picks || {});
     if (!returning && S.cur && (S.cur.id !== id || S.tabId !== tabId ||
         Array.from(changes.keys()).some(function (g) { return T.selection.entity(g.paramName); }))) pushOrigin();
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
+    // A refresh carries the view across, without replaying another pick or changing the saved groups.
+    if (sync) {
+      d = Object.assign({}, d, { groups: d.groups.map(function (g) {
+        return hasOwn(returning.groups, g.name) ? Object.assign({}, g, { value: returning.groups[g.name] }) : g;
+      }) });
+    }
     S.cur = d;
     changes.forEach(function (value, g) { g.value = value; started.delete(g); if (!returning || returning.starts.indexOf(g.name) < 0) rememberGroup(g); });
-    if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); forgetGroup(g); } });
+    if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); if (!sync) forgetGroup(g); } });
     d.groups.forEach(function (g) {
       if (refs && Object.prototype.hasOwnProperty.call(refs, g.name)) groupRefs.set(g, refs[g.name]);
       else if (changes.has(g)) groupRefs.delete(g);
@@ -1689,6 +1708,7 @@
     title.title = d.description || d.name;
     paintSidebar();
     openTab(tabId, preserveLast, true, returning && returning.live, returning && returning.scroll);
+    if (sync) return true;
     d.groups.forEach(function (g) {
       if (changes.has(g) || d.groups.some(function (o) { return o.syncFrom === g.name && !o.value; })) syncDependentGroups(g, picks);
     });
@@ -2809,11 +2829,11 @@
     }
     (p && p.watchlists || []).forEach(function (l) {
       var old = (current.watchlists || []).find(function (x) { return x.id === l.id; });
-      if (!old) { lines.push(l.name + " ? " + l.symbols.length); return; }
+      if (!old) { lines.push(l.name + " · " + l.symbols.length); return; }
       clashes++;
       var add = l.symbols.filter(function (s) { return !old.symbols.includes(s); });
       var remove = old.symbols.filter(function (s) { return !l.symbols.includes(s); });
-      lines.push(old.name + " ? " + l.name + " ? +" + add.length + " " + add.join(", ") + " ? ?" + remove.length + " " + remove.join(", "));
+      lines.push(old.name + " → " + l.name + " · +" + add.length + " " + add.join(", ") + " · −" + remove.length + " " + remove.join(", "));
       if (!both) return;
       var from = l.id; l.id = "l" + T.newStateId();
       if (p.watchlist === from) p.watchlist = l.id;
@@ -2822,7 +2842,7 @@
     });
     Object.keys(data.dashboards || {}).forEach(function (id) {
       var d = data.dashboards[id], prior = st.dashboards[id];
-      lines.push((prior ? "Replace " : "Add ") + (d.name || id));
+      lines.push((prior ? T.stateWords.replace : T.stateWords.add) + (d.name || id));
       if (!prior || d.source !== "user") return;
       clashes++;
       if (!both) return;
@@ -2865,7 +2885,7 @@
       var docs = await T.requestJSON(url);
       if (!docs.length) { T.toast(w.none); return; }
       var list = el("select", { class: "btn" }, docs.map(function (d) {
-        return el("option", { value: d.id }, d.created + " ? " + d.kind + " ? " + d.rev);
+        return el("option", { value: d.id }, d.created + " · " + d.kind + " · " + d.rev);
       }));
       var id = await dialog(w.snapshots, list, w.preview, false, function () { return list.value; });
       if (!id) return;
@@ -3660,8 +3680,7 @@
     fitSidebar();
     window.addEventListener("resize", T.debounce(fitSidebar, 150));
     try {
-      var resps = await Promise.all([T.request("/api/config"), T.request("/api/state"), T.request("/api/dashboards", { timeout: 60000 }),
-        T.request("/api/services", { timeout: 4000 }).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; })]);
+      var resps = await Promise.all([T.request("/api/config"), T.request("/api/state"), T.request("/api/dashboards", { timeout: 60000 })]);
       var cfgr = resps[0], sr = resps[1], gr = resps[2];
       var parsed = await Promise.all([
         cfgr.json(),
@@ -3723,7 +3742,7 @@
       S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
       if (!gr.ok) notice((gen && gen.detail) || "The built-in dashboards could not be loaded.");
       S.generated = gen.dashboards || [];
-      S.dashboardsShown = gr.ok && resps[3].dashboards && resps[3].dashboards.shown || "missing";
+      S.dashboardsShown = gr.ok && gr.headers.get("X-Dashboards") || "missing";
       S.layoutRev = S.dashboardsShown === "built" ? gen.layoutRev || "" : "";            // the release whose card ids these dashboards use (see applyUidMoves)
       S.concepts = gen.concepts || {};
       S.columns = gen.columns || {};

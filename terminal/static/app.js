@@ -2829,11 +2829,11 @@
     }
     (p && p.watchlists || []).forEach(function (l) {
       var old = (current.watchlists || []).find(function (x) { return x.id === l.id; });
-      if (!old) { lines.push(l.name + " ? " + l.symbols.length); return; }
+      if (!old) { lines.push(l.name + " · " + l.symbols.length); return; }
       clashes++;
       var add = l.symbols.filter(function (s) { return !old.symbols.includes(s); });
       var remove = old.symbols.filter(function (s) { return !l.symbols.includes(s); });
-      lines.push(old.name + " ? " + l.name + " ? +" + add.length + " " + add.join(", ") + " ? ?" + remove.length + " " + remove.join(", "));
+      lines.push(old.name + " → " + l.name + " · +" + add.length + " " + add.join(", ") + " · −" + remove.length + " " + remove.join(", "));
       if (!both) return;
       var from = l.id; l.id = "l" + T.newStateId();
       if (p.watchlist === from) p.watchlist = l.id;
@@ -2842,7 +2842,7 @@
     });
     Object.keys(data.dashboards || {}).forEach(function (id) {
       var d = data.dashboards[id], prior = st.dashboards[id];
-      lines.push((prior ? "Replace " : "Add ") + (d.name || id));
+      lines.push((prior ? T.stateWords.replace : T.stateWords.add) + (d.name || id));
       if (!prior || d.source !== "user") return;
       clashes++;
       if (!both) return;
@@ -2885,7 +2885,7 @@
       var docs = await T.requestJSON(url);
       if (!docs.length) { T.toast(w.none); return; }
       var list = el("select", { class: "btn" }, docs.map(function (d) {
-        return el("option", { value: d.id }, d.created + " ? " + d.kind + " ? " + d.rev);
+        return el("option", { value: d.id }, d.created + " · " + d.kind + " · " + d.rev);
       }));
       var id = await dialog(w.snapshots, list, w.preview, false, function () { return list.value; });
       if (!id) return;

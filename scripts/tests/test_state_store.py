@@ -68,21 +68,28 @@ daily = list(server._backups())
 check(request({}, request()[2], "new", "fresh")[0] == 200 and not request()[1].get("groups")
       and daily == server._backups(), "fresh start keeps recovery sources")
 
-for name in ("chart-drawings.json", "update-prefs.json", "api_keys.env"):
-    (file.parent / name).write_text("{}", encoding="utf-8")
-old = {**draft, "_rev": 11, "private": {"v": 1, "notes": {"ONE": "prior"}}}
+extras = ("chart-drawings.json", "update-prefs.json", "state.20260102.bak.json",
+          "state.corrupt-123456789.json", "chart-drawings.corrupt-20260102-030405.json")
+for name in (*extras, "api_keys.env", "unknown.json"):
+    (file.parent / name).write_bytes(json.dumps({"file": name}).encode())
+old = {**draft, "_rev": 11, "_generation": "fresh", "private": {"v": 1, "notes": {"ONE": "prior"}},
+       "dashboards": {"user:one": {"id": "user:one", "name": "One", "source": "user", "groups": [],
+                                  "tabs": [{"id": "t", "name": "Main", "items": []}]}}}
 file.write_text(json.dumps(old), encoding="utf-8")
 key = server.snapshot_before_update()
 old_bytes = file.read_bytes()
-new = {**old, "ui": {"addr": False}, "groups": {"two": {"Symbol": "B"}}, "private": {"v": 1, "notes": {"ONE": "newer"}}}
+new = {k: v for k, v in old.items() if k != "_generation"}
+new.update(ui={"addr": False}, groups={"two": {"Symbol": "B"}},
+           private={"v": 1, "notes": {"ONE": "newer"}, "watchlists": [{"id": "w", "name": "One", "symbols": ["XYZ"]}]})
 check(request(new, request()[2], "next")[0] == 200, "first bound save of old state")
 latest = request()
 prior, newer = server.rollback_19(key, latest[2])
 check((prior / "state/state.json").read_bytes() == old_bytes
       and (newer / "state/state.json").read_bytes() == file.read_bytes()
-      and all((folder / "state" / name).exists() for folder in (prior, newer)
-              for name in ("chart-drawings.json", "update-prefs.json"))
-      and not (prior / "state/api_keys.env").exists(), "rollback keeps matching data and newer work apart, excludes keys")
+      and all((folder / "state" / name).read_bytes() == (file.parent / name).read_bytes()
+              for folder in (prior, newer) for name in extras)
+      and not any((folder / "state" / name).exists() for folder in (prior, newer)
+                  for name in ("api_keys.env", "unknown.json")), "rollback keeps matching data and newer work apart, excludes keys")
 if "--tagged" in sys.argv:
     # CI can be shallow. Run this additional rehearsal in a checkout with release tags.
     import subprocess
@@ -101,7 +108,8 @@ assert obj == json.loads(sys.stdin.read()) and not notice
 assert server.validate_state(obj, stored=True) is None
 assert server.STATE_FILE.parent.parent.resolve() == server.Path(os.environ["TERMINAL_LOCAL_DIR"]).resolve()
 """
-    for root in (prior, newer, file.parent.parent):
+    assert latest[1]["_generation"] == "fresh" and latest[1]["_op"] == "next" and latest[1]["_savedRev"] == 12
+    for root in (file.parent.parent, prior, newer):
         raw = (root / "state/state.json").read_bytes()
         subprocess.run([sys.executable, "-B", "-c", reader], cwd=tag, input=raw, check=True,
                        env=dict(os.environ, TERMINAL_LOCAL_DIR=str(root.resolve())))
