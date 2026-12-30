@@ -150,4 +150,13 @@ for cap, debt, cash, sales in [(115.4, 9.536, 307.28, 21.045), (87, 0, 112.381, 
     check(amounts["ev_usd"] == ev*1e6/1e9 and amounts["ev_sales"] is None and amounts["ev_ebitda"] is None, "signed EV, NM ratios")
 check(V.multiple("ev_sales", 1e6, dict(debt=40294, cash=20935, revenue=331839).get) > 0, "MSFT control")
 
+
+
+# Boeing FY24, McDonald's FY25, Microsoft FY26 10-K.
+for income, equity in [(-11817, -3908), (8563, -1791), (-1, -10), (133749, 442387), (-1, 5)]:
+    r = C._ev_parts(dict(currency="USD", book_value=equity, price_to_book=2, return_on_equity=income/equity), "USD", {"USD": 1})
+    check(r["pb"] == (2 if equity > 0 else None) and r["roe"] == (income/equity if equity > 0 else None),
+          "book sign checked before bands")
+check(C._ev_parts(dict(currency="USD", return_on_equity=.25), "USD", {})["roe"] is None, "unknown equity")
+
 done("number_rules")

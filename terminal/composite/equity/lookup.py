@@ -280,7 +280,7 @@ def snapshot(symbol="AAPL", **_):
             e_ = C._ev_parts(m, ccy, C._usd_rates({ccy, m.get("currency")} - {None}))
         except C.CompositeError:
             e_ = C._ev_parts(dict(m, currency=None), ccy, {})
-        m = dict(m, enterprise_value=e_["ev_q"], enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"])
+        m = dict(m, enterprise_value=e_["ev_q"], enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"], return_on_equity=e_["roe"])
         bank = C.is_bank(p.get("industry_category"))
         lo, hi = q.get("year_low"), q.get("year_high")
         e_date, e_end = C._date_span(cal.get("earnings_date"))

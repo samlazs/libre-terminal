@@ -447,6 +447,17 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
     non-finite or outside its band is blank with a note naming `what` (the symbol)."""
     out = C._ev_figures(m, ccy, fx)
+    book, pb, roe = (C.num(m.get(k)) for k in ("book_value", "price_to_book", "return_on_equity"))
+    out["roe"] = roe
+    reason = None
+    if (book is not None and book <= 0) or (pb is not None and pb <= 0):
+        out["pb"] = out["roe"] = None
+        reason = "P/B and ROE left blank: book equity zero or negative"
+    elif roe is not None and (abs(roe) > 2 or (book is None and pb is None)):
+        out["roe"] = None
+        reason = "ROE left blank: book equity unverified or thin"
+    if reason:
+        out["note"] = ". ".join(filter(None, (out["note"], reason)))
     if out["note"]:
         C.note_blank(f"{what}: {out['note']}" if what else out["note"])
     ev = C.num(m.get("enterprise_value"))
@@ -609,7 +620,7 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
             "peg": peg(fpe, m.get("earnings_growth"), s),
             "ev_ebitda": e["ev_ebitda"], "ev_sales": e["ev_sales"], "pb": e["pb"],
             "gross_margin": m.get("gross_margin"), "ebitda_margin": m.get("ebitda_margin"), "op_margin": m.get("operating_margin"), "net_margin": m.get("profit_margin"),
-            "rev_growth": m.get("revenue_growth"), "eps_growth": m.get("earnings_growth"), "roe": m.get("return_on_equity"), "nd_ebitda": nd,
+            "rev_growth": m.get("revenue_growth"), "eps_growth": m.get("earnings_growth"), "roe": e["roe"], "nd_ebitda": nd,
             "div_yield": dy / 100 if dy is not None else None,                  # Yahoo now reports the dividend yield in percent
             "beta": m.get("beta"), "ret_1y": m.get("price_return_1y"), "_hl": s == sym,
             "note": e["note"],

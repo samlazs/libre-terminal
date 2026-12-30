@@ -153,6 +153,8 @@ def capital(bal, bal0):
 
 def thin(bal, bal0):
     """Average equity; nil where it is next to nothing beside the assets (AbbVie 2025: 27 of 135,000 million, a return of 15,367%)."""
+    if any(b.get("equity") is not None and b["equity"] <= 0 for b in (bal, bal0)):
+        return 0.0
     v, assets = mean(bal.get("equity"), bal0.get("equity")), mean(bal.get("assets"), bal0.get("assets"))
     return 0.0 if v is not None and assets and 0 < v < 0.01 * assets else v
 
