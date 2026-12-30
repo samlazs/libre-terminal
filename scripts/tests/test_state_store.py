@@ -33,6 +33,17 @@ with state_store.locked(file.parent.parent / "other" / "state", server._state_lo
     check(other != base.split(".")[0], "different data roots have different opaque profile identities")
 draft = {"v": 4, "uidrev": "1.9.2", "groups": {"one": {"Symbol": "A"}}}
 check(request({**draft, "_rev": 9}, base)[0] == 409, "reject stale revision against empty store")
+real = server.atomic_write
+
+
+def interrupt(path, *args, **kw):
+    if path == file:
+        raise OSError(28, "full")
+    real(path, *args, **kw)
+
+
+with patch.object(server, "atomic_write", interrupt):
+    check(request(draft, base)[0] == 503 and request() == (200, {}, base), "failed first save stays fresh")
 code, receipt, first = request(draft, base)
 check(code == 200 and receipt["rev"] == 1 and first != base, "bound save returns next token")
 check(request(draft, base)[0] == 409 and request()[1]["_op"] == "a", "lost reply identified on readback")
@@ -121,15 +132,6 @@ layout = request(path="/api/state/snapshots/" + key)[1]
 check("private" not in layout and layout["groups"] == old["groups"], "preview is layout only")
 proposal = {**layout, "private": new["private"], "_rev": latest[1]["_rev"]}
 before = file.read_bytes()
-real = server.atomic_write
-
-
-def interrupt(path, *args, **kw):
-    if path == file:
-        raise OSError(28, "full")
-    real(path, *args, **kw)
-
-
 with patch.object(server, "atomic_write", interrupt):
     check(request(proposal, latest[2], "apply", "layout")[0] == 503 and file.read_bytes() == before,
           "interrupted restore retains old live bytes")
@@ -154,6 +156,35 @@ for p in foreign + [owned]:
 server.local_paths.prune_local()
 server.prune_backups(keep=0)
 check(not owned.exists() and all(p.exists() for p in foreign), "pruning requires a recognized owned file")
+
+legacy = {**draft, "extra": float("nan"), "_rev": 5, "colsel": {"d:markets": {"c1": ["Price"]}},
+          "private": {"v": 1, "watchlist": "clear"}, "srcsel": {"gone": {}}, "ui": {"addr": False}}
+file.write_text(json.dumps(legacy))
+check(request({**draft, "_rev": 5, "private": {"v": 1}}, request()[2])[0] == 200
+      and b"NaN" not in file.read_bytes() and b"NaN" not in server._backups()[0].read_bytes(),
+      "non-finite values become null on save and daily backup")
+legacy["extra"] = "opaque"
+file.write_text(json.dumps(legacy))
+check(request({**draft, "_rev": 5, "private": {"v": 1}}, request()[2])[0] == 200
+      and request()[1]["extra"] == "opaque" and not ({"colsel", "srcsel"} & request()[1].keys())
+      and request()[1]["private"] == {"v": 1} and request()[1]["ui"]["addr"] is False,
+      "absent page fields stay cleared while opaque data and consent survive")
+bak = file.parent / "state.20990101.bak.json"
+bak.write_bytes(b'{"_rev":9,"dashboards":{},"x":Infinity,"y":-Infinity}')
+file.write_bytes(b"{")
+check(request()[1].get("_generation") and b"Infinity" not in file.read_bytes(), "old daily repair changes generation")
+file.unlink()
+bak.write_bytes(b'{"_rev":99999999999999,"dashboards":{},"x":NaN}')
+check(request({}, request()[2], "daily", "recover")[0] == 200 and request()[1]["x"] is None,
+      "missing file recovered from non-finite daily backup")
+mapped = OSError("mapped")
+mapped.winerror = 1224
+with patch.object(state_store, "replace", side_effect=[mapped, OSError("stop")]) as move:
+    try:
+        server.atomic_write(file, "{}")
+    except OSError:
+        pass
+    check(move.call_count == 2, "retry a mapped file on Windows")
 
 srv.shutdown()
 srv.server_close()

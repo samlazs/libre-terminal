@@ -51,7 +51,11 @@ def token(scope, path):
     if not path.exists():
         return scope + ".empty"
     raw = path.read_bytes()
-    epoch = json.loads(raw).get("_generation")
+    return revision(scope, raw, json.loads(raw))
+
+
+def revision(scope, raw, obj):
+    epoch = obj.get("_generation")
     if epoch:
         scope += "-" + hashlib.sha256(str(epoch).encode()).hexdigest()[:16]
     return scope + "." + hashlib.sha256(raw).hexdigest()
