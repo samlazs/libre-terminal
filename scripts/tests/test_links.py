@@ -82,11 +82,13 @@ finally:
     c._cache.clear()
 
 # ---- the go-to box uses the same CUSIP rule as terminal/bonds.py (no Node here: the JS is compared by its text and checked in the pane)
-js = (pathlib.Path(__file__).resolve().parents[2] / "terminal" / "static" / "app.js").read_text(encoding="utf-8")
+static = pathlib.Path(__file__).resolve().parents[2] / "terminal" / "static"
+js = (static / "goto.js").read_text(encoding="utf-8")
+shell = (static / "app.js").read_text(encoding="utf-8")
 body = js[js.index("function cusipOk(s)"):js.index("T.cusipOk = cusipOk;")]
 check("(10 - total % 10) % 10" in body and "if (i % 2) v *= 2" in body and "ch.charCodeAt(0) - 55" in body, "JS CUSIP rule: double every second digit, A = 10")
 check("T.entities.lookup(q)" in js, "go-to uses the typed resolver (FRED and CUSIP behavior checked in test_frontend)")
-check("paintJumps(box);" in js and '"/x/company_links?symbol="' in js, "Company group bar asks /x/company_links")
+check("paintJumps(box);" in shell and '"/x/company_links?symbol="' in js, "Company group bar asks /x/company_links")
 
 
 # review fix: an FFIEC outage hides the Bank link for 5 minutes, not a day

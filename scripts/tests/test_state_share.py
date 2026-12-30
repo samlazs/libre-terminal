@@ -248,7 +248,7 @@ CASES = r"""
     assert((await read()).dashboards["user:fresh"].name === "Rates desk" && a.$("#dash-title").textContent === "Rates desk" && !a.dialog(), "kept what was named");
   });
 """
-check(run(CASES) == "passed 19", "two windows share the saved work")
+check((got := run(CASES)) == "passed 19", f"two windows share the saved work (got {got})")
 check(SEEN == {"built"}, f"every save names the card set of its page ({SEEN})")
 print("CASE share")
 done("test_state_share")
