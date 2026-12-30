@@ -1606,9 +1606,11 @@ local_reqs = []
 http_client.run_chat(
     {"api": "openai", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:14b", "key": None, "provider": "ollama", "cloud": False},
     "SYS", [{"role": "user", "content": "hi"}], [], execute, lambda e, d: None, threading.Event(),
-    transport=httpx.MockTransport(lambda req: local_reqs.append(json.loads(req.content)) or httpx.Response(200, content=sse({"choices": [{"delta": {"content": "ok"}}]}, "[DONE]"))),
+    transport=httpx.MockTransport(lambda req: local_reqs.append(json.loads(req.content)) or httpx.Response(
+        200, json={"message": {"content": "ok"}, "done": True} if req.url.path == "/api/chat" else {"model_info": {"test.context_length": 8192}})),
 )
-check("stream_options" not in local_reqs[0], "local ollama endpoint omits stream_options")
+check(len(local_reqs) == 2 and "stream_options" not in local_reqs[-1] and local_reqs[-1]["options"]["num_ctx"] == 8192,
+      "local ollama endpoint omits stream_options and uses the available context")
 
 # Concurrent read-only tool calls; below the hard cap the history stays append-only (no step-based compaction)
 multi_reqs = []

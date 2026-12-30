@@ -631,12 +631,32 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
     thinking_seen = False
     tool_steps: list[tuple[int, int]] = []
     usage_total = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
+    notices = []
+
+    def notice(message):
+        if message not in notices:
+            notices.append(message)
+            emit("notice", {"message": message})
+
     try:
+        native = local and target.get("provider") == "ollama"
+        if native:
+            _check(cancel, deadline)
+            target["window"] = _ollama_window(client, target)
+            current = len(messages) - 1
+            if isinstance(system, str) and "Output & Tool Efficiency:" in system:
+                target["compact_system"] = (system.partition("Output & Tool Efficiency:")[0]
+                                            + "Use one line per figure: SYMBOL PERIOD field = amount and unit. "
+                                              "Prefer calc with vars referencing dataset columns. Ask before replacing work.")
         while True:
             _check(cancel, deadline)
             if not thinking_seen:       # editing earlier tool results would invalidate the thinking blocks after them
-                _clear_old_results(messages, tool_steps, steps + 1, anthropic)
-            if anthropic:
+                if _clear_old_results(messages, tool_steps, steps + 1, anthropic):
+                    notice("Older tool results were shortened to leave room for this answer.")
+            if native:
+                body = _local_request(target, messages, tools, current, notice)
+                res = _stream_ollama(client, target, body, emit, cancel, deadline, closers)
+            elif anthropic:
                 res = _stream_anthropic(client, target, sys_payload, _anthropic_cached_messages(messages),
                                         tools, emit, cancel, deadline, closers)
             elif responses:
@@ -728,8 +748,114 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
             pass
     text = final_text if final_text is not None else (texts[-1] if texts else "")
     out = {"text": text, "all_text": "\n\n".join(texts), "steps": steps, "stopped": stopped}
+    if stop_reason == "max_tokens":
+        notice("The model ran out of space before finishing its answer.")
+    if notices:
+        out["notices"] = notices
     if stop_reason and not stopped:
         out["stop_reason"] = stop_reason
     if any(usage_total.values()):
         out["usage"] = usage_total
     return out
+
+# Ollama's OpenAI compatibility endpoint does not set the model context window.
+def _ollama_window(client, target):
+    import httpx
+    root = target["base_url"].removesuffix("/v1")
+    try:
+        r = client.post(root + "/api/show", json={"model": target["model"]}, timeout=2)
+        info = r.json().get("model_info") if r.is_success else {}
+        sizes = [v for k, v in (info or {}).items() if k.endswith(".context_length") and type(v) is int and v > 0]
+        if sizes:
+            return min(16384, *sizes)
+    except (httpx.HTTPError, ValueError, AttributeError):
+        pass
+    return 4096
+
+
+def _local_request(target, messages, tools, current, notice):
+    """Budget each step, including schemas, arguments and replies. Reserve space for the template and generation.
+    Bytes are a conservative estimate, not a tokenizer. Never split a question or a tool call / answer pair."""
+    cap = target["window"]
+    predict = min(2048, cap // 8)
+    msgs = []
+    for m in messages:
+        msg = dict(m)
+        if msg.get("tool_calls"):
+            msg["tool_calls"] = [{"function": {"name": tc["function"]["name"],
+                                                "arguments": _parse_args(tc["function"]["arguments"]) or {}}}
+                                 for tc in msg["tool_calls"]]
+            msg["content"] = msg.get("content") or ""
+        if msg.get("role") == "tool":
+            msg["tool_name"] = next((c["function"]["name"] for x in messages for c in x.get("tool_calls", [])
+                                     if c["id"] == msg.get("tool_call_id")), "")
+            msg.pop("tool_call_id", None)
+        msgs.append(msg)
+    body = dict(model=target["model"], messages=msgs, stream=True, options={"num_ctx": cap, "num_predict": predict})
+    if tools:
+        body["tools"] = tools
+
+    def fits():
+        size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode())
+        return size + predict + 384 + 24 * len(msgs) <= cap
+
+    if fits():
+        return body
+    notice("The local model has limited space. The tool list or earlier context was shortened. Your question is unchanged.")
+    # Omit whole earlier exchanges first. The system and current user message stay.
+    if current > 1:
+        del msgs[1:current]
+    if fits():
+        return body
+    if target.get("compact_system"):
+        msgs[0] = {"role": "system", "content": target["compact_system"]}
+    body.pop("tools", None)
+    if not fits():
+        raise AIError("input", "This turn is too long for the local model. Ask a narrower question or select a larger context.")
+    by_name = {t["function"]["name"]: t for t in tools}
+    keep = []
+    for name in dict.fromkeys(["company_financials", "query_view", "calc", "data_read", "workspace_get", *by_name]):
+        if name not in by_name:
+            continue
+        spec = by_name[name]["function"]
+        small = {"type": "function", "function": {**spec, "description": spec["description"][:90]}}
+        body["tools"] = keep + [small]
+        if fits():
+            keep.append(small)
+    if keep:
+        body["tools"] = keep
+    else:
+        body.pop("tools", None)
+    return body
+
+
+def _stream_ollama(client, target, body, emit, cancel, deadline, closers):
+    root = target["base_url"].removesuffix("/v1")
+    text, calls, usage = [], [], {}
+    with client.stream("POST", root + "/api/chat", json=body) as r:
+        closers.append(r.close)
+        _raise_for(r)
+        for line in r.iter_lines():
+            _check(cancel, deadline)
+            if not line.strip():
+                continue
+            try:
+                chunk = json.loads(line)
+            except ValueError:
+                raise AIError("upstream", "The local server returned an unreadable answer.") from None
+            if chunk.get("error"):
+                raise AIError("upstream", "The local server could not finish the request.")
+            msg = chunk.get("message") or {}
+            if msg.get("content"):
+                text.append(msg["content"])
+                emit("text", {"delta": text[-1]})
+            for call in msg.get("tool_calls") or []:
+                f = call.get("function") or {}
+                calls.append({"id": f"local_{len(body['messages'])}_{len(calls)}", "name": f.get("name", ""),
+                              "arguments": json.dumps(f.get("arguments") or {})})
+            if chunk.get("done"):
+                usage.update(input_tokens=chunk.get("prompt_eval_count", 0), output_tokens=chunk.get("eval_count", 0))
+                if usage["input_tokens"] >= target["window"] - 1:
+                    raise AIError("input", "The local model filled its context. Ask a shorter question.")
+                return dict(text="".join(text), tool_calls=calls, finish=chunk.get("done_reason"), usage=usage)
+    raise AIError("upstream", "The local server stopped before the answer was complete.")
