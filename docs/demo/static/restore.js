@@ -288,7 +288,7 @@
           var op = T.newStateId();
           try {
             var sent = await T.putState({ method: "PUT", body: "{}", headers: {
-              "Content-Type": "application/json", "X-State-Action": kind, "X-State-Op": op, "X-State-Base": tag } }, T.toast);
+              "Content-Type": "application/json", "X-State-Action": kind, "X-State-Op": op, "X-State-Base": tag } }, T.toast, 30000);
             if (sent.response.ok && sent.answer.ok && sent.answer.op === op) { window.location.reload(); return; }
             T.toast(sent.answer.detail || T.stateWords.failed, true);
           } catch (e) { T.toast(T.stateWords.failed, true); }

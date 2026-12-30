@@ -165,6 +165,12 @@
     notice((detail || "Your saved layout could not be read.") + " The default layout is shown and nothing is saved in this window.");
     $("save-status").className = "unsaved"; $("save-status").textContent = T.stateWords.failed;
   }
+  /** At start, while another program holds the saved work: say so and wait. The page is not drawn without it. */
+  function heldAtStart(detail, blocked) {
+    if (S.recovery && S.recovery.textContent.indexOf(detail) === 0) return;
+    S.recovery = el("div", null, [detail, " ", blocked ? el("button", { class: "btn", type: "button", onclick: T.askNow }, T.stateWords.again) : null]);
+    paintStatus();
+  }
   var desk = T.workspace({
     S: S, keys: function () { return LAYOUT_KEYS; }, serialize: function () { return T.serializeState(); }, find: findDashboard, tab: curTab, clean: sanitizeChartPrefs,
     open: openDashboard, openTab: openTab, openDefault: openDefault, paintTitle: paintTitle, paintTabs: paintTabs, paintGroups: paintGroups,
@@ -3779,7 +3785,8 @@
     fitSidebar();
     window.addEventListener("resize", T.debounce(fitSidebar, 150));
     try {
-      var resps = await Promise.all([T.request("/api/config"), T.patient("/api/state", {}, T.toast), T.request("/api/dashboards", { timeout: 60000 })]);
+      var resps = await Promise.all([T.request("/api/config"), T.patient("/api/state", {}, heldAtStart, Infinity), T.request("/api/dashboards", { timeout: 60000 })]);
+      S.recovery = null;
       var cfgr = resps[0], sr = resps[1].response, gr = resps[2];
       var parsed = await Promise.all([
         cfgr.json(),
