@@ -78,7 +78,7 @@
 {"id": "S077", "q": "JPM UBPR", "first": "cmd:JPM UBPR", "opens": "d:banking/bank-lookup", "today": "yes"},
 {"id": "S078", "q": "SPY ETF", "first": "cmd:SPY ETF", "opens": "d:etfs/etf-profile", "today": "yes"},
 {"id": "S079", "q": "AMD RV", "first": "cmd:AMD RV", "opens": "d:eq-company/price-peers", "today": "yes"},
-{"id": "S080", "q": "gold etf", "first": "sym:GLD", "m9": "a page on gold ETFs", "why": "There is no page on gold ETFs. The largest one, SPDR Gold Shares, is what the words name; gold itself comes next.", "today": "no"},
+{"id": "S080", "q": "gold etf", "first": "sym:GLD", "m9": "a page on gold ETFs", "why": "There is no page on gold ETFs. The largest one, SPDR Gold Shares, is what the words name; other gold ETFs follow.", "today": "no"},
 {"id": "S081", "q": "corporate debt", "first": "tab:d:credit/corporate-debt", "opens": "d:credit/corporate-debt", "today": "yes"},
 {"id": "S082", "q": "oil news", "first": "card:d:energy/overview#x_news|crude", "opens": "d:energy/overview", "today": "yes"},
 {"id": "S083", "q": "WEI", "first": "cmd:WEI", "opens": "d:indices/world-indices", "today": "yes"},
