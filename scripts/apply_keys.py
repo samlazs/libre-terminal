@@ -17,7 +17,7 @@ Both the V5 and V4 environments read this same file.
 
 terminal/keys_api.py (the Keys page) uses the same writer, the same lock and the same
 list of changes a running data service does not use yet (local/run/keys.pending:
-key names, services and times, never a value).
+key names and services, never a value).
 """
 
 import contextlib
@@ -26,6 +26,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import sys
 import threading
@@ -42,6 +43,7 @@ STAMP = local_paths.RUN_DIR / "keys-applied.json"      # which version of api_ke
 PENDING = local_paths.RUN_DIR / "keys.pending"         # changes a running service does not use yet, as JSON (names only).
                                                        # Not *.json: `launcher.py stop` deletes those here, and a service
                                                        # that could not be stopped still runs with the old keys
+PENDING_UNDO = local_paths.RUN_DIR / "keys.pending.undo"  # that file before the save now running, to go back without disk space
 LOCK = local_paths.RUN_DIR / "keys.lock"
 # settings that only mean something next to a key: written with it, removed with it
 COMPANIONS = {"tradier_api_key": ["tradier_account_type"]}
@@ -54,22 +56,30 @@ STALE_TEMP_S = 60.0
 
 
 class KeysBusy(RuntimeError):
-    """Another process is saving keys right now."""
+    """Keys cannot be saved right now: another process saves them, or the lock file cannot be written."""
+
+
+ENV_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")       # one line with its end; nothing else ends a line
+
+
+def env_line(line: str):
+    """(name in lower case, value without quotes) of one line of a key file; None for a comment, a blank or other text."""
+    s = line.lstrip("\ufeff").strip()                    # tolerate a BOM added by some editors
+    if not s or s.startswith("#") or "=" not in s:
+        return None
+    k, v = s.split("=", 1)
+    return k.strip().lower(), v.strip().strip('"').strip("'")
+
+
+def env_values(text: str) -> dict:
+    """{name: value, or None for REMOVE} as the next start applies them: of a name listed twice the last line that is not
+    blank counts. The Keys page reads the file through this too."""
+    pairs = [env_line(line) for line in ENV_LINE.findall(text)]
+    return {k: None if v.upper() == "REMOVE" else v for k, v in filter(None, pairs) if v}
 
 
 def read_env(path: Path) -> dict:
-    out = {}
-    if not path.exists():
-        return out
-    for line in path.read_text(encoding="utf-8-sig").splitlines():      # -sig: tolerate a BOM added by some editors
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        v = v.strip().strip('"').strip("'")
-        if v:
-            out[k.strip().lower()] = None if v.upper() == "REMOVE" else v
-    return out
+    return env_values(path.read_bytes().decode("utf-8")) if path.exists() else {}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -77,6 +87,7 @@ def read_env(path: Path) -> dict:
 # ---------------------------------------------------------------------------------------------------------------
 _held = threading.RLock()
 _depth, _lock_fh = [0], [None]
+BUSY = "another window or program is saving keys right now; try again in a moment"
 
 
 def _os_lock(fh, on: bool) -> None:
@@ -92,12 +103,19 @@ def _os_lock(fh, on: bool) -> None:
 @contextlib.contextmanager
 def exclusive(timeout: float = 10.0):
     """One save at a time, across threads and processes (the system drops the lock of a process that died). KeysBusy
-    after `timeout` seconds."""
-    with _held:
+    after `timeout` seconds, or when there can be no lock."""
+    deadline = time.monotonic() + timeout
+    if not _held.acquire(timeout=timeout):
+        raise KeysBusy(BUSY)
+    try:
         if _depth[0] == 0:
-            LOCK.parent.mkdir(parents=True, exist_ok=True)
-            fh = open(LOCK, "a+b")  # noqa: SIM115  (held for the whole save)
-            deadline = time.monotonic() + timeout
+            try:
+                LOCK.parent.mkdir(parents=True, exist_ok=True)
+                fh = open(LOCK, "a+b")  # noqa: SIM115  (held for the whole save)
+            except OSError as e:
+                raise KeysBusy(f"nothing was changed: {LOCK.name} in {LOCK.parent.parent.name}/{LOCK.parent.name} cannot be written "
+                               f"({type(e).__name__}). Check that the disk has room and that the folder is not read-only, "
+                               "then try again") from None
             while True:
                 try:
                     _os_lock(fh, True)
@@ -105,7 +123,7 @@ def exclusive(timeout: float = 10.0):
                 except OSError:
                     if time.monotonic() >= deadline:
                         fh.close()
-                        raise KeysBusy("another window or program is saving keys right now; try again in a moment") from None
+                        raise KeysBusy(BUSY) from None
                     time.sleep(0.05)
             _lock_fh[0] = fh
         _depth[0] += 1
@@ -118,6 +136,8 @@ def exclusive(timeout: float = 10.0):
                 with contextlib.suppress(OSError):
                     _os_lock(fh, False)
                 fh.close()
+    finally:
+        _held.release()
 
 
 def write_atomic(path: Path, text: str, private: bool = True, tries: int = 10) -> None:
@@ -215,15 +235,42 @@ def services_for(key_id: str) -> list:
     return ([] if key_id in V4_ONLY else ["v5"]) + (["v4"] if v4_active() else [])
 
 
-def _started(service: str) -> tuple:
-    """(when its process was last started, in ns; its port) from the pid file the supervisor writes at every start, right
-    after it created the process; (0, None) when it does not run."""
+def _alive(pid) -> bool:
+    if not isinstance(pid, int) or isinstance(pid, bool) or not 0 < pid < 2**32:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
+        k.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+        k.CloseHandle.argtypes = (ctypes.c_void_p,)
+        handle = k.OpenProcess(0x1000, 0, pid)                 # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5                # ACCESS_DENIED: there, but not ours
+        code = ctypes.c_ulong()
+        k.GetExitCodeProcess(handle, ctypes.byref(code))
+        k.CloseHandle(handle)
+        return code.value == 259                               # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError as e:
+        return isinstance(e, PermissionError)
+
+
+def _running(service: str) -> tuple:
+    """(which start of the service runs, its port), or (None, None) when it does not. The supervisor names every start in
+    the pid file, right after it created the process. Only whether the name is the same counts, never which is later: the
+    clock can be set back. (A pid file of an older supervisor: its process and the file's date, compared the same way.)"""
     path = local_paths.RUN_DIR / f"{service}.json"
     try:
-        port = json.loads(path.read_text(encoding="utf-8")).get("port")
-        return path.stat().st_mtime_ns, port if isinstance(port, int) and not isinstance(port, bool) else None
+        d = json.loads(path.read_text(encoding="utf-8"))
+        if not _alive(d.get("child")):
+            return None, None
+        return f"{d['child']}-{d.get('start') or path.stat().st_mtime_ns}", d.get("port")
     except (OSError, ValueError, AttributeError):
-        return 0, None
+        return None, None
 
 
 def _answers(port) -> bool:
@@ -234,14 +281,14 @@ def _answers(port) -> bool:
         return False
 
 
-def _uses_change(entry: dict, started: int, answers) -> bool:
-    """True once the service runs in a process created after the change was on disk (it reads the keys when it starts, so
-    it has the new value) and answers. A request to restart, or a restart that failed, proves nothing."""
-    return bool(started and started != entry.get("was") and started > float(entry.get("at") or 0) * 1e9 and answers())
+def _uses_change(entry: dict, run, answers) -> bool:
+    """True once the service runs in another process than the one that ran when the change was on disk (it reads the keys
+    when it starts, so it has the new value) and answers. A request to restart, or one that failed, proves nothing."""
+    return bool(run and run != entry.get("was") and answers())
 
 
 def read_pending() -> dict:
-    """{key id: {service: {at, was, what}}} as saved."""
+    """{key id: {service: {was, what}}} as saved."""
     if _pending_mem[0] is not None:
         return json.loads(json.dumps(_pending_mem[0]))
     try:
@@ -265,7 +312,7 @@ def pending() -> dict:
     to use is forgotten for good."""
     saved = read_pending()
     left = {}
-    now = {s: _started(s) for s in ("v5", "v4")} if saved else {}
+    now = {s: _running(s) for s in ("v5", "v4")} if saved else {}
     up = functools.cache(lambda s: _answers(now[s][1]))    # each service is asked at most once
     for key, services in saved.items():
         rest = {s: e for s, e in services.items()
@@ -279,16 +326,49 @@ def pending() -> dict:
     return {k: {s: str(e.get("what") or "saved") for s, e in v.items()} for k, v in left.items()}
 
 
-def mark_pending(changes: dict) -> None:
+def mark_pending(changes: dict) -> list:
     """changes: {key id: 'saved' or 'cleared'}. Called inside exclusive(), before the write (a kill cannot lose it) and
-    again after it (only a service started after that has read the new file)."""
+    again after it (only a service started after that has surely read the new file). The services that must restart: one
+    that does not run reads the new keys when it starts, unless its old process is still there without its pid file."""
+    if not changes:
+        return []
     keys = read_pending()
-    now = time.time()
+    runs = {s: _running(s)[0] for s in ("v5", "v4")}
+    waits = set()
     for key, what in changes.items():
-        services = {s: {"at": now, "was": _started(s)[0], "what": what} for s in services_for(key)}
+        earlier, services = keys.pop(key, {}), {}
+        for s in services_for(key):
+            was = runs[s] or earlier.get(s, {}).get("was")
+            if runs[s] or _alive(int(str(was).split("-")[0]) if was else None):
+                services[s] = {"was": was, "what": what}
         if services:
             keys[key] = services
+            waits |= set(services)
     write_pending(keys)
+    return sorted(waits, reverse=True)
+
+
+def begin_pending(changes: dict) -> tuple:
+    """mark_pending() before a write that can still fail; undo_pending() with what this returns takes it back."""
+    state = (read_pending(), _pending_mem[0], PENDING.exists())
+    with contextlib.suppress(OSError):
+        PENDING_UNDO.unlink(missing_ok=True)
+        if state[2]:
+            shutil.copyfile(PENDING, PENDING_UNDO)
+    mark_pending(changes)
+    return state
+
+
+def undo_pending(state: tuple) -> None:
+    """The list as it was. Needs no room on the disk: a full one can be why the write failed."""
+    earlier, _pending_mem[0], existed = state
+    try:
+        if existed:
+            local_paths.replace_file(PENDING_UNDO, PENDING)
+        else:
+            PENDING.unlink(missing_ok=True)
+    except OSError:
+        write_pending(earlier)
 
 
 def changes_between(before: dict, after: dict) -> dict:
@@ -329,14 +409,13 @@ def _apply(env_file: Path, settings_path: Path, quiet: bool) -> int:
         before = json.loads(snapshot) if snapshot else {}
         before["credentials"] = before.get("credentials") or {}
         changes = changes_between(before["credentials"], settings["credentials"])
-        earlier = read_pending()
-        mark_pending(changes)
+        undo = begin_pending(changes)
         try:
             if any(before["credentials"].get(k) for k in changes):       # adding a key loses nothing: no backup
                 _backup(settings_path, before, removed)
             write_atomic(settings_path, json.dumps(settings, indent=4))
         except OSError as e:
-            write_pending(earlier)
+            undo_pending(undo)
             print(f"Keys NOT applied: {settings_path.name} cannot be written ({type(e).__name__}). It is left as it was.")
             return 2
         mark_pending(changes)

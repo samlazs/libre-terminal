@@ -17,6 +17,7 @@ Two layers:
 
 from __future__ import annotations
 
+import functools
 import html
 import json
 import os
@@ -54,7 +55,7 @@ _NOSTR = re.compile(r"(?i)ncryptsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{100,}|nse
 
 _known: list = []
 _known_at = [0.0]
-_seen_files = [0.0, None]           # when the two key files were last looked at, and their (time, size) then
+_seen_files = [None]                # what the two key files looked like (time, size, file number) when they were read
 _lock = threading.Lock()
 _registered: set = set()            # register_secret(): checked on every call, outside the 5-minute cache
 _registered_snap = [()]             # the same, longest first (a tuple replaced whole: read without the lock)
@@ -88,22 +89,18 @@ def _files_sig() -> tuple:
     for find in (lambda: __import__("local_paths").KEYS_FILE, lambda: Path.home() / ".openbb_platform" / "user_settings.json"):
         try:
             st = os.stat(find())
-            out.append((st.st_mtime_ns, st.st_size))
+            out.append((st.st_mtime_ns, st.st_size, st.st_ino))
         except Exception:  # noqa: BLE001  (no such file, no home folder)
             out.append(None)
     return tuple(out)
 
 
 def _key_values() -> tuple:
-    """Literal key values configured on this computer (refreshed every 5 minutes; never returned to callers)."""
-    now = time.time()
-    if _known_at[0] and now - _seen_files[0] >= 5:      # a key saved by another process counts within seconds
-        _seen_files[0], sig = now, _files_sig()
-        if sig != _seen_files[1]:
-            _known_at[0] = 0.0
-    if now - _known_at[0] < 300:
+    """Literal key values configured on this computer (never returned to callers). Read again every 5 minutes, and at once
+    when a key file changed: a running service uses a replaced key on its next request."""
+    now, sig = time.time(), _files_sig()
+    if now - _known_at[0] < 300 and sig == _seen_files[0]:
         return tuple(_known)                # a copy: another thread may refresh the list meanwhile
-    _seen_files[:] = [now, _files_sig()]
     vals = set()
     try:
         import local_paths  # noqa: PLC0415  (terminal/ is on sys.path for every caller)
@@ -112,21 +109,25 @@ def _key_values() -> tuple:
         env_file = None
     try:
         if env_file and Path(env_file).exists():
-            for line in Path(env_file).read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            for line in Path(env_file).read_text(encoding="utf-8-sig", errors="replace").split("\n"):
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     v = line.split("=", 1)[1].strip().strip('"').strip("'")
                     if len(v) >= 8:
                         vals.add(v)
     except OSError:
-        pass
+        sig = None                          # being replaced right now: look again next time
     try:
         p = Path.home() / ".openbb_platform" / "user_settings.json"
         creds = json.loads(p.read_text(encoding="utf-8-sig")).get("credentials", {}) or {}
         for v in creds.values():
             if isinstance(v, str) and len(v) >= 8:
                 vals.add(v)
-    except (OSError, ValueError, AttributeError):
+    except FileNotFoundError:
+        pass
+    except OSError:
+        sig = None
+    except (ValueError, AttributeError):
         pass
     for k, v in os.environ.items():
         if v and len(v) >= 12 and re.search(r"(?i)(api_?key|token|secret|password)", k):
@@ -141,24 +142,39 @@ def _key_values() -> tuple:
             _registered.update(gone)
             _registered_snap[0] = tuple(sorted(_registered, key=len, reverse=True))
         _known[:] = sorted(vals, key=len, reverse=True)
-        _known_at[0] = now
+        _known_at[0], _seen_files[0] = now, sig
         return tuple(_known)
+
+
+_PERCENT = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+@functools.lru_cache(maxsize=4096)
+def _encoded(value: str):
+    """Finds the value with any of its characters written as %XX, in either case, once or twice encoded."""
+    return re.compile("".join(f"(?:{re.escape(c)}|(?i:{''.join(f'%(?:25)?{b:02x}' for b in c.encode('utf-8', 'surrogatepass'))}))" for c in value))
 
 
 def redact(text) -> str:
     """The text with every secret replaced by REDACTED. Accepts any object (str() is applied)."""
-    if text is None:
-        return text
+    return _redact(text, _key_values() + _registered_snap[0]) if text is not None else None
+
+
+def _redact(text, secrets: tuple) -> str:
     s = text if isinstance(text, str) else str(text)
     if not s:
         return s
     # whole values first: the pair pattern stops at the first , ; or } and would leave the rest of a key that has one
-    for v in _key_values():
+    for v in secrets:
         if v in s:
             s = s.replace(v, MASK)
-    for v in _registered_snap[0]:
-        if v in s:
-            s = s.replace(v, MASK)
+    if _PERCENT.search(s):
+        def decoded(m):
+            word = m.group()
+            for v in secrets if _PERCENT.search(word) else ():
+                word = _encoded(v).sub(MASK, word)
+            return word
+        s = re.sub(r"\S+", decoded, s)
     s = _PAIR.sub(lambda m: m.group(1) + MASK, s)
     s = _BEARER.sub(lambda m: m.group(1) + " " + MASK, s)
     return _NOSTR.sub(MASK, s)
@@ -166,13 +182,17 @@ def redact(text) -> str:
 
 def redact_obj(obj):
     """Redact every string inside a JSON-like structure (dicts, lists, tuples)."""
-    if isinstance(obj, str):
-        return redact(obj)
-    if isinstance(obj, dict):
-        return {k: redact_obj(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [redact_obj(v) for v in obj]
-    return obj
+    secrets = _key_values() + _registered_snap[0]          # the key files are looked at once, not for every string
+
+    def walk(o):
+        if isinstance(o, str):
+            return _redact(o, secrets)
+        if isinstance(o, dict):
+            return {k: walk(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [walk(v) for v in o]
+        return o
+    return walk(obj)
 
 
 def contains_secret(text) -> bool:

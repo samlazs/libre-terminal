@@ -10,20 +10,25 @@ until that service runs in a process started after the change (apply_keys.pendin
 
 One POST does one thing: {"updates"/"ai_updates"} saves or clears, {"test": {"name", "value"}} asks the provider once
 whether it accepts a key (nothing is written; provider text is never shown or logged), {"remove_copies": {"name",
-"ids"}} takes a key out of older copies of the two files, which Clear only lists. key_table() says which card needs
-which key.
+"ids"}} takes a key out of older copies of the two files, which Clear only lists: the value written under its name, and
+its exact value where it stands alone, never a part of something else. key_table() says which card needs which key, for the
+page and for scripts/build_dashboards.py.
+
+OpenBB also takes a key from an environment variable (or ~/.openbb_platform/.env) when the files have none. Such a key is
+shown as in use, with where it comes from, and Clear says that it stays (`still_active`).
 
 AI provider keys (OpenRouter, Groq, ...) never go to api_keys.env or user_settings.json: they live in
 local/ai/keys.sealed, sealed to this Windows account with DPAPI (an owner-only file elsewhere), and are read on use.
 
 No answer ever carries a secret: only whether a key is set and, for keys of 8 characters or more, its last 4.
 Every saved or loaded secret is registered with redact at once. The endpoint answers this page only (strict same
-origin, TERMINAL_EXTRA_ORIGINS never counts), refuses HEAD/OPTIONS, bodies over 16 KiB and non-JSON posts, and every
+origin, a POST must name it, TERMINAL_EXTRA_ORIGINS never counts), refuses a header sent twice, HEAD/OPTIONS, bodies over 16 KiB and non-JSON posts, and every
 answer is Cache-Control: no-store. terminal/server.py calls handle_request(). Standard library only.
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.util
 import json
@@ -65,6 +70,14 @@ AI_PROVIDERS = {
     "deepseek": "DeepSeek",
     "custom": "Custom (" + "Open" + "AI-compatible)",
 }
+
+# The shortest key Save accepts, so that a word or half a key is not taken for one. Documented: FRED (32 letters and
+# digits), BLS (32 in every example), Congress.gov (api.data.gov: 40). EIA gives out 40 today, older accounts have 32. The
+# others are the length of the keys these providers give out; where it is not known, 16 is asked for (Trading Economics:
+# its own guest:guest).
+SHORTEST = {"FRED_API_KEY": 32, "BLS_API_KEY": 32, "EIA_API_KEY": 32, "CONGRESS_GOV_API_KEY": 40, "FMP_API_KEY": 32, "POLYGON_API_KEY": 32,
+            "TIINGO_TOKEN": 40, "TRADIER_API_KEY": 28, "TRADINGECONOMICS_API_KEY": 11}
+SHORTEST_OTHER = 16
 
 # What needs which key: one table for the page (GET /api/keys, "needs"). A card needs the key when its provider is listed
 # and its route matches `required` (* = any text), or when it is a terminal view named in `views`. Everything else of that
@@ -143,10 +156,18 @@ def _loopback_host(host: str) -> bool:
     return name in LOOPBACK
 
 
-def is_strict_same_origin(headers, host: str | None) -> bool:
+def _sent_twice(headers) -> bool:
+    """A header that decides about the request is there more than once: which one counts would be a guess."""
+    names = [str(k).lower() for k in headers or ()]        # http.client repeats the name of a repeated header
+    return any(names.count(n) > 1 for n in ("host", "origin", "sec-fetch-site", "content-type", "content-length", "transfer-encoding"))
+
+
+def is_strict_same_origin(headers, host: str | None, must_name: bool = False) -> bool:
     """Only this page, addressed to this computer: a loopback Host (the request's, which must agree with the headers),
-    no cross-site or same-site Sec-Fetch-Site, and an Origin, if any, equal to http://<host>. TERMINAL_EXTRA_ORIGINS is
-    never consulted."""
+    no cross-site or same-site Sec-Fetch-Site, and an Origin equal to http://<host>. A browser leaves the Origin out when
+    it only reads; `must_name` refuses that. TERMINAL_EXTRA_ORIGINS is never consulted."""
+    if _sent_twice(headers):
+        return False
     hdr_host = _hget(headers, "Host")
     host = (host if host else hdr_host) or ""
     if not isinstance(host, str) or not _loopback_host(host):
@@ -158,7 +179,7 @@ def is_strict_same_origin(headers, host: str | None) -> bool:
         return False
     origin = _hget(headers, "Origin")
     if origin is None:
-        return True
+        return not must_name
     return str(origin).strip().lower() == f"http://{host.strip().lower()}"
 
 
@@ -281,6 +302,10 @@ def _trim(value: str, sentence: bool = False) -> str:
     return v.rstrip(".,;:").strip(_EDGE) if sentence else v
 
 
+def _shortest(name: str) -> int:
+    return SHORTEST.get(name, SHORTEST_OTHER)
+
+
 def _check_value(name: str, val) -> str:
     """The trimmed value of one data key ('' to clear it), or ValueError (safe to show: it never holds the value)."""
     if val is None:
@@ -301,6 +326,8 @@ def _check_value(name: str, val) -> str:
             raise ValueError(f"{name}: not a valid key (up to {MAX_VALUE} plain letters, digits and signs, no quotes around it)")
         if v.upper() == "REMOVE":
             raise ValueError(f"{name}: send an empty value to remove a key")
+        if len(v) < _shortest(name):
+            raise ValueError(f"{name}: too short; this key has at least {_shortest(name)} characters. Check that all of it was copied")
     elif val:                                               # only "" and null clear a key
         raise ValueError(f"{name}: there is no key in this value")
     return v
@@ -323,24 +350,13 @@ def _validate_updates(updates) -> dict:
 # ---------------------------------------------------------------------------------------------------------------
 # api_keys.env and user_settings.json
 # ---------------------------------------------------------------------------------------------------------------
-_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
-
-
 def _default_settings() -> Path:
     return Path.home() / ".openbb_platform" / "user_settings.json"
 
 
 def _env_values(text: str) -> dict:
-    """NAME -> value of the lines of an env file (blank values included, quotes stripped)."""
-    out = {}
-    for line in text.lstrip("\ufeff").splitlines():
-        s = line.strip()
-        if not s or s.startswith("#") or "=" not in s:
-            continue
-        k, v = s.split("=", 1)
-        v = v.strip().strip('"').strip("'")
-        out[k.strip().upper()] = "" if v.upper() == "REMOVE" else v
-    return out
+    """NAME -> value of an env file as the next start applies it ('' for REMOVE)."""
+    return {k.upper(): v or "" for k, v in _apply_keys().env_values(text).items()}
 
 
 def _read_env(env_file: Path) -> dict:
@@ -348,6 +364,36 @@ def _read_env(env_file: Path) -> dict:
         return _env_values(env_file.read_text(encoding="utf-8", errors="replace"))
     except FileNotFoundError:
         return {}
+
+
+_DOTENV = re.compile(r"""\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:'([^']*)'|"([^"]*)"|(.*))""")
+
+
+def _environment() -> dict:
+    """{key id: (value, where it comes from)} of the keys OpenBB finds outside the two files: environment variables, else
+    its own ~/.openbb_platform/.env. It uses one when user_settings.json has no value for that key."""
+    ids, out = {m["id"] for m in allowlist()}, {}
+    path = _default_settings().with_name(".env")
+    try:
+        for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            m = _DOTENV.match(line)
+            if m and m.group(1).lower() in ids:
+                v = m.group(2) or m.group(3) or re.split(r"(?:^|\s)#", m.group(4) or "", maxsplit=1)[0].strip()
+                out[m.group(1).lower()] = (v, f"the file ~/{path.parent.name}/{path.name}")
+    except OSError:
+        pass
+    for k, v in os.environ.items():
+        if k.lower() in ids:
+            out[k.lower()] = (v, f"the environment variable {k}")
+    out = {k: v for k, v in out.items() if v[0].strip()}
+    for v, _ in out.values():
+        redact.register_secret(v)
+    return out
+
+
+def environment_ids() -> set:
+    """The keys that are set outside the two files, for the dashboard builder."""
+    return set(_environment())
 
 
 def _read_settings(settings_path: Path):
@@ -376,20 +422,19 @@ def _creds(settings_path: Path) -> dict:
 
 
 def _rewrite_env(text: str, changes: dict) -> str:
-    """The env file text with each NAME in changes set to its value ('' -> `NAME=`), in place; missing names appended.
-    Every other line keeps its bytes. The name counts in any case, as apply_keys.read_env() reads it."""
-    lines = _LINE.findall(text)
+    """The env file text with each NAME in changes set to its value ('' -> `NAME=`), in place; missing names appended. A
+    name that was listed more than once is left once. Every other line keeps its bytes."""
+    ak = _apply_keys()
+    lines = ak.ENV_LINE.findall(text)
     done = set()
     for i, line in enumerate(lines):
-        body = line.rstrip("\r\n")
-        bom = "\ufeff" if i == 0 and body.startswith("\ufeff") else ""
-        s = body[len(bom):].strip()
-        if not s or s.startswith("#") or "=" not in s:
-            continue
-        name = s.split("=", 1)[0].strip().upper()
+        name = (ak.env_line(line) or ("",))[0].upper()
         if name in changes:
-            lines[i] = f"{bom}{name}={changes[name]}{line[len(body):]}"
+            body = line.rstrip("\r\n")
+            bom = "\ufeff" if i == 0 and body.startswith("\ufeff") else ""
+            lines[i] = "" if name in done else f"{bom}{name}={changes[name]}{line[len(body):]}"
             done.add(name)
+    lines = [ln for ln in lines if ln]
     nl = "\r\n" if "\r\n" in text else "\n"
     if lines and not lines[-1].endswith(("\r", "\n")):
         lines[-1] += nl
@@ -398,22 +443,45 @@ def _rewrite_env(text: str, changes: dict) -> str:
 
 def _key_rows(env_file: Path, settings_path: Path, copies: list, pending: dict) -> list:
     ak = _apply_keys()
-    env, creds = _read_env(env_file), _creds(settings_path)
+    env, creds, outside = _read_env(env_file), _creds(settings_path), _environment()
     rows = []
     for m in allowlist():
-        in_settings = creds.get(m["id"]) if isinstance(creds.get(m["id"]), str) else ""
-        val = env.get(m["env_name"]) or in_settings or ""
+        val, source, where = _in_use(m["env_name"], env, creds, outside)
         row = {k: m[k] for k in ("id", "env_name", "label", "description", "signup_url", "tier", "is_secret")}
         waits = sorted(pending.get(m["id"], {}), reverse=True)
-        source = "terminal" if env.get(m["env_name"]) else "openbb" if in_settings else \
-            "environment" if os.environ.get(m["env_name"]) else "none"
         row.update(configured=bool(val), last4=_mask(val) if m["is_secret"] else "", needs_restart=bool(waits),
-                   restart_services=waits, source=source, testable=m["env_name"] in TEST_URLS,
-                   services=ak.services_for(m["id"]), copies=sum(m["id"] in c["keys"] for c in copies))
+                   restart_services=waits, source=source, source_text=where, in_environment=m["id"] in outside,
+                   testable=m["env_name"] in TEST_URLS, services=ak.services_for(m["id"]),
+                   copies=sum(m["id"] in c["keys"] for c in copies))
         if not m["is_secret"]:
             row["value"] = val if val in NON_SECRET.get(m["env_name"], ()) else ""
         rows.append(row)
     return rows
+
+
+def _in_use(name: str, env: dict, creds: dict, outside: dict) -> tuple:
+    """(value, source, where it comes from in words) of the key in use: the key file, OpenBB's own settings, else what is
+    set outside both."""
+    in_settings = creds.get(name.lower())
+    if env.get(name):
+        return env[name], "terminal", "local/api_keys.env"
+    if isinstance(in_settings, str) and in_settings:
+        return in_settings, "openbb", "OpenBB's own settings, ~/.openbb_platform/user_settings.json"
+    if name.lower() in outside:
+        return outside[name.lower()][0].strip(), "environment", outside[name.lower()][1]
+    return "", "none", ""
+
+
+def _still_active(updates: dict) -> list:
+    """The keys of a Clear that go on being used, because they are also set where Clear cannot remove them."""
+    outside, out = _environment(), []
+    for m in allowlist():
+        if m["env_name"] in updates and not updates[m["env_name"]] and m["id"] in outside:
+            where, label = outside[m["id"]][1], re.sub(r"\s*\(.*\)$", "", m["label"])
+            out.append({"id": m["id"], "env_name": m["env_name"], "label": label, "source_text": where, "message":
+                        f"{label} is still in use: the key is also in {where}, which Clear cannot change. It stays active until you "
+                        "remove it there and start the terminal again."})
+    return out
 
 
 def key_table() -> list:
@@ -455,10 +523,13 @@ def clear_restart_needed() -> None:
 
 
 def _remember_gone(name: str, *values) -> None:
+    """Values that were replaced or cleared: secret from now on, and looked for in copies. One too short to be a key could be
+    any word, so copies are only searched for it by the name of its key."""
     for v in values:
         if isinstance(v, str) and v:
             redact.register_secret(v)
-            _gone.setdefault(name.lower(), set()).add(v)
+            if len(v) >= max(SHORTEST_OTHER, _shortest(name)):
+                _gone.setdefault(name.lower(), set()).add(v)
 
 
 def save_keys(updates: dict, env_file: Path | None = None, settings_path: Path | None = None) -> dict:
@@ -487,6 +558,10 @@ def save_keys(updates: dict, env_file: Path | None = None, settings_path: Path |
             raise RuntimeError(f"{env_file.name} cannot be read as UTF-8 text ({type(e).__name__}); it is left as it is. "
                                "Save it again as UTF-8, then try again") from None
         old = _env_values(text) if existed else {}
+        listed: dict = {}                                   # every value in the file, also of a name listed twice
+        for name, v in filter(None, map(ak.env_line, ak.ENV_LINE.findall(text) if existed else ())):
+            if v and v.upper() != "REMOVE":
+                listed.setdefault(name.upper(), set()).add(v)
         # edits made in the file by hand and not applied yet stay due at the next start: only then is no stamp written
         up_to_date = not existed or _stamped(ak, env_file)
         new_text = _rewrite_env(text, changes)
@@ -500,17 +575,16 @@ def save_keys(updates: dict, env_file: Path | None = None, settings_path: Path |
                         merge_in[d] = dv
         settings, _written, _removed = ak.merge(settings, merge_in)
         marks = ak.changes_between(creds_before, settings["credentials"])
-        changed = sorted({n for n, v in changes.items() if old.get(n, "") != v} | {k.upper() for k in marks})
+        changed = sorted({n for n, v in changes.items() if old.get(n, "") != v or listed.get(n, set()) - {v}} | {k.upper() for k in marks})
         cleared = [n for n in changed if not changes.get(n, "x")]
+        services: list = []
         if changed:
             for n in changed:
                 now_v = settings["credentials"].get(n.lower())
                 if n not in NON_SECRET:
-                    _remember_gone(n, *(v for v in (old.get(n), creds_before.get(n.lower())) if v != now_v))
-            earlier = ak.read_pending()
+                    _remember_gone(n, *(v for v in (*listed.get(n, ()), creds_before.get(n.lower())) if v != now_v))
+            undo = ak.begin_pending(marks)
             try:
-                if marks:
-                    ak.mark_pending(marks)
                 if cleared and marks:
                     # if this is killed before the settings are written, REMOVE makes the next start finish it
                     ak.write_atomic(env_file, _rewrite_env(text, {n: v or "REMOVE" for n, v in changes.items()}))
@@ -519,10 +593,9 @@ def save_keys(updates: dict, env_file: Path | None = None, settings_path: Path |
                 if marks or snapshot is None:
                     ak.write_atomic(settings_path, json.dumps(settings, indent=4))
             except OSError as e:
-                ak.write_pending(earlier)
+                ak.undo_pending(undo)
                 raise RuntimeError(_undo_env(ak, env_file, text if existed else None, type(e).__name__)) from None
-            if marks:
-                ak.mark_pending(marks)
+            services = ak.mark_pending(marks)
             try:
                 if cleared and marks:
                     ak.write_atomic(env_file, new_text)
@@ -532,7 +605,6 @@ def save_keys(updates: dict, env_file: Path | None = None, settings_path: Path |
             except OSError:                                 # the file then says REMOVE, which holds no key either
                 pass
     redact.invalidate_key_cache()
-    services = sorted({s for k in marks for s in ak.services_for(k)}, reverse=True)
     return {"changed": changed, "cleared": cleared, "needs_restart": bool(services), "restart_services": services}
 
 
@@ -560,40 +632,113 @@ def _undo_env(ak, env_file: Path, text: str | None, why: str) -> str:
 # older copies of the two files that still hold a key
 # ---------------------------------------------------------------------------------------------------------------
 MAX_COPY = 4 * 1024 * 1024
-_ENV_LINE = re.compile(r"(\ufeff?\s*#*\s*)([A-Za-z0-9_]+)(\s*=\s*)(.*?)(\s*)")
+_ASSIGN = re.compile(r"([\ufeff\s#]*)([A-Za-z0-9_]+)(\s*=)(.*)", re.S)     # prefix (with # in a comment), name, =, value
+_FIRST_WORD = re.compile(r"""\s*("[^"]*"|'[^']*'|\S+)""")
 
 
-def _holds_gone(key: str, text: str) -> bool:
-    return any(v in text or json.dumps(v)[1:-1] in text for v in _gone.get(key, ()))
+def _filled(value: str) -> bool:
+    return value.strip().strip("\"' ").upper() not in ("", "REMOVE")
+
+
+def _alone(value: str):
+    """Finds the value as a word of its own, not inside a longer one."""
+    return re.compile(rf"(?<![A-Za-z0-9_+/~-])(?<![A-Za-z0-9]\.){re.escape(value)}(?![A-Za-z0-9_+/=~-])(?!\.[A-Za-z0-9])")
+
+
+def _clean_line(body: str, key: str, others: set) -> str:
+    """The line of an env file without the key `key`: its value where it is named, and in a comment (or as the whole value of
+    a name nobody knows) its exact value. A line of another key stays as it is, whatever it holds."""
+    comment = body.lstrip("\ufeff \t").startswith("#")
+    m = _ASSIGN.match(body)
+    if m and m.group(2).lower() == key:
+        word = _FIRST_WORD.match(m.group(4))
+        if not word or not _filled(word.group(1)):
+            return body
+        return m.group(1) + m.group(2) + m.group(3) + (m.group(4)[word.end():] if comment else "")
+    if not comment and m and m.group(2).lower() in others:
+        return body
+    if not comment:
+        return m.group(1) + m.group(2) + m.group(3) if m and m.group(4).strip().strip("\"'") in _gone.get(key, ()) else body
+    body = re.sub(rf"(?i)(?<![a-z0-9_])({key}\s*=\s*)[\"']?[^\s\"',;]{{8,}}[\"']?", r"\1", body)
+    named = re.compile(rf"(?i)(?<![a-z0-9_])(?:{'|'.join(sorted(others))})[\"']?\s?[=:]\s?[\"']?$")
+    for v in _gone.get(key, ()):
+        body = _alone(v).sub(lambda m, text=body: m.group() if named.search(text[max(0, m.start() - 60):m.start()]) else "", body)
+    return body
+
+
+def _clean_json(obj, key: str, others: set, seen: list):
+    """The JSON value without the entries named `key`, and with every text that is exactly its value blanked. What another
+    key's name holds stays. `seen` gets 'out' for each one taken out and 'in' for one inside a longer text, which stays."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            name = str(k).strip().lower()
+            if name == key and isinstance(v, str) and v.strip():
+                seen.append("out")
+            else:
+                out[k] = v if name in others and isinstance(v, str) else _clean_json(v, key, others, seen)
+        return out
+    if isinstance(obj, list):
+        return [_clean_json(v, key, others, seen) for v in obj]
+    if isinstance(obj, str) and any(v in obj for v in _gone.get(key, ())):
+        exact = obj.strip() in _gone[key]
+        seen.append("out" if exact else "in")
+        return "" if exact else obj
+    return obj
+
+
+def _clean(text: str, key: str, ids: set, comments_only: bool = False) -> tuple:
+    """(the text of a copy without the key `key`, whether it is still in there, the form: 'json', 'env' or None)."""
+    others = ids - {key}
+    if not comments_only:
+        try:
+            obj = json.loads(text.lstrip("\ufeff"))
+            if isinstance(obj, dict):
+                seen: list = []
+                new = _clean_json(obj, key, others, seen)
+                return json.dumps(new, indent=4) if "out" in seen else text, "in" in seen, "json"
+        except (ValueError, RecursionError):
+            pass
+    form, inside, out = None, False, []
+    for line in _apply_keys().ENV_LINE.findall(text):
+        body = line.rstrip("\r\n")
+        comment = body.lstrip("\ufeff \t").startswith("#")
+        if body.strip() and (comment or not comments_only):
+            m = _ASSIGN.match(body)
+            name = m.group(2).lower() if m else ""
+            form = "env" if name in ids else form
+            line = _clean_line(body, key, others) + line[len(body):]
+            inside = inside or name not in others and any(v in line for v in _gone.get(key, ()))
+        out.append(line)
+    if form is None and not comments_only:                 # damaged or another format: does the name with a value show?
+        inside = inside or bool(re.search(rf"(?i){re.escape(key)}[\"']?\s*[:=]\s*[\"']?(?!null\b|REMOVE\b)[^\s\"',}}]{{4,}}", text))
+    return "".join(out), inside, form
 
 
 def _scan(text: str, ids: set, comments_only: bool = False) -> tuple:
-    """(ids of the keys the text holds, its form: 'json', 'env' or None)."""
-    found = {k for k in ids if _holds_gone(k, text)} if not comments_only else set()
-    try:
-        obj = json.loads(text.lstrip("\ufeff"))
-    except (ValueError, RecursionError):
-        obj = None
-    if isinstance(obj, dict) and not comments_only:
-        creds = obj.get("credentials")
-        for k, v in (creds.items() if isinstance(creds, dict) else ()):
-            if str(k).lower() in ids and isinstance(v, str) and v.strip():
-                found.add(str(k).lower())
-        return found, "json"
-    form = None
-    for line in text.splitlines():
-        m = _ENV_LINE.fullmatch(line)
-        if comments_only and not line.lstrip("\ufeff \t").startswith("#"):
-            continue
-        if comments_only:
-            found |= {k for k in ids if _holds_gone(k, line)}
-        if m and m.group(2).lower() in ids:
-            form = "env"
-            if m.group(4).strip("\"' ") and m.group(4).upper() != "REMOVE":
-                found.add(m.group(2).lower())
-    if form is None and not comments_only:                 # damaged or another format: does a name with a value show?
-        found |= {k for k in ids if re.search(rf"(?i){re.escape(k)}[\"']?\s*[:=]\s*[\"']?[^\s\"',}}]{{4,}}", text)}
+    """(ids of the keys the text holds, its form)."""
+    low, found = text.lower(), set()
+    form = _clean(text, "no key", ids, comments_only)[2]
+    for k in ids:
+        if k in low or any(v in text or json.dumps(v)[1:-1] in text for v in _gone.get(k, ())):
+            new, inside, _ = _clean(text, k, ids, comments_only)
+            if inside or new != text:
+                found.add(k)
     return found, form
+
+
+# what the name of a copy is made of besides the name of the file: `user_settings.json.bak-20250101-120000`, `api_keys.env.old`,
+# `user_settings - Copy (2).json`, `Copy of user_settings.json`, `user_settings.json~`. `user_settings_work.json` is no copy
+_COPY_WORDS = {"bak", "bkp", "backup", "auto", "old", "orig", "original", "save", "saved", "copy", "of", "prev", "previous", "before", "tmp", "swp",
+               "kopie", "von", "copie", "de", "copia", "sicherung"}
+
+
+def _is_copy_name(name: str, main: Path) -> bool:
+    before, stem, after = name.lower().partition(main.stem.lower())
+    if not stem or name.lower() == main.name.lower() or before[-1:].isalnum() or after[:1].isalnum():
+        return False
+    marks = [w for w in re.findall(r"[^\W_]+", before + " " + after) if w not in (main.suffix[1:].lower(), "txt")]
+    return (bool(marks) or after.endswith("~")) and all(w in _COPY_WORDS or re.fullmatch(r"\d+(?:t\d+z?)?", w) for w in marks)
 
 
 def _read_copy(path: Path) -> str:
@@ -605,8 +750,7 @@ def _read_copy(path: Path) -> str:
 
 
 def _copy_list(env_file: Path, settings_path: Path) -> list:
-    """[(path, entry for the page)]: every file next to the two key files that looks like a copy of one (their names start
-    the same) and still holds a key, a save that was killed halfway, and keys left in a comment of api_keys.env."""
+    """[(path, entry for the page)]: every file next to the two key files that is named like a copy of one and still holds a key, a save that was killed halfway, and keys left in a comment of api_keys.env."""
     ids = {m["id"] for m in allowlist() if m["is_secret"]}
     home = _default_settings().parent
     out = []
@@ -614,10 +758,10 @@ def _copy_list(env_file: Path, settings_path: Path) -> list:
     for main in (settings_path, env_file):
         folder = "~/" + home.name if main.parent == home else main.parent.name
         try:
-            near = sorted(p for p in main.parent.iterdir() if p.name.lower().lstrip(".").startswith(main.stem.lower()))
+            temps = set(ak.temp_files(main))
+            near = sorted(p for p in main.parent.iterdir() if p == main or p in temps or _is_copy_name(p.name, main))
         except OSError:
             continue
-        temps = set(ak.temp_files(main))
         for p in near:
             kind = "unfinished" if p in temps else "comment" if p == main else "backup"
             if (p == main and main != env_file) or not p.is_file():
@@ -643,15 +787,6 @@ def list_copies(env_file: Path | None = None, settings_path: Path | None = None)
     return [c for _, c in _copy_list(Path(env_file or local_paths.KEYS_FILE), Path(settings_path or _default_settings()))]
 
 
-def _without(obj, key: str, values: set):
-    """The JSON value without the credential `key`, and with every string that holds one of `values` blanked."""
-    if isinstance(obj, dict):
-        return {k: _without(v, key, values) for k, v in obj.items() if str(k).lower() != key}
-    if isinstance(obj, list):
-        return [_without(v, key, values) for v in obj]
-    return "" if isinstance(obj, str) and any(v in obj for v in values) else obj
-
-
 def _strip_copy(ak, path: Path, entry: dict, key: str) -> None:
     """Take one key out of one copy; everything else in it stays. OSError or ValueError when that did not work."""
     if entry["kind"] == "unfinished":
@@ -660,26 +795,12 @@ def _strip_copy(ak, path: Path, entry: dict, key: str) -> None:
     if not entry["readable"]:
         raise ValueError("it cannot be read as a settings file; delete it by hand if you do not need it")
     text, st = _read_copy(path), path.stat()
-    ids, values = {key}, _gone.get(key, set())
-    comments = entry["kind"] == "comment"
-    if _scan(text, ids)[1] == "json":
-        new = json.dumps(_without(json.loads(text.lstrip("\ufeff")), key, values), indent=4)
-    else:
-        lines = _LINE.findall(text)
-        for i, line in enumerate(lines):
-            body = line.rstrip("\r\n")
-            if comments and not body.lstrip("\ufeff \t").startswith("#"):
-                continue
-            m = _ENV_LINE.fullmatch(body)
-            new_body = m.group(1) + m.group(2) + m.group(3).rstrip() if m and m.group(2).lower() == key else body
-            for v in values:
-                new_body = new_body.replace(v, "")
-            lines[i] = new_body + line[len(body):]
-        new = "".join(lines)
-    ak.write_atomic(path, new, tries=3)
-    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))    # its date still says when the copy was made
-    if key in _scan(_read_copy(path), ids, comments_only=comments)[0]:
-        raise ValueError("the key is still in it; delete it by hand if you do not need it")
+    new, inside, _ = _clean(text, key, {m["id"] for m in allowlist() if m["is_secret"]}, comments_only=entry["kind"] == "comment")
+    if new != text:
+        ak.write_atomic(path, new, tries=3)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))    # its date still says when the copy was made
+    if inside:
+        raise ValueError("the key is also inside another text in it, which is left as it is; remove it there by hand")
 
 
 def remove_copies(name: str, copy_ids: list, env_file: Path | None = None, settings_path: Path | None = None) -> dict:
@@ -763,6 +884,13 @@ def _ask(url: str, data: bytes | None) -> tuple | None:
     return box[0] if box else None
 
 
+_BLS_LIMIT = re.compile(r"threshold|exceed|too many|quota|\b(?:rate|daily|request|query) limit")
+_BLS_OTHER = r"(?:series|year|date|request|param|value|catalog|calculation)"     # what else a message can call invalid
+_BLS_BAD_KEY = re.compile(rf"\b(?:invalid|expired)\W+(?:(?!{_BLS_OTHER})\w+\W+){{0,4}}?\w*key\b|"
+                          rf"key\b(?:(?!\b{_BLS_OTHER})[^.;]){{0,60}}?\b(?:invalid|expired|not (?:a )?valid|not registered|not recogni[sz]ed)\b"
+                          rf"(?!\W+(?:\w+\W+)?{_BLS_OTHER})")
+
+
 def _judge(name: str, status: int, body: bytes, key: str) -> str:
     """works, refused, limited or unreachable. Refused only when the provider says so about the key: a plain 403 can also
     come from a firewall."""
@@ -773,20 +901,19 @@ def _judge(name: str, status: int, body: bytes, key: str) -> str:
     j = j if isinstance(j, dict) else {}
     if status == 429:
         return "limited"
-    if name == "BLS_API_KEY":                               # HTTP 200 whatever it thinks of the key: its status field counts
+    without = functools.partial(re.sub, f"(?i){re.escape(key)}", "")
+    if name == "BLS_API_KEY":                               # HTTP 200 whatever it thinks of the key: its own words count
         said = j.get("message")
-        said = " ".join(str(x) for x in (said if isinstance(said, list) else [said or ""])).replace(key, "").lower()
-        state = str(j.get("status") or "").upper()
-        bad_key = re.search(r"\bkey\b.*\binvalid\b", said) is not None
-        if state == "REQUEST_SUCCEEDED":
-            return "refused" if bad_key else "works" if status == 200 else "unreachable"
-        if "threshold" in said or "too many" in said:
+        said = [without(str(x)).lower() for x in (said if isinstance(said, list) else [said or ""])]
+        if any(_BLS_LIMIT.search(x) for x in said):
             return "limited"
-        return "refused" if state == "REQUEST_NOT_PROCESSED" and (bad_key or "key" in said or not said.strip()) else "unreachable"
+        if any(_BLS_BAD_KEY.search(x) for x in said):
+            return "refused"
+        return "works" if status == 200 and str(j.get("status") or "").upper() == "REQUEST_SUCCEEDED" else "unreachable"
     if name == "FRED_API_KEY":
         if status == 200:
             return "works" if isinstance(j.get("categories"), list) else "unreachable"
-        said = str(j.get("error_message") or "").replace(key, "").lower()
+        said = without(str(j.get("error_message") or "")).lower()
         return "refused" if status in (400, 401, 403) and "api_key" in said else "unreachable"
     error = j.get("error")                                  # EIA and Congress.gov both sit behind api.data.gov
     code = str((error.get("code") if isinstance(error, dict) else error) or "").upper()
@@ -802,9 +929,8 @@ def test_key(name: str, value=None, env_file: Path | None = None, settings_path:
     """Ask the provider once whether it accepts `value` (or, without one, the saved key). Nothing is written. ValueError
     when there is nothing that can be sent."""
     _known_name(name)
-    env = _read_env(Path(env_file or local_paths.KEYS_FILE))
-    saved = env.get(name) or _creds(Path(settings_path or _default_settings())).get(name.lower())
-    saved = saved if isinstance(saved, str) else ""
+    saved = _in_use(name, _read_env(Path(env_file or local_paths.KEYS_FILE)), _creds(Path(settings_path or _default_settings())),
+                    _environment())[0]
     v = _check_value(name, value) if value is not None else saved
     meta = next(m for m in allowlist() if m["env_name"] == name)
     provider = re.sub(r"\s*\(.*\)$", "", meta["label"])
@@ -813,7 +939,7 @@ def test_key(name: str, value=None, env_file: Path | None = None, settings_path:
     redact.register_secret(v)
     if name not in TEST_URLS:
         outcome = "unsupported"
-    elif len(v) < 8:
+    elif len(v) < _shortest(name):
         raise ValueError(f"{name}: too short to be a key; nothing was sent")
     else:
         data = None
@@ -965,7 +1091,7 @@ def handle_request(method: str, path: str, headers, host: str | None, body_bytes
         return _err(404, "not_found", "not found")
     if method not in ("GET", "POST"):
         return _err(405, "method_not_allowed", "use GET or POST", {"Allow": "GET, POST"})
-    if not is_strict_same_origin(headers, host):
+    if not is_strict_same_origin(headers, host, must_name=method == "POST"):
         return _err(403, "forbidden", "cross-origin request refused")
     try:
         if method == "GET":
@@ -1019,7 +1145,7 @@ def handle_request(method: str, path: str, headers, host: str | None, body_bytes
                 return _err(409, "conflict", str(e))
             ai_changed = sorted(ai_changes)
         out = _listing(env_file, settings_path, ai_dir)
-        out.update(ok=True, ai_changed=ai_changed, **result)
+        out.update(ok=True, ai_changed=ai_changed, still_active=_still_active(updates), **result)
         return 200, dict(BASE_HEADERS), out
     except Exception as e:  # noqa: BLE001  (never a traceback, never a value)
         return _err(500, "internal", "keys could not be read or saved: " + redact.redact(type(e).__name__))

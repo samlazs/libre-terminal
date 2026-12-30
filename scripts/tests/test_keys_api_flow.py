@@ -82,6 +82,7 @@ threading.excepthook = lambda a: SEEN.append(("thread crash", "".join(traceback.
 
 
 def key(text):
+    text = text.ljust(40, "z")                               # as long as the longest real ones
     KEYS.add(text)
     return text
 
@@ -100,11 +101,23 @@ def row(obj, name):
     return next(k for k in obj["keys"] if k["env_name"] == name)
 
 
+RUN = local_paths.RUN_DIR
+
+
+def start(service, port, at=None, pid=None):
+    """A service starts: its supervisor writes this file. The process has to be there, so this test's own stands in."""
+    p = RUN / f"{service}.json"
+    p.write_text(json.dumps({"supervisor": 1, "child": pid or os.getpid(), "port": port, "start": os.urandom(4).hex()}), encoding="utf-8")
+    if at:
+        os.utime(p, (at, at))
+
+
 def creds():
     return json.loads(SETTINGS.read_text(encoding="utf-8"))["credentials"]
 
 
 # ---------------------------------------------------------------- Save: the shape only, trimmed, nothing sent
+start("v5", 1)
 asked: list = []
 real_ask = keys_api._ask
 keys_api._ask = lambda *a: asked.append(1)
@@ -386,7 +399,7 @@ SAVER = "import sys\nsys.path[:0] = sys.argv[1:3]\nimport keys_api\nfor i in ran
 procs = [child(SAVER, n, key(f"processMADEUP000000000000000{i}")) for i, n in enumerate(names[:4])]
 for p in procs:
     SEEN.append(("parallel save", "".join(p.communicate(timeout=60))))
-check(all(p.returncode == 0 for p in procs) and all(creds()[n.lower()] == f"processMADEUP000000000000000{i}5" for i, n in enumerate(names[:4])), "four programs at once: every last save counts")
+check(all(p.returncode == 0 for p in procs) and all(creds()[n.lower()] == key(f"processMADEUP000000000000000{i}") + "5" for i, n in enumerate(names[:4])), "four programs at once: every last save counts")
 check(all(creds()[n.lower()] == vals[n] for n in names[4:]) and not ak.temp_files(SETTINGS) and not ak.temp_files(ENV), "the other keys stay, no temporary file is left")
 
 # ---------------------------------------------------------------- Test: a stand-in provider
@@ -439,7 +452,7 @@ CASES = {
                     ("limited", 429, OVER), ("unreachable", 200, {"error": "{key}", "code": 1}), ("unreachable", 200, {"unexpected": "{key}"})],
     "BLS_API_KEY": [("works", 200, {"status": "REQUEST_SUCCEEDED", "message": [], "Results": {"series": []}}),
                     ("refused", 200, {"status": "REQUEST_NOT_PROCESSED", "message": ["The key:{key} provided by the User is invalid."], "Results": {}}),
-                    ("refused", 200, {"status": "REQUEST_NOT_PROCESSED", "message": []}),
+                    ("unreachable", 200, {"status": "REQUEST_NOT_PROCESSED", "message": []}),
                     ("refused", 200, {"status": "REQUEST_SUCCEEDED", "message": ["The key:{key} provided by the User is invalid."]}),
                     ("limited", 200, {"status": "REQUEST_NOT_PROCESSED", "message": ["Request could not be serviced, as the daily threshold for total number of requests allocated to the user with registration key {key} has been reached."]}),
                     ("unreachable", 200, {"status": "REQUEST_FAILED", "message": ["The server is busy {key}"]}), ("unreachable", 200, {"message": ["{key}"]})],
@@ -511,16 +524,6 @@ for label, body in [("a bad shape", {"test": {"name": "EIA_API_KEY", "value": "t
 check(all(p.read_bytes() == b for p, b in files.items()), "and nothing written")
 
 # ---------------------------------------------------------------- pending restarts: per key, per service, until it is true
-RUN = local_paths.RUN_DIR
-
-
-def start(service, port, at=None):
-    p = RUN / f"{service}.json"
-    p.write_text(json.dumps({"supervisor": 1, "child": 2, "port": port}), encoding="utf-8")
-    if at:
-        os.utime(p, (at, at))
-
-
 def waiting():
     obj = call()[1]
     rows = {k["env_name"]: k["restart_services"] for k in obj["keys"] if k["needs_restart"]}
@@ -560,7 +563,6 @@ save(EIA_API_KEY=key("eiaMADEUPpending0000000000000015"))
 check(waiting() == {"EIA_API_KEY": ["v5"]}, "saved while the service was coming up: it waits again")
 future = time.time() + 500
 os.utime(RUN / "v5.json", (future, future))
-ak.write_pending({"eia_api_key": {"v5": {"at": time.time(), "was": (RUN / "v5.json").stat().st_mtime_ns, "what": "saved"}}})
 check(waiting() == {"EIA_API_KEY": ["v5"]}, "a clock that was set back does not turn the old process into a new one")
 
 os.environ["TERMINAL_WITH_V4"] = "1"
