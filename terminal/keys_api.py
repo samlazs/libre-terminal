@@ -374,13 +374,14 @@ def _environment() -> dict:
     ids, out = {m["id"] for m in allowlist()}, {}
     path = _default_settings().with_name(".env")
     try:
-        for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-            m = _DOTENV.match(line)
-            if m and m.group(1).lower() in ids:
-                v = m.group(2) or m.group(3) or re.split(r"(?:^|\s)#", m.group(4) or "", maxsplit=1)[0].strip()
-                out[m.group(1).lower()] = (v, f"the file ~/{path.parent.name}/{path.name}")
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
-        pass
+        text = ""                                          # none there, or OpenBB cannot read it either: no key of it is in use
+    for line in text.splitlines():
+        m = _DOTENV.match(line)
+        if m and m.group(1).lower() in ids:
+            v = m.group(2) or m.group(3) or re.split(r"(?:^|\s)#", m.group(4) or "", maxsplit=1)[0].strip()
+            out[m.group(1).lower()] = (v, f"the file ~/{path.parent.name}/{path.name}")
     for k, v in os.environ.items():
         if k.lower() in ids:
             out[k.lower()] = (v, f"the environment variable {k}")
@@ -761,7 +762,7 @@ def _copy_list(env_file: Path, settings_path: Path) -> list:
             temps = set(ak.temp_files(main))
             near = sorted(p for p in main.parent.iterdir() if p == main or p in temps or _is_copy_name(p.name, main))
         except OSError:
-            continue
+            near = []                                      # no such folder yet, or one a save cannot use either (it says so)
         for p in near:
             kind = "unfinished" if p in temps else "comment" if p == main else "backup"
             if (p == main and main != env_file) or not p.is_file():

@@ -431,7 +431,7 @@ class Provider(BaseHTTPRequestHandler):
     do_GET = do_POST = answer
 
     def log_message(self, *a):
-        pass
+        """Quiet: the test's own output is searched for keys."""
 
 
 srv = ThreadingHTTPServer(("127.0.0.1", 0), Provider)

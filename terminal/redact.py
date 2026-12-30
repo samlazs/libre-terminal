@@ -119,12 +119,10 @@ def _key_values() -> tuple:
         sig = None                          # being replaced right now: look again next time
     try:
         p = Path.home() / ".openbb_platform" / "user_settings.json"
-        creds = json.loads(p.read_text(encoding="utf-8-sig")).get("credentials", {}) or {}
+        creds = json.loads(p.read_text(encoding="utf-8-sig")).get("credentials", {}) or {} if p.exists() else {}
         for v in creds.values():
             if isinstance(v, str) and len(v) >= 8:
                 vals.add(v)
-    except FileNotFoundError:
-        pass
     except OSError:
         sig = None
     except (ValueError, AttributeError):
