@@ -397,7 +397,7 @@ def stamp_x_units(widgets: dict) -> dict:
     for wid, w in widgets.items():
         cols = (((w or {}).get("data") or {}).get("table") or {}).get("columnsDefs") or []
         if wid in ("x_board", "x_watchlist") and not any(c.get("field") == "basis" for c in cols):
-            cols.insert(1, {"field": "basis", "headerName": "Basis", "cellDataType": "text", "hide": True, "showIfAny": True,
+            cols.insert(1, {"field": "basis", "headerName": "Basis", "cellDataType": "text", "hide": True, "showIfAny": True, "explains": ["w1", "m1", "m3", "ytd", "y1"],
                             "headerTooltip": "Gross TR includes reinvested dividends. Price excludes dividends."})
         for c in cols:
             if c.get("cellDataType") == "number" and "unit" not in c:
@@ -450,7 +450,13 @@ _AUCTIONS = ["auction_date", "security_term", "security_type", "cusip", "high_yi
              "bid_to_cover_ratio", "offering_amount", "total_accepted", "indirect_bidder_accepted", "direct_bidder_accepted",
              "primary_dealer_accepted", "issue_date", "maturity_date"]
 
+# a source's codes in words: on screen only (a file, a copy and the assistant keep the code)
+LABELS = {
+    "recommendation": {"strong_buy": "Strong buy", "buy": "Buy", "hold": "Hold", "underperform": "Underperform", "sell": "Sell", "none": "No rating"},
+}
+
 PRESETS: dict[str, list[str]] = {
+    "tmx/markets/trades": ["date", "price", "volume", "buyer_name", "seller_name"],
     "equity/discovery/*": _MOVERS, "nasdaq/markets/movers": _MOVERS, "etf/discovery/*": _MOVERS, "tmx/markets/movers": _MOVERS,
     "cftc/cot": _COT,
     "jodi/oil/production": _JODI, "jodi/oil/exports": _JODI, "jodi/oil/*": _JODI, "jodi/gas/*": _JODI,
@@ -597,9 +603,13 @@ _DTS_HEADERS = {
     "Total TGA Withdrawals (Table II) (-) (Open Fiscal Year)": "Withdrawals, fiscal year to date ($)",
 }
 # endpoints whose headers need the unit the source documents only in prose (or clear label preserved over field name)
+# What one route's columns need beyond their headers. A list of trades keeps its time and price in view when it is scrolled
+# sideways, and its price names the currency (ccyOf: worked out from the listing by table.js; TMX sends none).
+ROUTE_FORMATS = {"tmx/markets/trades": {"date": {"pinned": "left"}, "price": {"pinned": "left", "ccyOf": "tmx"}}}
 UNIT_HEADERS = {
     "equity/ownership/institutional": {"market_value": "Market value ($ thous.)"},
     "cftc/cds_index_trades": {"spread_bp": "Spread (bp)", "spread": "Spread (as reported)"},
+    "tmx/markets/trades": {"date": "Time (ET)", "buyer_name": "Buyer", "seller_name": "Seller"},
     "cftc/ois_policy_path": {"num_trades": "Trades (14d)"},
     # EconDB (UN Comtrade) sends "Value million USD"; its fetcher puts "Millions of USD" in a units column (review A6;
     # live 2026-11-18: United States -> Mexico 33,656)
@@ -660,6 +670,8 @@ def spec(widget: dict, endpoint: str | None = None) -> dict | None:
         if name != (c.get("headerName") or ""):
             h[field] = name
         o = classify(c)
+        if field in LABELS:
+            o["labels"] = LABELS[field]
         o.update(unit_format(wid, c))               # declared unit (percent / fraction / number), never guessed from values
         if o:
             f[field] = o
@@ -670,6 +682,8 @@ def spec(widget: dict, endpoint: str | None = None) -> dict | None:
     for field in UNITS.get(wid or "", {}):          # a declared field the widget does not list (options chains list none)
         if field not in listed and (o := unit_format(wid, {"field": field})):
             f[field] = o
+    for field, o in ROUTE_FORMATS.get(endpoint or "", {}).items():
+        f[field] = {**f.get(field, {}), **o}
     out: dict = {}
     show = preset_for(endpoint) if endpoint else None
     if show:

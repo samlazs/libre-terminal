@@ -29,8 +29,10 @@ def _layout(multi, **extra):
 
 
 def _note(text):
-    """A short note inside the plot area (bottom right): never placed in the margin, where it would be clipped."""
-    return {"text": text, "xref": "paper", "yref": "paper", "x": 1, "y": 0, "xanchor": "right", "yanchor": "bottom", "showarrow": False,
+    """The chart's caption. The page prints it as a line of its own under the plot, never over the latest point; a tool
+    that draws the figure itself finds it inside the plot, bottom right. A note that belongs to a place in the plot (a
+    date, the gap between two panels, room kept for it) takes another name and stays there."""
+    return {"name": "caption", "text": text, "xref": "paper", "yref": "paper", "x": 1, "y": 0, "xanchor": "right", "yanchor": "bottom", "showarrow": False,
             "align": "right", "font": {"color": INK["muted"], "size": 10}, "bgcolor": "rgba(26,26,25,0.75)"}
 
 

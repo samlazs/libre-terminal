@@ -386,7 +386,7 @@ def curve_rv_history(country="united_states", measure="fly_2s5s10s", range=DEFAU
     lay["yaxis2"] = dict(C._layout(True)["yaxis"], domain=[0, 0.26], zeroline=True, zerolinecolor=C.INK["muted"], title={"text": "Z-score", "font": {"size": 10}})
     lay["xaxis"].update(anchor="y2")
     lay["shapes"] = [{"type": "line", "xref": "paper", "yref": "y2", "x0": 0, "x1": 1, "y0": k, "y1": k, "line": {"color": C.INK["muted"], "width": 0.8, "dash": "dot"}} for k in (-2, 2)]
-    lay["annotations"] = [dict(C._note(f"{name} · {curve.basis.label.lower()} · {day}"), y=0.34)]
+    lay["annotations"] = [dict(C._note(f"{name} · {curve.basis.label.lower()} · {day}"), name="panel", y=0.34)]
     notes = ["Band: two standard deviations either side of the rolling one-year average. A z-score says how unusual the figure is against its own last year, not where it goes next."]
     if cc == "CA":
         notes.append("Canadian benchmarks are single bonds: a new benchmark makes a step. 30Y is the long benchmark.")

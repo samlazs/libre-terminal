@@ -147,6 +147,23 @@ try:
 finally:
     C.ROUTES.clear()
     C.ROUTES.update(saved)
+# a table of ours never returns a field its card does not declare (a "Key" column stood on two curve cards)
+check(K.undeclared({"results": [{"country": "x", "key": "k", "fly_bp": 1, "_hl": True}]}, "curve_butterflies") == [], "declared, hidden and _private fields pass")
+check(K.undeclared({"results": [{"country": "x"}, {"country": "x", "surprise": 1}]}, "curve_butterflies") == ["surprise"], "a field on one row only is found")
+check(K.undeclared({"results": [{"anything": 1}]}, "no_such_view") == [] and K.undeclared({"content": "text"}, "snapshot") == [], "a view with no table card has nothing to declare")
+
+
+def _view_of_ours(**_):
+    return dict(success(), results=[{"country": "x", "surprise": 1}], as_of="2026-01-05")
+
+
+_view_of_ours.__module__ = "composite.rates.curve_analytics"
+try:
+    C.dispatch("curve_butterflies", {}, _view_of_ours)
+    check(False, "an undeclared field must raise in the tests")
+except K.ContractViolation as e:
+    check("surprise" in str(e) and "curve_butterflies" in str(e), f"and the message names the view and the field: {e}")
+
 check(counts[200] == counts[500] == counts[502] == len(saved), f"every route answered all three cases ({counts}, {len(saved)} routes)")
 status, body = req("GET", "/x/no_such_view")
 check(status == 404, "unknown view -> 404")

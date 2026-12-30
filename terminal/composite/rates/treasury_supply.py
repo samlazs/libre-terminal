@@ -217,7 +217,7 @@ def treasury_maturity_wall():
     lay["yaxis"].update(tickprefix="$", ticksuffix=" bn", tickformat=",~f", range=[0, top * 1.25])     # headline above the tallest bar
     wac = "n/a" if lad["wac_pct"] is None else f"{lad['wac_pct']:.2f}%"
     head = C._note(f"${total / 1e3:,.2f}T unmatured marketable · {as_of}<br>WAM {lad['wam_years']:.2f} years · WAC {wac} (nominal Notes + Bonds only)")
-    head.update(x=0, xanchor="left", y=1, yanchor="top", align="left", font={"color": C.INK["text2"], "size": 11})
+    head.update(name="band", x=0, xanchor="left", y=1, yanchor="top", align="left", font={"color": C.INK["text2"], "size": 11})
     lay["annotations"] = [head] + [
         {"x": b, "y": v, "text": f"${v:,.0f} bn", "showarrow": False, "yanchor": "bottom", "font": {"color": C.INK["text2"], "size": 10}}
         for b, v in zip(BUCKET_LABELS, lad["bucket_totals_bn"])]

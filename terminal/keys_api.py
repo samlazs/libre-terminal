@@ -72,12 +72,11 @@ AI_PROVIDERS = {
 }
 
 # The shortest key Save accepts, so that a word or half a key is not taken for one. Documented: FRED (32 letters and
-# digits), BLS (32 in every example), Congress.gov (api.data.gov: 40). EIA gives out 40 today, older accounts have 32. The
-# others are the length of the keys these providers give out; where it is not known, 16 is asked for (Trading Economics:
-# its own guest:guest).
-SHORTEST = {"FRED_API_KEY": 32, "BLS_API_KEY": 32, "EIA_API_KEY": 32, "CONGRESS_GOV_API_KEY": 40, "FMP_API_KEY": 32, "POLYGON_API_KEY": 32,
-            "TIINGO_TOKEN": 40, "TRADIER_API_KEY": 28, "TRADINGECONOMICS_API_KEY": 11}
-SHORTEST_OTHER = 16
+# digits), BLS (32 in every example), EIA (32 in older accounts, 40 today), Congress.gov (api.data.gov: 40), Trading
+# Economics (its own guest:guest). The others say nothing about it, so theirs is well below the keys they give out today.
+SHORTEST = {"FRED_API_KEY": 32, "BLS_API_KEY": 32, "EIA_API_KEY": 32, "CONGRESS_GOV_API_KEY": 40, "TRADINGECONOMICS_API_KEY": 11}
+SHORTEST_OTHER = 12
+SEARCHED = 16                                              # from this length on, copies are searched for the value itself
 
 # What needs which key: one table for the page (GET /api/keys, "needs"). A card needs the key when its provider is listed
 # and its route matches `required` (* = any text), or when it is a terminal view named in `views`. Everything else of that
@@ -387,7 +386,7 @@ def _environment() -> dict:
             out[k.lower()] = (v, f"the environment variable {k}")
     out = {k: v for k, v in out.items() if v[0].strip()}
     for v, _ in out.values():
-        redact.register_secret(v)
+        redact.register_secret(v.strip())
     return out
 
 
@@ -436,9 +435,10 @@ def _rewrite_env(text: str, changes: dict) -> str:
             done.add(name)
     lines = [ln for ln in lines if ln]
     nl = "\r\n" if "\r\n" in text else "\n"
-    if lines and not lines[-1].endswith(("\r", "\n")):
+    added = "".join(f"{n}={v}{nl}" for n, v in changes.items() if n not in done)
+    if added and lines and not lines[-1].endswith(("\r", "\n")):
         lines[-1] += nl
-    return "".join(lines) + "".join(f"{n}={v}{nl}" for n, v in changes.items() if n not in done)
+    return "".join(lines) + added
 
 
 def _key_rows(env_file: Path, settings_path: Path, copies: list, pending: dict) -> list:
@@ -528,7 +528,7 @@ def _remember_gone(name: str, *values) -> None:
     for v in values:
         if isinstance(v, str) and v:
             redact.register_secret(v)
-            if len(v) >= max(SHORTEST_OTHER, _shortest(name)):
+            if len(v) >= max(SEARCHED, _shortest(name)):
                 _gone.setdefault(name.lower(), set()).add(v)
 
 

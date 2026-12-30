@@ -126,7 +126,7 @@ check(R._moved(run, 30) == 0.0045 and R._moved(run, 90) == -0.16738 and R._moved
 def ask(sym, answer, day=DAY, splits=(), **kw):
     c.reset_runtime_caches()
     kw.setdefault("period", "0y")
-    with patch.object(c, "_today", lambda: day), patch.object(c._contract, "latest_possible", lambda: day.isoformat()), patch.object(c, "_est_raw", lambda s: answer), \
+    with patch.object(c, "_today", lambda: day), patch.object(c._contract, "latest_possible", lambda: (day + dt.timedelta(days=1)).isoformat()), patch.object(c, "_est_raw", lambda s: answer), \
             patch.object(valuation, "_splits", side_effect=splits if isinstance(splits, Exception) else None, return_value=list(splits) if not isinstance(splits, Exception) else None):
         return c.dispatch("consensus_revisions", {"symbol": sym, **kw})
 

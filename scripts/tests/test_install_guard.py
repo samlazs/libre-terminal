@@ -19,9 +19,9 @@ check(text.index("$DeepestVenvPath = ") < text.index("function Find-Uv") < text.
       "the guard runs before uv is looked for, installed or run")
 
 # the recorded depth is the real one: deepest file below the folder, .venv-v5\... included (bytecode too: the install
-# compiles it)
+# compiles it). Only Windows has the limit and this folder layout: elsewhere the packages sit in lib/python3.12
 venv = ROOT / ".venv-v5"
-if venv.is_dir():
+if sys.platform == "win32" and venv.is_dir():
     deepest, where = 0, ""
     for d, _dirs, files in os.walk(venv):
         rel = os.path.relpath(d, ROOT)

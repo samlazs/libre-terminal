@@ -21,7 +21,9 @@ import httpx
 from ai import acp_client, discover, http_api, http_client, model_lists, probe, providers, service
 
 WIN = sys.platform == "win32"
-BASE = Path(tempfile.mkdtemp(prefix="terminal-tools-"))    # not inside local/: a program there is refused as part of the project
+# not inside local/: a program there is refused as part of the project. The real path: the finder follows links, and the
+# temporary folder is one on macOS (/var) and a short name on some Windows accounts (RUNNER~1)
+BASE = Path(tempfile.mkdtemp(prefix="terminal-tools-")).resolve()
 atexit.register(shutil.rmtree, BASE, ignore_errors=True)
 
 
@@ -84,7 +86,7 @@ h = windows("registry", user_path=["tools"])
 exe = put(h.home / "tools/claude.exe")
 f = only("claude", h)
 check(f and Path(f.argv[0]) == exe and f.how == "new PATH", "a folder added to PATH after the server started is read from the registry")
-h = windows("expand", user_path=["%USERPROFILE%\\mine"])
+h = windows("expand", user_path=["%USERPROFILE%" + os.sep + "mine"])
 put(h.home / "mine/codex.exe")
 check(only("codex", h) is not None, "%VARIABLES% in the registry's PATH are expanded")
 h = windows("quoted", env=lambda home: {"Path": f'"{home / "quoted dir"}";;.;relative\\bin'})
@@ -249,6 +251,19 @@ for d in ("code/site/node_modules/.bin", "repo/tools", "here"):
 (h.home / "repo/.git").mkdir()
 f = discover.find("claude", h)
 check([x.refused for x in f] == ["project"] * 3 and all(x.argv is None for x in f), f"PATH entries inside projects and the current folder are not used ({[x.refused for x in f]})")
+# a home folder that is kept in git and reached through a link (or a Windows short name) is still the home folder, not a project
+h = windows("linked", path=["tools"])
+put(h.home / "tools/claude.exe")
+(h.home / ".git").mkdir()
+link = h.home.with_name(h.home.name + "-link")
+if WIN:
+    import _winapi
+    _winapi.CreateJunction(str(h.home), str(link))
+else:
+    link.symlink_to(h.home, target_is_directory=True)
+h.home, h.env["Path"] = link, str(link / "tools")
+check(only("claude", h) is not None, f"a program in a linked home folder kept in git: used ({[x.refused for x in discover.find('claude', h)]})")
+(link.rmdir if WIN else link.unlink)()
 for name, rel in (("NPM_CONFIG_PREFIX", ""), ("PNPM_HOME", ""), ("PNPM_HOME", "bin"), ("NVM_SYMLINK", ""), ("BUN_INSTALL", "bin"), ("VOLTA_HOME", "bin")):
     h = windows("variable", env=lambda home: {name: str(home / "repo/tools")})
     exe = put(h.home / "repo/tools" / rel / "claude.exe")
@@ -279,7 +294,8 @@ put(h.home / "bin/claude.cmd", '@"%~dp0\\repo\\claude.exe" %*\r\n')
 check(only("claude", h) is not None, "a wrapper that starts a program in a folder below it: used")
 (h.home / "bin/repo/.git").mkdir()
 check([x.refused for x in discover.find("claude", h)] == ["project"], "a wrapper that starts a program in a project below it: refused")
-for where, ok in (("AppData/Local/Yarn/Data/global/node_modules/.bin", True), ("repo/tools", False)):
+# such a wrapper names its program with a drive letter, which a path made on another system does not have
+for where, ok in (("AppData/Local/Yarn/Data/global/node_modules/.bin", True), ("repo/tools", False)) if WIN else ():
     h = windows("wrapper")
     put(h.home / where / "claude.exe")
     put(h.home / "AppData/Local/Yarn/bin/claude.cmd", f'@"{h.home / where / "claude.exe"}" %*\r\n')
@@ -349,8 +365,13 @@ import json, os, sys, time
 cli, mode, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 def w(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def die(text, code): sys.stderr.write(text + "\n"); sys.exit(code)
+gate = os.environ["FAKE_LOG"] + ".lock"                 # two of these start at once, and Windows can mix their lines
+for _ in range(500):
+    try: os.mkdir(gate); break
+    except OSError: time.sleep(0.01)
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"cli": cli, "args": args, "cwd": os.getcwd(), "files": os.listdir("."), "token": os.environ.get("LT_TURN_TOKEN")}) + "\n")
+os.rmdir(gate)
 if mode == "hang": time.sleep(60)
 if mode == "helper":
     import subprocess

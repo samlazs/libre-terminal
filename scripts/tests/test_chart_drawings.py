@@ -15,7 +15,7 @@ import threading
 import types
 from http import server
 
-from _browser import find_browser
+from _browser import browser_error, find_browser
 from _common import ROOT, check, done, make_tmp_dir
 
 import chart_drawings as cd
@@ -337,7 +337,7 @@ finally:
     httpd.shutdown()
     shutil.rmtree(profile, ignore_errors=True)
 m = re.search(r"<pre id=\"out\">([^<]*)</pre>", r.stdout or "")
-check(m is not None and m.group(1) != "none", "the browser ran the page: " + (m.group(1)[:300] if m else (r.stderr or "")[-300:]))
+check(m is not None and m.group(1) != "none", "the browser ran the page: " + (m.group(1)[:300] if m else browser_error(r.stderr)))
 got = json.loads(m.group(1).replace("&quot;", '"').replace("&amp;", "&"))
 check("error" not in got, f"no script error ({got.get('error')})")
 check(got["restored"] == "trendline,hline" and got["restoredChart"], f"AAPL opens with its two saved drawings ({got['restored']})")

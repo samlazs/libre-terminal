@@ -153,7 +153,7 @@ ENV.write_bytes(MIXED)
 SETTINGS.parent.mkdir(exist_ok=True)
 SETTINGS.write_text(json.dumps({"credentials": {"other_cred": OTHER}, "preferences": {"table_style": "dark"}, "defaults": {"commands": {"a": 1}}}), encoding="utf-8")
 code, obj = save(EIA_API_KEY=EIA)
-want = MIXED.replace(b"  eia_api_key = old\"", b"EIA_API_KEY=" + EIA.encode()) + b"\r\n"
+want = MIXED.replace(b"  eia_api_key = old\"", b"EIA_API_KEY=" + EIA.encode())
 check(code == 200 and ENV.read_bytes() == want, "only the line of the named key changed (its name in any case)")
 got = json.loads(SETTINGS.read_text(encoding="utf-8"))
 check(got == {"credentials": {"other_cred": OTHER, "eia_api_key": EIA}, "preferences": {"table_style": "dark"}, "defaults": {"commands": {"a": 1}}},

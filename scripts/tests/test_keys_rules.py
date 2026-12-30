@@ -106,8 +106,8 @@ def waiting():
 files()
 for m in keys_api.allowlist():
     if m["is_secret"]:
-        n = {"FRED_API_KEY": 32, "BLS_API_KEY": 32, "EIA_API_KEY": 32, "CONGRESS_GOV_API_KEY": 40, "FMP_API_KEY": 32, "POLYGON_API_KEY": 32, "TIINGO_TOKEN": 40,
-             "TRADIER_API_KEY": 28, "TRADINGECONOMICS_API_KEY": 11}.get(m["env_name"], 16)
+        n = {"FRED_API_KEY": 32, "BLS_API_KEY": 32, "EIA_API_KEY": 32, "CONGRESS_GOV_API_KEY": 40,
+             "TRADINGECONOMICS_API_KEY": 11}.get(m["env_name"], 12)
         code, obj = save(**{m["env_name"]: "k" * (n - 1)})
         check(code == 400 and f"at least {n} characters" in obj["detail"], f"{m['env_name']}: {n - 1} characters are refused, and it says how long a key is")
         check(save(**{m["env_name"]: "k" * n})[0] == 200, f"{m['env_name']}: {n} are taken")
@@ -156,7 +156,7 @@ for lines, counts in [((A, ""), A), (("", A), A), ((A, B), B), ((A, "REMOVE"), "
     files(text)
     code, obj = save(EIA_API_KEY="")
     left = ENV.read_text(encoding="utf-8")
-    check(code == 200 and A not in left and B not in left and left.lower().count("eia_api_key") == 1 and "MY_OWN=1" in left and OTHER in left, f"{what}: Clear leaves one blank line and the rest")
+    check(code == 200 and A not in left and B not in left and left.lower().count("eia_api_key") == 1 and "MY_OWN=1" in left and left.endswith("MY_OWN=1") and OTHER in left, f"{what}: Clear leaves one blank line and the rest")
     check(not row("EIA_API_KEY", obj)["configured"] and "eia_api_key" not in next_start(), f"{what}: cleared, and the next start has nothing to apply")
     check(all(redact.contains_secret(f"v {v}") for v in lines if v in (A, B)) and all(v in keys_api._gone.get("eia_api_key", ()) for v in lines if v in (A, B)),
           f"{what}: every old value is a secret and is looked for in copies")

@@ -36,6 +36,9 @@ check(A("1.43B") == 1_430_000_000.0 and A("828.63M") == 828_630_000.0 and A("769
 check(all(A(x) is None for x in ("--", "/  --", "", None, "n/a", "1.2X", "B")), "-- and anything else -> None")
 check(earncal.surprise(5.66, 4.92) == 0.150407 and earncal.surprise(0.01, -0.03) == 1.333333 and earncal.surprise(1, 0) is None
       and earncal.surprise(None, 1) is None and earncal.surprise(1, None) is None, "surprise: (actual - consensus) / |consensus|, 6 decimals")
+# an estimate next to zero: 7.95 against 0.006 was printed as 132,400%
+check(earncal.surprise(7.95, 0.006) is None and earncal.surprise(0.11, 0.01) == 10.0 and earncal.surprise(-0.12, 0.01) is None and earncal.surprise(0.01, 0.11) == -0.909091,
+      "surprise: none once the difference is more than ten times the estimate, either way")
 
 S = earncal.terminal_symbol
 check(S("COST", "United States") == "COST" and S("HEIa", "United States") == "HEI-A" and S("LENb", "United States") == "LEN-B"
@@ -376,6 +379,13 @@ try:
                 {"report_date": "2026-12-15", "symbol": "HEI.A", "name": "HEICO Corporation", "eps_consensus": 1.64, "eps_actual": None,
                  "reporting_time": "not-supplied", "market_cap": None, "period_ending": "2026-10"},
                 {"report_date": "2026-12-20", "symbol": "NKE", "name": "outside the window"}]
+    near = [("HUCK", 0.006, 7.95), ("ZERO", 0, 0.4), ("SOON", 0.006, None), ("GOOD", 0.02, 0.05)]
+    c.api = lambda *a, **k: [{"report_date": "2026-12-10", "symbol": s, "name": s, "eps_consensus": est, "eps_actual": act} for s, est, act in near]
+    c.reset_runtime_caches()
+    nm = {r["symbol"]: r for r in c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})["results"]}
+    check(all(nm[s]["eps_surprise"] is None and nm[s]["_text"] == {"eps_surprise": "n.m."} and "ten times the estimate" in nm[s]["_why"]["eps_surprise"] for s in ("HUCK", "ZERO"))
+          and "_text" not in nm["SOON"] and nm["SOON"]["eps_surprise"] is None and "_text" not in nm["GOOD"] and nm["GOOD"]["eps_surprise"] == 1.5,
+          f"n.m. with its reason only where both figures are there and the estimate is next to zero: {nm}")
     c.api = fake_api
     c.reset_runtime_caches()
     fb = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})
