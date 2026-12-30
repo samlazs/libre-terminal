@@ -363,4 +363,14 @@ with patch.object(C, "_est_raw", return_value=dual), patch.object(C, "_report_in
     model = _earn_model("GSK", today=day, need_implied=False)
     check(model["latest"]["rev"]["actual"] == 8900e6 and model["rev_currency"] == "GBP", "revenue separate from USD EPS")
 
+
+brk = dict(symbol="BRK-B", currency="USD", market_cap=1255336e6, price_to_book=.00110154,
+           book_value=536413, enterprise_value=-243555e6)
+with patch.object(C, "_first", return_value=dict(period_ending="2026-09-30", common_stock_equity=761368e6)), \
+        patch.object(F, "yahoo_currencies", return_value={"2026-09-30": "USD"}), \
+        patch("composite.equity.comps._financial_data", return_value=dict(currency="USD", total_debt=130783e6,
+                                                                         total_cash=377435e6, ebitda=119417e6, total_revenue=395362e6)):
+    r = C._ev_parts(brk, "USD", {"USD": 1}, "BRK-B")
+    check(round(r["pb"], 2) == 1.65 and round(r["ev_usd"], 3) == 1008.684, "company values across share classes")
+
 done("number_rules")

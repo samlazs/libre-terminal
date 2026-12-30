@@ -459,6 +459,32 @@ def _financial_data(sym):
     return C.cached(("ev_inputs", sym), 900, run, partial_ttl=60)
 
 
+def _class_values(m, sym, major):
+    """The quote can be B shares while Yahoo gives book per A share. Use
+    consolidated amounts throughout when per-share values are inconsistent."""
+    from .financials import yahoo_currencies
+    row = C._first("equity/fundamental/balance", sym, period="quarter", limit=1, provider="yfinance")
+    end = row.get("period_ending")
+    unit = row.get("currency")
+    if end and not unit:
+        named = C._safe(yahoo_currencies, sym, missing="Yahoo statement currency") or {}
+        unit = named.get(str(end)[:10])
+    equity = C.num(row.get("common_stock_equity"))
+    cap = C.num(m.get("market_cap"))
+    pb = cap / equity if end and unit == major and equity and equity > 0 and cap and cap > 0 else None
+    parts = _financial_data(sym)
+    debt, cash = C.num(parts.get("total_debt")), C.num(parts.get("total_cash"))
+    ev = None
+    if parts.get("currency") == major and cap and cap > 0 and debt is not None and cash is not None and min(debt, cash) >= 0:
+        ev = cap + debt - cash
+
+    def ratio(key):
+        v = C.num(parts.get(key))
+        return ev / v if ev and ev > 0 and v and v > 0 else None
+    return dict(m, price_to_book=pb, enterprise_value=ev, enterprise_to_ebitda=ratio("ebitda"),
+                enterprise_to_revenue=ratio("total_revenue"))
+
+
 def bank_or_broker(industry):
     return is_bank(industry) or str(industry or "").strip().lower() == "capital markets"
 
@@ -490,6 +516,10 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
     non-finite or outside its band is blank with a note naming `what` (the symbol)."""
     major = C.MINOR_UNITS.get(ccy, (ccy,))[0]
+    class_mix = (not bank and re.fullmatch(r"[A-Z]{1,5}-[ABC]", what or "") and major and major == m.get("currency")
+                 and 0 < (C.num(m.get("price_to_book")) or 0) < .01)
+    if class_mix:
+        m = _class_values(m, what, major)
     if bank:
         m = dict(m, enterprise_value=None, enterprise_to_ebitda=None, enterprise_to_revenue=None)
     elif (what and m.get("symbol") == what and major and m.get("currency") and major != m["currency"]
@@ -498,6 +528,8 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
         if extra.get("currency") == m["currency"]:
             m = dict(m, **extra)
     out = C._ev_figures(m, ccy, fx, bank=bank)
+    if class_mix:
+        out["note"] = "Multiple share classes: P/B and EV require consolidated market cap, common equity and balances"
     out["fwd_pe"], why = _forward_pe(m, ccy, what)
     if why:
         out["note"] = ". ".join(filter(None, (out["note"], why)))

@@ -71,7 +71,7 @@ test_curves 52 52 52
 test_curves_comm 49 49 49
 test_customs 54 54 54
 test_day_change 58 58 58
-test_day_close 93 93 93
+test_day_close 94 94 94
 test_deals_activism 29 29 29
 test_degraded 31 31 31
 test_demo 132 132 132 browser static desktop mobile
@@ -83,7 +83,7 @@ test_energy_desk 83 83 83
 test_errors 95 95 95
 test_etf_options 34 34 34
 test_etfs 25 25 25
-test_ev 33 33 33
+test_ev 37 37 37
 test_execution 61 61 61
 test_expr 107 107 107
 test_filed_lines 149 149 149
@@ -138,12 +138,13 @@ test_news_story 46 46 46
 test_news_topics 150 150 150
 test_nordic_swiss 32 32 32
 test_num 125 125 125
+test_number_rules 130 130 130
 test_numbers 138 138 138
 test_offerings 87 87 87
 test_ofr_fsi 57 57 57
 test_optionsx 48 48 48
 test_p4 23 23 23
-test_patch_registry 31 31 31
+test_patch_registry 33 33 33
 test_peer_ratios 19 19 19
 test_peer_selection 123 123 123
 test_plumbing 59 59 59
@@ -197,7 +198,7 @@ test_transcripts 195 195 195
 test_treasury 31 31 31
 test_treasury_supply 91 91 91
 test_trust 53 53 53
-test_uid_moves 208 208 208 core layout legacy
+test_uid_moves 216 216 216 core layout legacy
 test_units 236 236 236
 test_updater 194 190 190
 test_usda_ers 36 36 36
