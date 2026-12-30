@@ -6349,7 +6349,8 @@ window.__fcPromise = (async function (T) {
       ok(outRow && !clearPins.length, "table: the pinned name is opaque in every row, also of a peer left out (" + clearPins.join() + ")");
       ok(getComputedStyle(outRow.cells[0]).color !== getComputedStyle(inRow.cells[0]).color && /line-through/.test(getComputedStyle(outRow.cells[0]).textDecorationLine), "peers: a peer left out still looks left out");
       ["hl", "pinrow", "tot", "sub", "comp-excl", "comp-excl hl", "comp-excl tot", "node"].forEach(function (k) { inRow.className = k; ok(solid(inRow.cells[0]), "table: pinned cell opaque in a row marked " + k); });
-      [].slice.call(document.styleSheets).forEach(function (sh) { var rules = []; try { rules = [].slice.call(sh.cssRules); } catch (e) { rules = []; } rules.filter(function (r) { return /\.tv tr[^,]*:hover/.test(r.selectorText || "") && !/td\.heat/.test(r.selectorText); }).forEach(function (r) {      // lt-allow: a stylesheet of another origin has no readable rules, so there is none to check
+      // no look is on here: the hover rules of Pro and Glass are checked with their look on, in test_look_tables.py
+      [].slice.call(document.styleSheets).forEach(function (sh) { var rules = []; try { rules = [].slice.call(sh.cssRules); } catch (e) { rules = []; } rules.filter(function (r) { return /\.tv tr[^,]*:hover/.test(r.selectorText || "") && !/\[data-style/.test(r.selectorText) && !/td\.heat/.test(r.selectorText); }).forEach(function (r) {      // lt-allow: a stylesheet of another origin has no readable rules, so there is none to check
         inRow.className = ""; inRow.cells[0].style.cssText = r.style.cssText; ok(solid(inRow.cells[0]), "table: pinned cell opaque under the pointer (" + r.selectorText + ")"); inRow.cells[0].style.cssText = ""; }); });
       clear();
 

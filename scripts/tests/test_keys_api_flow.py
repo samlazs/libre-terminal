@@ -47,7 +47,9 @@ ENV = local_paths.KEYS_FILE
 SETTINGS = SCRATCH_HOME / ".openbb_platform" / "user_settings.json"
 check(ENV.resolve().is_relative_to(TMP_LOCAL.resolve()), "the key file is a scratch file")
 
-# what the installed data packages ask a key for: read in the background (importing them takes a while)
+# what the installed data packages ask a key for: read in the background (importing them takes a while). They write settings files
+# into their home folder at any moment, so this process gets a home of its own
+PACKAGES_HOME = tempfile.mkdtemp(prefix="home-packages-", dir=TMP_LOCAL)
 packages = subprocess.Popen([sys.executable, "-B", "-c", """
 import json
 from openbb_core.app.router import CommandMap
@@ -57,7 +59,7 @@ for path, model in CommandMap().commands_model.items():
     paths.setdefault(model, []).append(path.strip('/'))
 print('TABLE' + json.dumps([[n, r, bool(f.require_credentials)] for n, p in RegistryLoader.from_extensions().providers.items()
       if p.credentials for m, f in p.fetcher_dict.items() for r in paths.get(m, [])]))
-"""], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+"""], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**os.environ, "USERPROFILE": PACKAGES_HOME, "HOME": PACKAGES_HOME})
 
 # ---- every answer, printed line and thread crash of this run is kept, and searched for the keys at the end
 SEEN: list = []

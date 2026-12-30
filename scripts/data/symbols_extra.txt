@@ -1,0 +1,586 @@
+# Hand-kept part of the search list: symbol | kind | name | other names people type (comma-separated).
+# Kinds: q share, e ETF, m mutual fund, i index, x currency pair, f future, c crypto. An empty name keeps the name filed with the SEC.
+# An optional fifth part is the symbol it ranks after, for a large company or fund in the unsorted last part of the SEC list.
+# A note or a fund that shares its issuer's SEC number is only in the list when it has a line here, under its own name.
+# scripts/build_symbols.py joins this file with the SEC's list of listed companies into terminal/static/symbols.tsv.
+AAPL|q|Apple Inc.|
+MSFT|q|Microsoft Corp|
+NVDA|q|NVIDIA Corp|
+GOOGL|q|Alphabet Inc. Class A|google,youtube
+GOOG|q|Alphabet Inc. Class C|google
+META|q||facebook,instagram,whatsapp
+AMZN|q|Amazon.com Inc|aws
+BRK-B|q|Berkshire Hathaway Inc. Class B|berkshire
+BRK-A|q|Berkshire Hathaway Inc. Class A|berkshire
+BF-B|q|Brown-Forman Corp Class B|jack daniels
+BF-A|q|Brown-Forman Corp Class A|
+JPM|q||jp morgan,j p morgan,chase,jpmorgan
+T|q||att,at t,american telephone
+XOM|q|Exxon Mobil Corp|exxonmobil,exxon mobil
+KO|q|Coca-Cola Co|coke
+PEP|q||pepsi
+LOW|q|Lowe's Companies, Inc.|lowes
+MCD|q||mcdonalds,mickey d,mickey ds,mcd
+HD|q|The Home Depot, Inc.|home depot
+GE|q|GE Aerospace|general electric
+GEV|q||ge vernova
+RTX|q||raytheon
+IBM|q||ibm
+BAC|q||bofa,bank of america
+C|q||citi,citibank
+WFC|q||wells fargo
+GS|q||goldman,goldman sachs
+MS|q||morgan stanley
+AXP|q||amex,american express
+BLK|q||blackrock
+PG|q|The Procter & Gamble Co|p and g,procter gamble
+JNJ|q||j and j
+LLY|q|Eli Lilly and Co|lilly
+MRK|q||merck
+UNH|q||united healthcare
+HPQ|q||hewlett packard
+SBUX|q||starbucks
+DIS|q|The Walt Disney Co|disney
+CMG|q||chipotle
+FDX|q||fedex
+UPS|q||ups
+COP|q|ConocoPhillips|conoco
+ON|q|ON Semiconductor Corp|onsemi
+IT|q||gartner
+GOLD|q||a mark precious metals
+B|q||barrick gold
+CRM|q|Salesforce, Inc.|salesforce
+XYZ|q||square,cash app
+SNAP|q||snapchat
+ASML|q|ASML Holding N.V.|
+TSM|q|Taiwan Semiconductor Manufacturing Co (ADR)|tsmc|AVGO
+BABA|q||alibaba
+BIDU|q||baidu
+TM|q|Toyota Motor Corp (ADR)|
+HMC|q|Honda Motor Co (ADR)|
+SONY|q|Sony Group Corp (ADR)|
+SAP|q|SAP SE (ADR)|
+SHEL|q|Shell plc (ADR)|
+RY|q|Royal Bank of Canada|rbc
+TD|q||td bank
+PBR|q|Petrobras (ADR)|petrobras,petroleo brasileiro
+NVO|q|Novo Nordisk A/S (ADR)|ozempic
+AZN|q|AstraZeneca plc|
+BHP|q|BHP Group Ltd (ADR)|
+BP|q|BP plc (ADR)|british petroleum
+HSBC|q|HSBC Holdings plc (ADR)|
+UL|q|Unilever plc (ADR)|
+NVS|q|Novartis AG (ADR)|
+RHHBY|q|Roche Holding AG (ADR)|
+NSRGY|q|Nestlé S.A. (ADR)|
+TCEHY|q|Tencent Holdings Ltd (ADR)|
+SIEGY|q|Siemens AG (ADR)|
+BYDDY|q|BYD Co Ltd (ADR)|
+SPY|e|SPDR S&P 500 ETF Trust|s and p 500 etf,sp500 etf,sp 500 etf|V
+VOO|e|Vanguard S&P 500 ETF|
+IVV|e|iShares Core S&P 500 ETF|
+VTI|e|Vanguard Total Stock Market ETF|
+QQQ|e|Invesco QQQ Trust|nasdaq etf,nasdaq 100 etf
+QQQM|e|Invesco Nasdaq 100 ETF|
+TQQQ|e|ProShares UltraPro QQQ|
+SQQQ|e|ProShares UltraPro Short QQQ|
+DIA|e|SPDR Dow Jones Industrial Average ETF Trust|dow etf|SPGI
+IWM|e|iShares Russell 2000 ETF|small cap etf
+MDY|e|SPDR S&P MidCap 400 ETF Trust||SPGI
+RSP|e|Invesco S&P 500 Equal Weight ETF|equal weight etf
+SCHD|e|Schwab U.S. Dividend Equity ETF|dividend etf
+JEPI|e|JPMorgan Equity Premium Income ETF|
+VIG|e|Vanguard Dividend Appreciation ETF|
+VYM|e|Vanguard High Dividend Yield ETF|
+VUG|e|Vanguard Growth ETF|
+VTV|e|Vanguard Value ETF|
+VEA|e|Vanguard FTSE Developed Markets ETF|
+VWO|e|Vanguard FTSE Emerging Markets ETF|
+VXUS|e|Vanguard Total International Stock ETF|
+VT|e|Vanguard Total World Stock ETF|
+VGK|e|Vanguard FTSE Europe ETF|europe etf
+ACWI|e|iShares MSCI ACWI ETF|
+EFA|e|iShares MSCI EAFE ETF|
+EEM|e|iShares MSCI Emerging Markets ETF|emerging markets etf
+AAXJ|e|iShares MSCI All Country Asia ex Japan ETF|
+ILF|e|iShares Latin America 40 ETF|
+EWJ|e|iShares MSCI Japan ETF|japan etf
+EWG|e|iShares MSCI Germany ETF|germany etf
+EWU|e|iShares MSCI United Kingdom ETF|uk etf
+EWQ|e|iShares MSCI France ETF|france etf
+EWC|e|iShares MSCI Canada ETF|canada etf
+EWA|e|iShares MSCI Australia ETF|
+EWZ|e|iShares MSCI Brazil ETF|brazil etf
+EWY|e|iShares MSCI South Korea ETF|korea etf
+EWT|e|iShares MSCI Taiwan ETF|taiwan etf
+EWW|e|iShares MSCI Mexico ETF|mexico etf
+INDA|e|iShares MSCI India ETF|india etf
+FXI|e|iShares China Large-Cap ETF|china etf
+MCHI|e|iShares MSCI China ETF|
+KWEB|e|KraneShares CSI China Internet ETF|
+TUR|e|iShares MSCI Turkey ETF|turkey etf
+KSA|e|iShares MSCI Saudi Arabia ETF|
+XLK|e|Technology Select Sector SPDR ETF|tech etf
+XLC|e|Communication Services Select Sector SPDR ETF|
+XLY|e|Consumer Discretionary Select Sector SPDR ETF|
+XLP|e|Consumer Staples Select Sector SPDR ETF|
+XLE|e|Energy Select Sector SPDR ETF|energy etf
+XLF|e|Financial Select Sector SPDR ETF|financials etf
+XLV|e|Health Care Select Sector SPDR ETF|
+XLI|e|Industrial Select Sector SPDR ETF|
+XLB|e|Materials Select Sector SPDR ETF|
+XLRE|e|Real Estate Select Sector SPDR ETF|
+XLU|e|Utilities Select Sector SPDR ETF|utilities etf
+SMH|e|VanEck Semiconductor ETF|semiconductor etf,chip etf
+SOXX|e|iShares Semiconductor ETF|
+IGV|e|iShares Expanded Tech-Software Sector ETF|software etf
+XBI|e|SPDR S&P Biotech ETF|biotech etf
+IBB|e|iShares Biotechnology ETF|
+KBE|e|SPDR S&P Bank ETF|bank etf
+KRE|e|SPDR S&P Regional Banking ETF|regional bank etf
+XHB|e|SPDR S&P Homebuilders ETF|homebuilder etf
+XRT|e|SPDR S&P Retail ETF|
+XOP|e|SPDR S&P Oil & Gas Exploration & Production ETF|
+OIH|e|VanEck Oil Services ETF|
+GDX|e|VanEck Gold Miners ETF|gold miners
+ITA|e|iShares U.S. Aerospace & Defense ETF|defense etf
+JETS|e|U.S. Global Jets ETF|airline etf
+ARKK|e|ARK Innovation ETF|cathie wood
+ICLN|e|iShares Global Clean Energy ETF|
+URA|e|Global X Uranium ETF|uranium etf
+VNQ|e|Vanguard Real Estate ETF|reit etf
+MTUM|e|iShares MSCI USA Momentum Factor ETF|
+QUAL|e|iShares MSCI USA Quality Factor ETF|
+USMV|e|iShares MSCI USA Min Vol Factor ETF|
+AGG|e|iShares Core U.S. Aggregate Bond ETF|bond etf
+BND|e|Vanguard Total Bond Market ETF|
+BNDX|e|Vanguard Total International Bond ETF|
+TLT|e|iShares 20+ Year Treasury Bond ETF|long bond etf,treasury etf
+IEF|e|iShares 7-10 Year Treasury Bond ETF|
+SHY|e|iShares 1-3 Year Treasury Bond ETF|
+SGOV|e|iShares 0-3 Month Treasury Bond ETF|
+BIL|e|SPDR Bloomberg 1-3 Month T-Bill ETF|t bill etf
+TIP|e|iShares TIPS Bond ETF|
+LQD|e|iShares iBoxx $ Investment Grade Corporate Bond ETF|
+HYG|e|iShares iBoxx $ High Yield Corporate Bond ETF|junk bond etf,high yield etf
+JNK|e|SPDR Bloomberg High Yield Bond ETF|
+EMB|e|iShares J.P. Morgan USD Emerging Markets Bond ETF|
+MUB|e|iShares National Muni Bond ETF|muni etf
+BKLN|e|Invesco Senior Loan ETF|loan etf
+BIZD|e|VanEck BDC Income ETF|bdc etf
+GLD|e|SPDR Gold Shares|gold etf,gold shares|MA
+IAU|e|iShares Gold Trust||SPGI
+SLV|e|iShares Silver Trust|silver etf|UBER
+USO|e|United States Oil Fund|oil etf|RCL
+UNG|e|United States Natural Gas Fund|natural gas etf|SNAP
+CORN|e|Teucrium Corn Fund|corn etf
+DBA|e|Invesco DB Agriculture Fund|agriculture etf
+DBC|e|Invesco DB Commodity Index Tracking Fund|commodity etf|SNAP
+UUP|e|Invesco DB US Dollar Index Bullish Fund|dollar etf
+IBIT|e|iShares Bitcoin Trust ETF|bitcoin etf|SPGI
+FBTC|e|Fidelity Wise Origin Bitcoin Fund||RCL
+GBTC|e|Grayscale Bitcoin Trust ETF|
+BTC|e|Grayscale Bitcoin Mini Trust ETF|
+ETHA|e|iShares Ethereum Trust ETF|ethereum etf|RCL
+VFIAX|m|Vanguard 500 Index Fund Admiral Shares|
+VTSAX|m|Vanguard Total Stock Market Index Fund Admiral|
+FXAIX|m|Fidelity 500 Index Fund|
+^GSPC|i|S&P 500|sp500,sp 500,spx,s and p,s p 500,us stock market
+^NDX|i|Nasdaq 100|ndx
+^IXIC|i|Nasdaq Composite|nasdaq
+^DJI|i|Dow Jones Industrial Average|dow,djia,dow jones
+^RUT|i|Russell 2000|rut
+^MID|i|S&P MidCap 400|
+^VIX|i|Cboe Volatility Index (VIX)|vix,fear index
+^VVIX|i|VIX of VIX|vvix
+^VXN|i|Nasdaq 100 Volatility Index|vxn
+^OVX|i|Crude Oil Volatility Index (OVX)|ovx
+^GVZ|i|Gold Volatility Index (GVZ)|gvz
+^MOVE|i|MOVE Index (Treasury volatility)|move index,bond volatility
+^TNX|i|Cboe 10-Year Treasury Yield Index|tnx
+^GSPTSE|i|S&P/TSX Composite|tsx,tsx composite
+^BVSP|i|Ibovespa (Brazil)|bovespa
+^MXX|i|S&P/BMV IPC (Mexico)|
+^STOXX50E|i|Euro Stoxx 50|eurostoxx,stoxx 50
+^STOXX|i|STOXX Europe 600|stoxx 600,stoxx
+^FTSE|i|FTSE 100|ftse,footsie
+^GDAXI|i|DAX (Germany)|dax
+^FCHI|i|CAC 40 (France)|cac,cac 40
+^IBEX|i|IBEX 35 (Spain)|ibex
+FTSEMIB.MI|i|FTSE MIB (Italy)|mib
+^SSMI|i|Swiss Market Index (SMI)|smi index
+^AEX|i|AEX (Netherlands)|
+^OMX|i|OMX Stockholm 30|omxs30
+^N225|i|Nikkei 225|nikkei
+^HSI|i|Hang Seng Index|hang seng
+000001.SS|i|Shanghai Composite|shanghai
+^KS11|i|KOSPI (Korea)|kospi
+^TWII|i|TAIEX (Taiwan)|taiex
+^BSESN|i|BSE Sensex (India)|sensex
+^NSEI|i|Nifty 50 (India)|nifty
+^AXJO|i|S&P/ASX 200 (Australia)|asx,asx 200
+^STI|i|Straits Times Index (Singapore)|
+DX-Y.NYB|i|U.S. Dollar Index (DXY)|dxy
+EURUSD=X|x|Euro / U.S. dollar|eurusd,eur usd,eur,euro dollar,euro usd
+GBPUSD=X|x|British pound / U.S. dollar|gbpusd,gbp usd,sterling,cable
+JPY=X|x|U.S. dollar / Japanese yen|usdjpy,usd jpy,yen
+CHF=X|x|U.S. dollar / Swiss franc|usdchf,usd chf,swiss franc
+CAD=X|x|U.S. dollar / Canadian dollar|usdcad,usd cad,loonie
+AUDUSD=X|x|Australian dollar / U.S. dollar|audusd,aud usd,aussie
+NZDUSD=X|x|New Zealand dollar / U.S. dollar|nzdusd,nzd usd,kiwi
+CNY=X|x|U.S. dollar / Chinese yuan|usdcny,usd cny,yuan,renminbi
+INR=X|x|U.S. dollar / Indian rupee|usdinr,usd inr,rupee
+BRL=X|x|U.S. dollar / Brazilian real|usdbrl,usd brl
+MXN=X|x|U.S. dollar / Mexican peso|usdmxn,usd mxn,peso
+ZAR=X|x|U.S. dollar / South African rand|usdzar,usd zar,rand
+TRY=X|x|U.S. dollar / Turkish lira|usdtry,usd try,lira
+KRW=X|x|U.S. dollar / Korean won|usdkrw,usd krw,won
+SEK=X|x|U.S. dollar / Swedish krona|usdsek,usd sek
+NOK=X|x|U.S. dollar / Norwegian krone|usdnok,usd nok
+EURJPY=X|x|Euro / Japanese yen|eurjpy,eur jpy
+EURGBP=X|x|Euro / British pound|eurgbp,eur gbp
+EURCHF=X|x|Euro / Swiss franc|eurchf,eur chf
+GBPJPY=X|x|British pound / Japanese yen|gbpjpy,gbp jpy
+AUDJPY=X|x|Australian dollar / Japanese yen|audjpy,aud jpy
+EURSEK=X|x|Euro / Swedish krona|eursek,eur sek
+ES=F|f|E-mini S&P 500 futures|s and p futures,sp500 futures,es futures
+NQ=F|f|E-mini Nasdaq-100 futures|nasdaq futures
+YM=F|f|E-mini Dow futures|dow futures
+RTY=F|f|E-mini Russell 2000 futures|russell futures
+ZT=F|f|2-Year Treasury Note futures|
+ZF=F|f|5-Year Treasury Note futures|
+ZN=F|f|10-Year Treasury Note futures|10 year note futures
+ZB=F|f|30-Year Treasury Bond futures|bond futures
+CL=F|f|WTI Crude Oil futures|wti,wti crude,crude futures,oil futures
+BZ=F|f|Brent Crude Oil futures|brent,brent crude
+NG=F|f|Natural Gas futures (Henry Hub)|henry hub,natgas futures
+TTF=F|f|European Natural Gas futures (Dutch TTF)|ttf
+RB=F|f|Gasoline futures (RBOB)|rbob
+HO=F|f|Heating Oil futures|heating oil
+GC=F|f|Gold futures|xauusd,xau
+SI=F|f|Silver futures|xagusd,xag
+HG=F|f|Copper futures|
+PL=F|f|Platinum futures|platinum
+PA=F|f|Palladium futures|palladium
+ZC=F|f|Corn futures|
+ZW=F|f|Chicago Wheat futures|
+KE=F|f|Kansas Wheat futures|
+ZS=F|f|Soybean futures|
+ZM=F|f|Soybean Meal futures|
+ZL=F|f|Soybean Oil futures|
+KC=F|f|Coffee futures|
+CC=F|f|Cocoa futures|
+SB=F|f|Sugar futures|
+CT=F|f|Cotton futures|
+LE=F|f|Live Cattle futures|
+HE=F|f|Lean Hog futures|
+BTC=F|f|Bitcoin futures (CME)|
+BTC-USD|c|Bitcoin|btcusd,btc usd
+ETH-USD|c|Ethereum|ether,ethusd
+SOL-USD|c|Solana|
+XRP-USD|c|XRP|ripple
+BNB-USD|c|BNB|binance coin
+DOGE-USD|c|Dogecoin|doge
+ADA-USD|c|Cardano|
+LTC-USD|c|Litecoin|
+AVAX-USD|c|Avalanche|
+LINK-USD|c|Chainlink|
+RY.TO|q|Royal Bank of Canada|rbc
+TD.TO|q|Toronto-Dominion Bank|td bank
+BNS.TO|q|Bank of Nova Scotia|scotiabank
+BMO.TO|q|Bank of Montreal|
+CM.TO|q|Canadian Imperial Bank of Commerce|cibc
+NA.TO|q|National Bank of Canada|
+ENB.TO|q|Enbridge Inc|
+CNQ.TO|q|Canadian Natural Resources Ltd|
+SU.TO|q|Suncor Energy Inc|
+TRP.TO|q|TC Energy Corp|transcanada
+CNR.TO|q|Canadian National Railway Co|cn rail
+CP.TO|q|Canadian Pacific Kansas City Ltd|cp rail
+SHOP.TO|q|Shopify Inc|
+BCE.TO|q|BCE Inc|bell canada
+T.TO|q|TELUS Corp|
+MFC.TO|q|Manulife Financial Corp|
+SLF.TO|q|Sun Life Financial Inc|
+BN.TO|q|Brookfield Corp|
+ATD.TO|q|Alimentation Couche-Tard Inc|circle k
+L.TO|q|Loblaw Companies Ltd|
+CSU.TO|q|Constellation Software Inc|
+ABX.TO|q|Barrick Mining Corp|
+AEM.TO|q|Agnico Eagle Mines Ltd|
+NTR.TO|q|Nutrien Ltd|
+SHEL.L|q|Shell plc|
+AZN.L|q|AstraZeneca plc|
+HSBA.L|q|HSBC Holdings plc|
+ULVR.L|q|Unilever plc|
+BP.L|q|BP plc|
+GSK.L|q|GSK plc|
+RIO.L|q|Rio Tinto Group|
+GLEN.L|q|Glencore plc|
+DGE.L|q|Diageo plc|
+BATS.L|q|British American Tobacco plc|
+BARC.L|q|Barclays plc|
+LLOY.L|q|Lloyds Banking Group plc|lloyds
+NWG.L|q|NatWest Group plc|
+STAN.L|q|Standard Chartered plc|
+BA.L|q|BAE Systems plc|
+RR.L|q|Rolls-Royce Holdings plc|rolls royce
+VOD.L|q|Vodafone Group plc|
+TSCO.L|q|Tesco plc|
+LSEG.L|q|London Stock Exchange Group plc|
+REL.L|q|RELX plc|
+NG.L|q|National Grid plc|
+SAP.DE|q|SAP SE|
+SIE.DE|q|Siemens AG|
+ALV.DE|q|Allianz SE|
+DTE.DE|q|Deutsche Telekom AG|
+MUV2.DE|q|Munich Re|munich re,munchener ruck
+BAS.DE|q|BASF SE|
+BAYN.DE|q|Bayer AG|
+BMW.DE|q|Bayerische Motoren Werke AG (BMW)|bmw
+MBG.DE|q|Mercedes-Benz Group AG|mercedes,daimler
+VOW3.DE|q|Volkswagen AG (preference)|vw,volkswagen
+P911.DE|q|Porsche AG|
+DBK.DE|q|Deutsche Bank AG|
+CBK.DE|q|Commerzbank AG|
+ADS.DE|q|adidas AG|
+IFX.DE|q|Infineon Technologies AG|
+RHM.DE|q|Rheinmetall AG|
+ENR.DE|q|Siemens Energy AG|
+EOAN.DE|q|E.ON SE|eon
+RWE.DE|q|RWE AG|
+DHL.DE|q|DHL Group|deutsche post
+HLAG.DE|q|Hapag-Lloyd AG|
+MC.PA|q|LVMH Moët Hennessy Louis Vuitton SE|lvmh,louis vuitton
+OR.PA|q|L'Oréal S.A.|loreal
+RMS.PA|q|Hermès International|hermes
+TTE.PA|q|TotalEnergies SE|total
+SAN.PA|q|Sanofi S.A.|
+BNP.PA|q|BNP Paribas S.A.|bnp
+GLE.PA|q|Société Générale S.A.|socgen
+ACA.PA|q|Crédit Agricole S.A.|
+AIR.PA|q|Airbus SE|
+SU.PA|q|Schneider Electric SE|
+AI.PA|q|Air Liquide S.A.|
+KER.PA|q|Kering S.A.|gucci
+CS.PA|q|AXA S.A.|
+DG.PA|q|Vinci S.A.|
+HO.PA|q|Thales S.A.|
+SAF.PA|q|Safran S.A.|
+BN.PA|q|Danone S.A.|
+RNO.PA|q|Renault S.A.|
+ASML.AS|q|ASML Holding N.V.|
+INGA.AS|q|ING Groep N.V.|
+ADYEN.AS|q|Adyen N.V.|
+HEIA.AS|q|Heineken N.V.|
+PHIA.AS|q|Koninklijke Philips N.V.|philips
+PRX.AS|q|Prosus N.V.|
+ABI.BR|q|Anheuser-Busch InBev SA/NV|ab inbev,budweiser
+NESN.SW|q|Nestlé S.A.|nestle
+NOVN.SW|q|Novartis AG|
+RO.SW|q|Roche Holding AG|roche
+UBSG.SW|q|UBS Group AG|ubs
+ZURN.SW|q|Zurich Insurance Group AG|
+CFR.SW|q|Compagnie Financière Richemont S.A.|richemont,cartier
+ABBN.SW|q|ABB Ltd|
+ENEL.MI|q|Enel S.p.A.|
+ENI.MI|q|Eni S.p.A.|
+ISP.MI|q|Intesa Sanpaolo S.p.A.|
+UCG.MI|q|UniCredit S.p.A.|
+RACE.MI|q|Ferrari N.V.|
+STLAM.MI|q|Stellantis N.V.|fiat,peugeot
+LDO.MI|q|Leonardo S.p.A.|
+SAN.MC|q|Banco Santander S.A.|santander
+BBVA.MC|q|Banco Bilbao Vizcaya Argentaria S.A.|bbva
+ITX.MC|q|Industria de Diseño Textil S.A. (Inditex)|inditex,zara
+IBE.MC|q|Iberdrola S.A.|
+TEF.MC|q|Telefónica S.A.|
+VOLV-B.ST|q|AB Volvo Class B|volvo
+VOLV-A.ST|q|AB Volvo Class A|volvo
+ERIC-B.ST|q|Ericsson Class B|ericsson
+ATCO-A.ST|q|Atlas Copco AB Class A|
+INVE-B.ST|q|Investor AB Class B|
+SEB-A.ST|q|Skandinaviska Enskilda Banken AB|seb
+SWED-A.ST|q|Swedbank AB|
+SHB-A.ST|q|Svenska Handelsbanken AB|handelsbanken
+HM-B.ST|q|H & M Hennes & Mauritz AB|h and m
+SAAB-B.ST|q|Saab AB Class B|
+SAND.ST|q|Sandvik AB|
+NOVO-B.CO|q|Novo Nordisk A/S Class B|
+MAERSK-B.CO|q|A.P. Møller - Mærsk A/S Class B|maersk
+DANSKE.CO|q|Danske Bank A/S|
+DSV.CO|q|DSV A/S|
+CARL-B.CO|q|Carlsberg A/S Class B|
+VWS.CO|q|Vestas Wind Systems A/S|
+NOKIA.HE|q|Nokia Oyj|
+NDA-FI.HE|q|Nordea Bank Abp|nordea
+EQNR.OL|q|Equinor ASA|statoil
+DNB.OL|q|DNB Bank ASA|
+7203.T|q|Toyota Motor Corp|toyota
+6758.T|q|Sony Group Corp|sony
+7267.T|q|Honda Motor Co|honda
+9984.T|q|SoftBank Group Corp|softbank
+7974.T|q|Nintendo Co|nintendo
+8306.T|q|Mitsubishi UFJ Financial Group|mufg
+8316.T|q|Sumitomo Mitsui Financial Group|smfg
+6861.T|q|Keyence Corp|
+8035.T|q|Tokyo Electron Ltd|
+9983.T|q|Fast Retailing Co|uniqlo
+6501.T|q|Hitachi Ltd|
+8058.T|q|Mitsubishi Corp|
+9432.T|q|NTT Inc|nippon telegraph
+4063.T|q|Shin-Etsu Chemical Co|
+6098.T|q|Recruit Holdings Co|
+005930.KS|q|Samsung Electronics Co|samsung
+000660.KS|q|SK hynix Inc.|hynix
+005380.KS|q|Hyundai Motor Co|hyundai
+035420.KS|q|NAVER Corp|
+2330.TW|q|Taiwan Semiconductor Manufacturing Co|tsmc
+2317.TW|q|Hon Hai Precision Industry Co (Foxconn)|foxconn
+0700.HK|q|Tencent Holdings Ltd|tencent
+9988.HK|q|Alibaba Group Holding Ltd|
+1299.HK|q|AIA Group Ltd|aia
+0005.HK|q|HSBC Holdings plc|
+3690.HK|q|Meituan|
+1810.HK|q|Xiaomi Corp|
+1211.HK|q|BYD Co Ltd|byd
+0941.HK|q|China Mobile Ltd|
+0939.HK|q|China Construction Bank Corp|
+1398.HK|q|Industrial and Commercial Bank of China|icbc
+600519.SS|q|Kweichow Moutai Co|moutai
+300750.SZ|q|Contemporary Amperex Technology Co (CATL)|catl
+RELIANCE.NS|q|Reliance Industries Ltd|
+TCS.NS|q|Tata Consultancy Services Ltd|
+HDFCBANK.NS|q|HDFC Bank Ltd|
+INFY.NS|q|Infosys Ltd|
+ICICIBANK.NS|q|ICICI Bank Ltd|
+SBIN.NS|q|State Bank of India|
+BHARTIARTL.NS|q|Bharti Airtel Ltd|airtel
+ITC.NS|q|ITC Ltd|
+LT.NS|q|Larsen & Toubro Ltd|
+BBCA.JK|q|PT Bank Central Asia Tbk|bca
+BHP.AX|q|BHP Group Ltd|
+CBA.AX|q|Commonwealth Bank of Australia|commbank
+CSL.AX|q|CSL Ltd|
+NAB.AX|q|National Australia Bank Ltd|
+WBC.AX|q|Westpac Banking Corp|
+ANZ.AX|q|ANZ Group Holdings Ltd|
+MQG.AX|q|Macquarie Group Ltd|
+WES.AX|q|Wesfarmers Ltd|
+FMG.AX|q|Fortescue Ltd|
+D05.SI|q|DBS Group Holdings Ltd|dbs
+O39.SI|q|Oversea-Chinese Banking Corp|ocbc
+PETR4.SA|q|Petrobras (preferred, PN)|petrobras,petroleo brasileiro
+PETR3.SA|q|Petrobras (common, ON)|petrobras,petroleo brasileiro
+VALE3.SA|q|Vale S.A.|
+ITUB4.SA|q|Itaú Unibanco Holding S.A.|itau
+BBDC4.SA|q|Banco Bradesco S.A.|
+WALMEX.MX|q|Walmart de México|walmex
+AMXB.MX|q|América Móvil S.A.B. de C.V.|
+2222.SR|q|Saudi Arabian Oil Co (Aramco)|aramco,saudi aramco
+NPN.JO|q|Naspers Ltd|
+TEVA.TA|q|Teva Pharmaceutical Industries Ltd|
+
+# Large companies in the unsorted part of the SEC list: where they rank
+SPCX|q|Space Exploration Technologies Corp.|spacex|AVGO
+ANT|q|||AVGO
+TRP|q||tc energy|RCL
+WDS|q||woodside|EOG
+KOF|q|Coca-Cola FEMSA SAB de CV (ADR)||TPR
+TX|q|||DTM
+ICL|q|||SNAP
+TEO|q|||NIO
+MCY|q|||NIO
+
+# Older and everyday names
+ELV|q||anthem,wellpoint
+BKNG|q||priceline,booking com
+CVX|q||chevron texaco
+GEN|q||symantec,norton
+KDP|q||dr pepper
+VTRS|q||mylan
+MDLZ|q||kraft foods,mondelez
+LUMN|q||centurylink
+BALL|q||ball corp
+CCI|q||crown castle
+MO|q||altria,philip morris usa
+ADBE|q||photoshop
+BMY|q||bristol myers,celgene
+CL|q||colgate
+TMUS|q||t mobile,tmobile,sprint
+VZ|q||verizon
+CMCSA|q||comcast,nbc
+SWK|q||black and decker
+NSC|q||norfolk southern
+F|q||ford motor
+GM|q||general motors,chevy
+ACN|q||andersen consulting
+STLA|q||chrysler,fiat
+EL|q||estee lauder
+TPR|q||coach
+NEE|q||florida power and light
+INTU|q||turbotax,quickbooks
+PCG|q||pacific gas and electric,pg and e
+
+# Exchange-traded notes and pooled funds: the SEC list has them under their issuer
+VXX|e|iPath Series B S&P 500 VIX Short-Term Futures ETN|vix etn
+VXZ|e|iPath Series B S&P 500 VIX Mid-Term Futures ETN|
+DJP|e|iPath Bloomberg Commodity Index Total Return ETN|
+GRN|e|iPath Series B Carbon ETN|carbon etn
+ATMP|e|iPath Select MLP ETN|
+TAPR|e|Innovator Equity Defined Protection ETF - 2 Yr|
+GBUG|e|Sprott Active Gold & Silver Miners ETF|
+UVXY|e|ProShares Ultra VIX Short-Term Futures ETF|
+SVXY|e|ProShares Short VIX Short-Term Futures ETF|
+VIXY|e|ProShares VIX Short-Term Futures ETF|
+VIXM|e|ProShares VIX Mid-Term Futures ETF|
+UCO|e|ProShares Ultra Bloomberg Crude Oil|
+SCO|e|ProShares UltraShort Bloomberg Crude Oil|
+BOIL|e|ProShares Ultra Bloomberg Natural Gas|
+KOLD|e|ProShares UltraShort Bloomberg Natural Gas|
+AGQ|e|ProShares Ultra Silver|
+ZSL|e|ProShares UltraShort Silver|
+UGL|e|ProShares Ultra Gold|
+GLL|e|ProShares UltraShort Gold|
+YCL|e|ProShares Ultra Yen|
+YCS|e|ProShares UltraShort Yen|
+ULE|e|ProShares Ultra Euro|
+EUO|e|ProShares UltraShort Euro|
+UVIX|e|Volatility Shares 2x Long VIX Futures ETF|
+SVIX|e|Volatility Shares -1x Short VIX Futures ETF|
+BDRY|e|Breakwave Dry Bulk Shipping ETF|
+BWET|e|Breakwave Tanker Shipping ETF|
+USCI|e|United States Commodity Index Fund|
+CPER|e|United States Copper Index Fund|copper etf
+CANE|e|Teucrium Sugar Fund|sugar etf
+WEAT|e|Teucrium Wheat Fund|wheat etf
+SOYB|e|Teucrium Soybean Fund|soybean etf
+TAGS|e|Teucrium Agricultural Fund|
+FNGU|e|MicroSectors FANG+ 3X Leveraged ETN|
+FNGD|e|MicroSectors FANG+ -3X Inverse Leveraged ETN|
+FNGO|e|MicroSectors FANG+ 2X Leveraged ETN|
+FNGS|e|MicroSectors FANG+ ETN|
+BULZ|e|MicroSectors FANG & Innovation 3X Leveraged ETN|
+BERZ|e|MicroSectors FANG & Innovation -3X Inverse Leveraged ETN|
+GDXU|e|MicroSectors Gold Miners 3X Leveraged ETN|
+GDXD|e|MicroSectors Gold Miners -3X Inverse Leveraged ETN|
+OILU|e|MicroSectors Oil & Gas Exploration & Production 3X Leveraged ETN|
+OILD|e|MicroSectors Oil & Gas Exploration & Production -3X Inverse Leveraged ETN|
+NRGU|e|MicroSectors U.S. Big Oil 3X Leveraged ETN|
+NRGD|e|MicroSectors U.S. Big Oil -3X Inverse Leveraged ETN|
+BNKU|e|MicroSectors U.S. Big Banks 3X Leveraged ETN|
+BNKD|e|MicroSectors U.S. Big Banks -3X Inverse Leveraged ETN|
+FLYU|e|MicroSectors Travel 3X Leveraged ETN|
+FLYD|e|MicroSectors Travel -3X Inverse Leveraged ETN|
+WTIU|e|MicroSectors Energy 3X Leveraged ETN|
+WTID|e|MicroSectors Energy -3X Inverse Leveraged ETN|
+SPYU|e|MAX S&P 500 4X Leveraged ETN|
+JETU|e|MAX Airlines 3X Leveraged ETN|
+JETD|e|MAX Airlines -3X Inverse Leveraged ETN|
+CARU|e|MAX Auto Industry 3X Leveraged ETN|
+CARD|e|MAX Auto Industry -3X Inverse Leveraged ETN|
+GLDI|e|ETRACS Gold Shares Covered Call ETN|
+SLVO|e|ETRACS Silver Shares Covered Call ETN|
+USOI|e|ETRACS Crude Oil Shares Covered Call ETN|
+AMJB|e|J.P. Morgan Alerian MLP Index ETN|
+VYLD|e|J.P. Morgan Inverse VIX Short-Term Futures ETN|
