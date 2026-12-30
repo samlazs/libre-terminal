@@ -1,6 +1,7 @@
 """Libre Chat sending, against the in-process fake relay (made-up keys): the state shown for a message is always true.
 
-Covers: two clicks on one message; a client_id used for another content, chat or identity; a late yes, also after thousands of other messages; the message coming back from a
+Covers: two clicks on one message, also in two programs within one second; the same words many times in one second; a client_id used
+for another content, chat, kind of chat or identity; a late yes, also after thousands of other messages; the message coming back from a
 relay; every relay saying no; a message that nobody has is taken back without a trace; too old; deleted; a full disk;
 nothing taken while a relay is away goes out when it comes back; the same over HTTP. test_chat_outbox_kill.py stops the
 program in the middle.
@@ -22,6 +23,7 @@ from nostr_fake_relay import FakeRelay  # noqa: E402
 from chat import constants as K  # noqa: E402
 from chat import crypto, dm, http_api, outbox, room  # noqa: E402
 from chat import events as E  # noqa: E402
+from chat import service as service_module  # noqa: E402
 from chat.relay import RelayPool, _RelayConn  # noqa: E402
 from chat.service import ChatService  # noqa: E402
 
@@ -198,6 +200,11 @@ def test_bound():
                          ("another reply", lambda: send(svc, reply_to="ab" * 32))):
             check(refusal(fn) == "client_id_mismatch", f"{what}: refused (got {refusal(fn)})")
         check(send(svc)["send"]["state"] == "accepted" and len(r.published_ids()) == n, "the same again: nothing is sent")
+        card = [["lt-card", "dash1", "card1"]]          # a room id is a valid person too
+        send(svc, cid="message-0009", extra_tags=card)
+        n = len(r.published_ids())
+        check(refusal(lambda: svc.send_dm(GLOBAL, TEXT, extra_tags=card, client_id="message-0009")) == "client_id_mismatch" and len(r.published_ids()) == n,
+              "the same name, words and number, but private instead of in a room: refused")
         for bad in ("short", "x" * 65, "with space", 5):
             check("client_id must be" in refusal(lambda bad=bad: send(svc, cid=bad)), f"client_id {str(bad)[:12]!r}: refused")
         offline = svc.outbox.asked
@@ -231,6 +238,97 @@ def test_two_clicks():
         check(out == ["accepted"] * 5 and len(r.published_ids()) == 1, f"five clicks at once: one message (got {out} {len(r.published_ids())})")
         a, b = svc.send_room_message("ok"), svc.send_room_message("ok")
         check(a["event"]["id"] != b["event"]["id"] and b["seq"], "the same words written twice are two messages")
+    finally:
+        svc.shutdown()
+        r.stop()
+
+
+class OneSecond:
+    """Every message is written in the same second."""
+
+    def __init__(self, now=None):
+        self.now = now or int(time.time())
+
+    def __enter__(self):
+        self.real = service_module.fresh
+        service_module.fresh = lambda build, exists: outbox.fresh(build, exists, self.now)
+
+    def __exit__(self, *_):
+        service_module.fresh = self.real
+
+
+def in_two_programs(r, scope, cids, policy=None):
+    """Two programs on one folder send the same words in the same second, each having looked before the other one wrote. -> their
+    answers"""
+    r.ok_policy = policy
+    a = make([r])
+    b = make([r], path=a.store.dir)
+    out, both = {}, threading.Barrier(2)
+    for svc in (a, b):
+        def file_send(*args, real=svc._file_send, first=[True], **kw):  # noqa: B006
+            if first:
+                first.clear()
+                both.wait(5)
+            return real(*args, **kw)
+        svc._file_send = file_send
+
+    def go(svc, name, cid):
+        try:
+            out[name] = send(svc, scope, cid=cid)
+        except Exception as e:  # noqa: BLE001
+            out[name] = e
+    try:
+        with OneSecond():
+            ts = [threading.Thread(target=go, args=(svc, n, cid)) for n, (svc, cid) in enumerate(zip((a, b), cids, strict=True))]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        rows = a._sql("SELECT COUNT(*) FROM outbox")[0][0], a._sql("SELECT COUNT(*) FROM events WHERE scope=?", (scope,))[0][0]
+        return out[0], out[1], rows
+    finally:
+        a.shutdown()
+        b.shutdown()
+
+
+def test_two_programs_one_second():
+    r = FakeRelay().start()
+    try:
+        for scope in ("room", "dm"):
+            for policy, state in ((None, "accepted"), (lambda ev: (False, "no"), "refused"), (lambda ev: None, "unknown")):
+                with r.lock:
+                    r.received_events.clear()
+                    r.events.clear()
+                one_, two, rows = in_two_programs(r, scope, ("message-0001", "message-0001"), policy)
+                check(isinstance(one_, dict) and isinstance(two, dict), f"{scope}: both answer (got {one_!r:.100} {two!r:.100})")
+                sent = sent_to(r)
+                check(rows == (1, 1) and len(sent) == 1, f"{scope}, {state}: one message, one wrap (got {rows}, {len(sent)})")
+                check(one_["send"]["seq"] == two["send"]["seq"] and one_["seq"] == two["seq"] is not None and one_["event"]["id"] == two["event"]["id"]
+                      and one_["send"]["state"] == two["send"]["state"] == state, f"{scope}: the same answer, {state} (got {one_['send']} {two['send']})")
+            with r.lock:
+                r.received_events.clear()
+                r.events.clear()
+            one_, two, rows = in_two_programs(r, scope, ("message-0001", "message-0002"))
+            check(rows == (2, 2) and len({e["id"] for e in sent_to(r)}) == 2 and one_["event"]["id"] != two["event"]["id"]
+                  and one_["send"]["state"] == two["send"]["state"] == "accepted", f"{scope}: under two names they are two messages, each filed (got {rows})")
+    finally:
+        r.stop()
+
+
+def test_many_in_one_second():
+    r = FakeRelay().start()
+    svc = make([r])
+    try:
+        now = int(time.time())
+        for scope in ("room", "dm"):
+            with OneSecond(now):
+                got = [send(svc, scope, cid=f"bump-{scope}-{i:02}") for i in range(13)]
+                check(all(g["seq"] for g in got) and [g["send"]["client_id"] for g in got] == [f"bump-{scope}-{i:02}" for i in range(13)]
+                      and len({g["event"]["created_at"] for g in got}) == 13, f"{scope}: thirteen times the same words in one second: each its own message")
+        check(len({e["id"] for e in sent_to(r)}) == 26 and svc._sql("SELECT COUNT(*) FROM outbox")[0][0] == 26, "every wrap that went out is on file")
+        outbox.FRESH_SEC, keep = 13, outbox.FRESH_SEC
+        n = len(r.received_events)
+        with OneSecond(now):
+            check("many times" in refusal(lambda: send(svc, cid="bump-room-99")) and len(r.received_events) == n, "without a free second nothing is sent")
+        outbox.FRESH_SEC = keep
     finally:
         svc.shutdown()
         r.stop()
@@ -399,6 +497,8 @@ if __name__ == "__main__":
     test_offline_then_user()
     test_bound()
     test_two_clicks()
+    test_two_programs_one_second()
+    test_many_in_one_second()
     test_answers()
     test_take_back_and_old()
     test_own_after_change()

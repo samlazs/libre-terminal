@@ -13,8 +13,12 @@ Sending again hands out the same signed event, which relays and readers keep onc
 for RETRY_SEC; later readers that come back would no longer see it, and it is refused as too old. A message nobody has
 (waiting, refused) can be taken back without a trace.
 
-client_id is the page's own name for one message. It is bound to the identity, the chat and the content: used with
-anything else it is refused. A message sent without one gets a name of its own and is refused while no relay is connected.
+client_id is the page's own name for one message. It is bound to the identity, the kind of chat, the chat and the content,
+in the same transaction that stores the message and before anything leaves the computer: used with anything else it is
+refused. Of two programs that send under one client_id at the same moment only the first makes and sends the message; the other
+waits for what became of it and answers the same (_other_was_first). The same words twice under two names are two messages:
+the later one gets the next free second. A message sent without a client_id gets a name of its own and is refused while no
+relay is connected.
 
 For a private message the state is that of the recipient's copy; the copy for the owner's other devices is not followed.
 """
@@ -30,6 +34,7 @@ from contextlib import contextmanager
 from . import constants
 
 RETRY_SEC = constants.RESUME_OVERLAP_SEC
+FRESH_SEC = 60                                            # how far the time of a message may be moved to make it a new one
 SHOWN = 200                                               # messages listed at once
 CLIENT_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 
@@ -86,6 +91,10 @@ class MessageGone(SendRefused):
 class NotTakenBack(SendRefused):
     code = "may_have_arrived"
     text = "A relay was asked to deliver this message, so it may have arrived. Delete it instead."
+
+
+def _kind(row: dict) -> str:
+    return "room" if row["scope"] == "room" else "dm"
 
 
 def digest(*parts) -> str:
@@ -284,12 +293,23 @@ class SendMixin:
     def _online(self) -> bool:
         return any(h["connected"] for h in self.relay_health())
 
-    def _known_send(self, client_id: str | None, me: str, peer: str, content_digest: str) -> dict | None:
-        """The message this client_id names, or None. SendRefused when it names another one."""
+    def _known_send(self, client_id: str | None, me: str, kind: str, peer: str, content_digest: str) -> dict | None:
+        """The message this client_id names, or None. SendRefused when it names another one. kind: "room" | "dm"."""
         row = self.outbox.get(client_id) if client_id else None
-        if row is not None and (row["pubkey"], row["peer"], row["digest"]) != (me, peer, content_digest):
+        if row is not None and (row["pubkey"], _kind(row), row["peer"], row["digest"]) != (me, kind, peer, content_digest):
             raise SendRefused()
         return row
+
+    def _other_was_first(self, client_id: str | None, me: str, kind: str, peer: str, content_digest: str) -> dict | None:
+        """This message could not be filed: another program did it a moment ago. Its answer, as soon as the relays have settled it
+        there; nothing is sent from here. None: only the second is taken, by another message with the same words."""
+        deadline = time.monotonic() + constants.PUBLISH_WAIT_SEC + 1
+        while (row := self._known_send(client_id, me, kind, peer, content_digest)) is not None:
+            if row["state"] in ("accepted", "refused") or time.monotonic() >= deadline or self._stop.is_set():
+                info = self._send_info(row)
+                return {**info, "event": json.loads(row["raw_json"]), "outer": None, "send": info}
+            time.sleep(0.05)
+        return None
 
     def _file_send(self, client_id: str | None, ev: dict, outer: dict, content_digest: str, wraps: list, **where) -> int | None:
         """Store a message together with its outbox row. -> its seq."""
@@ -301,7 +321,7 @@ class SendMixin:
         left = row["created_at"] + RETRY_SEC - int(self._clock())
         open_ = row["state"] != "accepted" and not row["deleted"]
         return {"client_id": row["client_id"], "id": row["event_id"], "seq": row["seq"],
-                "scope": "room" if row["scope"] == "room" else "dm", "peer": row["peer"], "created_at": row["created_at"],
+                "scope": _kind(row), "peer": row["peer"], "created_at": row["created_at"],
                 "control": row["scope"] == "dmctl", "state": row["state"], "can_retry": open_ and left >= 0,
                 "too_old": open_ and left < 0,
                 "can_take_back": open_ and row["state"] in ("waiting", "refused") and row["scope"] != "dmctl",
@@ -377,8 +397,8 @@ class SendMixin:
 def fresh(build, exists, now: float | None = None):
     """build(created_at) for the first second whose event is not stored yet: the same words twice are two messages."""
     at = int(time.time() if now is None else now)
-    for n in range(10):
+    for n in range(FRESH_SEC):
         made = build(at + n)
         if not exists(made["id"]):
             return made
-    return made
+    raise ValueError("the same message was sent many times just now; wait a moment")

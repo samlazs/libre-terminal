@@ -1358,19 +1358,24 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
             raise ValueError("empty message")
         content_digest = digest(content, reply_to, extra_tags, mentions)
         with self._one_send(client_id):
-            known = self._known_send(client_id, me, rk.room_id, content_digest)
+            what = (client_id, me, "room", rk.room_id, content_digest)
+            known = self._known_send(*what)
             if known is not None:
                 return self._send_again(known)
             if online:
                 self._post_pending_meta(rk)
-            ev, outer = self._build_room_message(sk, rk, content, reply_to, extra_tags, pow_bits, mentions)
+            while True:
+                ev, outer = self._build_room_message(sk, rk, content, reply_to, extra_tags, pow_bits, mentions)
+                try:
+                    seq = self._file_send(client_id, ev, outer, content_digest, [outer], scope="room", peer=rk.room_id,
+                                          reply_to=reply_to, outer_id=outer["id"], outer_pubkey=outer["pubkey"])
+                    break
+                except sqlite3.IntegrityError:      # another program on this folder was first
+                    got = self._other_was_first(*what)
+                    if got is not None:
+                        return got
             self._remember(ev["id"], ev["created_at"])
             self._remember(outer["id"], outer["created_at"], outer["sig"])
-            try:
-                seq = self._file_send(client_id, ev, outer, content_digest, [outer], scope="room", peer=rk.room_id,
-                                      reply_to=reply_to, outer_id=outer["id"], outer_pubkey=outer["pubkey"])
-            except sqlite3.IntegrityError:          # another program on this folder was first with this client_id
-                return self._send_again(self._known_send(client_id, me, rk.room_id, content_digest))
             self._notify()
             acks = self._hand_out("room", rk.room_id, [outer]) if online else {}
             self._record_acks(ev["id"], acks)
@@ -1687,30 +1692,35 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
                 raise ValueError("only your own messages in this thread can be edited or unsent")
         extra_tags = (extra + self._name_tags()) or None
         with self._one_send(client_id):
-            known = self._known_send(client_id, me, peer_pubkey, content_digest)
+            what = (client_id, me, "dm", peer_pubkey, content_digest)
+            known = self._known_send(*what)
             if known is not None:
                 return self._send_again(known)
-            at = fresh(lambda t: dm.build_rumor(me, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags, created_at=t),
-                       self.store.get_event)["created_at"]
-            rumor, to_peer, to_self = dm.wrap_dm_pair(sk, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags, now=at)
-            for w in (to_peer, to_self):
-                ok, why = events.validate_event(w)
-                if not ok:
-                    raise ValueError(f"message not sendable: {why}")
             targets, own, has_inbox = self._dm_targets(peer_pubkey)
+            while True:
+                at = fresh(lambda t: dm.build_rumor(me, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags, created_at=t),
+                           self.store.get_event)["created_at"]
+                rumor, to_peer, to_self = dm.wrap_dm_pair(sk, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags, now=at)
+                for w in (to_peer, to_self):
+                    ok, why = events.validate_event(w)
+                    if not ok:
+                        raise ValueError(f"message not sendable: {why}")
+                try:
+                    with self._write_lock:
+                        if ctl is None:
+                            self.store.promote_request(peer_pubkey)
+                        seq = self._file_send(client_id, rumor, to_peer, content_digest, [to_peer, to_self], peer=peer_pubkey,
+                                              **({"scope": "dmctl"} if ctl is not None else {"scope": "dm", "reply_to": reply_to}))
+                        if ctl is not None:
+                            self.store.apply_dm_control(ctl[0], ctl[1], me, peer_pubkey, content, rumor["created_at"])
+                    break
+                except sqlite3.IntegrityError:      # another program on this folder was first
+                    got = self._other_was_first(*what)
+                    if got is not None:
+                        return got
             self._remember(rumor["id"], None)
             self._remember(to_peer["id"], None, to_peer["sig"])
             self._remember(to_self["id"], None, to_self["sig"])
-            try:
-                with self._write_lock:
-                    if ctl is None:
-                        self.store.promote_request(peer_pubkey)
-                    seq = self._file_send(client_id, rumor, to_peer, content_digest, [to_peer, to_self], peer=peer_pubkey,
-                                          **({"scope": "dmctl"} if ctl is not None else {"scope": "dm", "reply_to": reply_to}))
-                    if ctl is not None:
-                        self.store.apply_dm_control(ctl[0], ctl[1], me, peer_pubkey, content, rumor["created_at"])
-            except sqlite3.IntegrityError:          # another program on this folder was first with this client_id
-                return self._send_again(self._known_send(client_id, me, peer_pubkey, content_digest))
             self._notify()
             acks = self._publish_to(to_peer, targets, before=self._ask) if online else {}
             self_acks = self._publish_to(to_self, own) if online else {}

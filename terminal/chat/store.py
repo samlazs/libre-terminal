@@ -830,7 +830,8 @@ class ChatStore:
                      received_at: int | None = None, raw_json: str | None = None, outer_id: str = "",
                      outer_pubkey: str = "", also=None) -> int | None:
         """Store a (validated) event. -> its seq, or None when the id is already stored. outer_id / outer_pubkey: the
-        room wrap that carried it (kept so the author can delete the wrap too). also(db) runs in the same transaction."""
+        room wrap that carried it (kept so the author can delete the wrap too). also(db) runs in the same transaction; with it an
+        id that is already stored raises sqlite3.IntegrityError, and nothing is stored."""
         raw = raw_json if raw_json is not None else json.dumps(ev, ensure_ascii=False, separators=(",", ":"))
         row = (ev["id"], ev["kind"], ev["pubkey"], ev["created_at"], int(received_at or time.time()), scope,
                peer or "", reply_to, ev["content"], json.dumps(ev["tags"], ensure_ascii=False, separators=(",", ":")),
@@ -842,6 +843,8 @@ class ChatStore:
                     "INSERT OR IGNORE INTO events (id, kind, pubkey, created_at, received_at, scope, peer, reply_to,"
                     " content, tags_json, raw_json, outer_id, outer_pubkey) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
                 if cur.rowcount != 1:
+                    if also is not None:
+                        raise sqlite3.IntegrityError("this event is stored already")
                     return None
                 seq = cur.lastrowid
                 if also is not None:
