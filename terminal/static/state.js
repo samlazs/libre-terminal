@@ -107,6 +107,7 @@
       Object.keys(x).forEach(function (k) { if (k[0] === "_" && k !== "_rev") delete x[k]; });
       T.migratePrivateState(x);
       x.ui = x.ui || {}; x.ui.collapsed = x.ui.collapsed || {};
+      if (x.ui.addr === undefined) x.ui.addr = true;
       return x;
     }
     async function reconcile(st, tag) {
@@ -204,6 +205,8 @@
     }
     function start(st, tag) {
       owner = S.state; token = tag; base = copy(unpack(st));
+      // Stable across saves and fresh starts. The revision and generation stay in the write token.
+      S.stateScope = scope(tag).split("-")[0] || null;
       if (tag && typeof BroadcastChannel === "function") {
         try {
           channel = new BroadcastChannel("terminal.state." + scope(tag));

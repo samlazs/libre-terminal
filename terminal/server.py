@@ -481,8 +481,10 @@ def _save_state(obj, headers):
             return 400, {"detail": "Unknown save action."}, base
         if action in ("import", "layout"):
             prior_ui = old.get("ui", {})
+            supplied = incoming.get("ui", {})
             if (incoming["private"] != previous["private"] or
-                    any(incoming.get("ui", {}).get(k) != prior_ui.get(k) for k in ("addr", "history"))):
+                    any(k in supplied and supplied[k] != prior_ui.get(k, default)
+                        for k, default in (("addr", True), ("history", None)))):
                 return 400, {"detail": "Layout contains private changes."}, base
             result["private"] = previous["private"]
             result["ui"] = {**prior_ui, **{k: v for k, v in incoming.get("ui", {}).items()
@@ -490,10 +492,12 @@ def _save_state(obj, headers):
             result["last"] = old.get("last")
             if action == "layout":
                 for key in LAYOUT_SHAPE:
-                    if key not in incoming:
+                    if key != "ui" and key not in incoming:
                         result.pop(key, None)
         elif action == "private":
             result = {**previous, "private": incoming["private"], "_rev": rev + 1}
+        if "addr" in old.get("ui", {}) and "addr" not in result.get("ui", {}):
+            result.setdefault("ui", {})["addr"] = old["ui"]["addr"]
         if expected:
             result["_op"] = op
             result["_savedRev"] = rev + 1
@@ -527,7 +531,8 @@ STATE_SHAPE = {**LAYOUT_SHAPE, **PRIVATE_SHAPE, "private": dict, "v": int, "uidr
                "_rev": int, "last": (dict, type(None))}
 REVIEW_KEYS = {"reviewed_at_utc", "reviewed_symbols"}
 LOCAL_KEYS = set(PRIVATE_SHAPE) | REVIEW_KEYS | {"private", "checkpoints", "research", "activeListId"}
-UNSUPPORTED_STATE = {"forbidden or misplaced state field", "invalid legacy state", "invalid private state", "'private' has the wrong type"}
+UNSUPPORTED_STATE = {"forbidden or misplaced state field", "invalid legacy state", "invalid private state",
+                     "'private' has the wrong type", "invalid address history setting"}
 FORBIDDEN_KEYS = {"__proto__", "constructor", "prototype"}
 
 
@@ -615,6 +620,8 @@ def validate_state(obj, *, stored=False) -> str | None:
             return f"'{k}' has the wrong type"
         if not _safe_tree(v, k in LAYOUT_SHAPE):
             return "forbidden or misplaced state field"
+    if not isinstance(obj.get("ui", {}).get("addr", True), bool):
+        return "invalid address history setting"
     if "private" in obj and not _valid_private(obj["private"]):
         return "invalid private state"
     if any(k in obj for k in PRIVATE_SHAPE):

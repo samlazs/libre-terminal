@@ -176,6 +176,12 @@
     notice: notice, download: function (doc) { T.download("private-draft.json", JSON.stringify(doc), "application/json"); }
   });
   T.saveState = writer.mark;
+  T.addressHistory = function () { return !S.stateBroken && S.state.ui.addr === true; };
+  T.setAddressHistory = function (on) {
+    if (typeof on !== "boolean" || S.stateBroken || S.state.ui.addr === on) return;
+    S.state.ui.addr = on;
+    T.saveState();
+  };
   /** Chart PNG exports carry a small "Libre Terminal" footer unless turned off: a look preference (state.ui), never a layout edit. */
   T.pngAttribution = function () { return !(S.state.ui && S.state.ui.pngAttribution === false); };
   T.setPngAttribution = function (on) { S.state.ui = S.state.ui || {}; S.state.ui.pngAttribution = !!on; if (T.saveState) T.saveState(); };

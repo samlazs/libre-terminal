@@ -30,7 +30,13 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
          "earlier page saved after service reported built");
   early.writer.close();
   document.querySelector("iframe").remove();
-  const a = await page(), b = await page();
+  const a = await page();
+  assert(a.addressHistory() && a.S.state.ui.addr === true, "history defaults on");
+  a.setAddressHistory(false);
+  await save(a);
+  const b = await page();
+  assert(!b.addressHistory() && a.S.stateScope === b.S.stateScope && /^[a-f0-9]{24}$/.test(b.S.stateScope),
+         "saved consent or opaque root/profile");
   a.openDashboard("d:markets", "overview", false, {Symbol:"AAA", Country:"CA"});
   await save(a);
   await b.writer.refresh();
@@ -117,7 +123,7 @@ server.log = lambda *_: None
 assert server.STATE_FILE.is_relative_to(TMP_LOCAL)
 server.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
 server.STATE_FILE.write_text(json.dumps({
-    "v": 4, "uidrev": "1.9.2", "_rev": 2, "ui": {"addr": False},
+    "v": 4, "uidrev": "1.9.2", "_rev": 2,
     "dashboards": {"user:one": {**desk, "id": "user:one", "name": "Mine", "source": "user"}},
     "private": {"v": 1, "watchlists": [{"id": "watch", "name": "Mine", "symbols": ["ABC"]}], "watchlist": "watch"}
 }), encoding="utf-8")

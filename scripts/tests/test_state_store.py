@@ -29,6 +29,8 @@ def request(data=None, base="", operation="a", action="save", path="/api/state")
 
 code, initial, base = request()
 check(code == 200 and base and not initial, "fresh root has a write identity")
+with state_store.locked(file.parent.parent / "other" / "state", server._state_lock) as other:
+    check(other != base.split(".")[0], "different data roots have different opaque profile identities")
 draft = {"v": 4, "uidrev": "1.9.2", "groups": {"one": {"Symbol": "A"}}}
 check(request({**draft, "_rev": 9}, base)[0] == 409, "reject stale revision against empty store")
 code, receipt, first = request(draft, base)
@@ -44,6 +46,8 @@ check(code == 200 and receipt["rev"] == 2 and token != first, "lock released")
 candidate = {**draft, "_rev": 2, "ui": {"addr": True}, "private": {"v": 1, "notes": {"bad": "no"}}}
 check(request(candidate, token, "x", "import")[0] == 400, "layout import cannot smuggle private fields or consent")
 candidate.pop("private")
+check(request(candidate, token, "x", "import")[0] == 400, "import cannot change consent alone")
+check(request({**candidate, "ui": {"addr": 1}}, token)[0] == 400, "history setting must be boolean")
 candidate["ui"]["addr"] = False
 with patch.object(state_store, "preserve", side_effect=OSError(28, "full")):
     check(request(candidate, token, "x", "import")[0] == 503 and request()[2] == token, "missing preimage aborts import")
@@ -70,7 +74,7 @@ old = {**draft, "_rev": 11, "private": {"v": 1, "notes": {"ONE": "prior"}}}
 file.write_text(json.dumps(old), encoding="utf-8")
 key = server.snapshot_before_update()
 old_bytes = file.read_bytes()
-new = {**old, "groups": {"two": {"Symbol": "B"}}, "private": {"v": 1, "notes": {"ONE": "newer"}}}
+new = {**old, "ui": {"addr": False}, "groups": {"two": {"Symbol": "B"}}, "private": {"v": 1, "notes": {"ONE": "newer"}}}
 check(request(new, request()[2], "next")[0] == 200, "first bound save of old state")
 latest = request()
 prior, newer = server.rollback_19(key, latest[2])
@@ -124,6 +128,7 @@ with patch.object(server, "atomic_write", interrupt):
 check(request(proposal, latest[2], "apply", "layout")[0] == 200, "layout restore")
 for _ in range(2):
     reopened = request()[1]
+    check(reopened["ui"]["addr"] is False, "restore of layout without preferences keeps history disabled")
     check(reopened["_rev"] == 13 and reopened["private"] == new["private"] and reopened["groups"] == old["groups"],
           "reopen only sees restored layout with latest private work")
 check(request(proposal, latest[2], "again", "layout")[0] == 409, "stale restore cannot replay")
