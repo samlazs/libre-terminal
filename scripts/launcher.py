@@ -599,7 +599,7 @@ def _supervise(a):
             pump.start()
         try:
             _write_atomic(pidfile(name), json.dumps({"supervisor": os.getpid(), "child": proc.pid, "port": p[name], "root": str(ROOT),
-                                                         "start": os.urandom(8).hex()}))
+                                                         "backends": [p["v5"], p["v4"]], "start": os.urandom(8).hex()}))
         except OSError as e:            # the service runs on; `stop` still finds this supervisor in the previous pid file
             say(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] could not record the new process in {pidfile(name).name}: {e}")
         try:
@@ -709,6 +709,53 @@ def resolve_service_targets(target: str = "all") -> list[str]:
     if target in ("ui", "v5", "v4"):
         return [target]
     raise ValueError(f"Unknown service target: {target!r}")
+
+
+def _other_port(name: str, p: dict) -> int:
+    """A port near the taken one that nobody has."""
+    port = p[name]
+    for _ in range(20):
+        port = port + 100 if port + 100 <= 65535 else 20000
+        if port not in p.values() and probe(name, port, connect=0.1) == "down":
+            break
+    return port
+
+
+def port_taken(names: list, p: dict, with_v4: bool = False, page: bool = True) -> None:
+    """Say that other programs have the ports of these services, and what to do. page: also where the terminal page reads it (server.service_status),
+    until the service is started or stopped."""
+    command = f"{'Start.cmd' if WIN else 'sh start.sh'}{' --with-v4' if with_v4 else ''}" + "".join(f" --{s}-port {_other_port(s, p)}" for s in names)
+    for s in names:
+        warn(f"Port {p[s]} is used by another program, so the {NAMES[s]} cannot start there.")
+        if page:
+            with contextlib.suppress(OSError):
+                pidfile(s).unlink(missing_ok=True)          # of a supervisor that is gone
+                _write_atomic(RUN / f"{s}.stopped.json", json.dumps({"why": f"port {p[s]} is used by another program", "port": p[s], "command": command}))
+    say(f"     Close {'that program' if len(names) == 1 else 'those programs'} and start again, or use another port: open a command prompt in this folder and run")
+    say(f"     {command}")
+
+
+def leave_old_ports(names: list, p: dict, with_v4: bool) -> list:
+    """End what runs here on other ports than the ones asked for now, and a page server that looks for its data services on others. Gives their names."""
+    ended = []
+    for s in names:
+        try:
+            now = json.loads(pidfile(s).read_text(encoding="utf-8"))
+            old, asks = int(now["port"]), now.get("backends")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue                    # nothing of ours runs there
+        moved = old != p[s] or (s == "ui" and bool(asks) and (asks[0] != p["v5"] or (with_v4 and asks[1] != p["v4"])))
+        if not moved or not supervisor_alive(s):
+            continue
+        kill_tree(int(now["supervisor"]))
+        pidfile(s).unlink(missing_ok=True)
+        end = time.monotonic() + 5
+        while time.monotonic() < end and probe(s, old, connect=0.1) != "down":
+            time.sleep(0.1)
+        ended.append(s)
+    if ended and supervisor_alive(DASHBOARDS_JOB):          # it waits for the data service on the old port
+        kill_tree(int(json.loads(pidfile(DASHBOARDS_JOB).read_text(encoding="utf-8"))["supervisor"]))
+    return ended
 
 
 def spawn(name: str, p: dict):
@@ -1113,26 +1160,36 @@ def _start(a, p: dict, going: Going, opening=None) -> int:
     elif not supervisor_alive("v4"):
         for f in (pidfile("v4"), RUN / "v4.stopped.json"):
             f.unlink(missing_ok=True)                   # of a start with it that crashed: this one runs without
+    if again := leave_old_ports(services, p, use_v4):
+        say(f"The ports have changed: {' and '.join(NAMES[s] for s in again)} start{'s' if len(again) == 1 else ''} again.")
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
         found = dict(zip(services, ex.map(lambda s: probe(s, p[s], connect=0.1), services)))
     apply_keys_if_changed(running=any(found[s] == "up" for s in services if s != "ui"))
     if len(set(p.values())) < 3:
         fail(f"Ports must differ: {p}")
+    blocked = [s for s in services if found[s] == "busy" and not supervisor_alive(s)]
+    if "ui" in blocked:
+        port_taken(blocked, p, use_v4, page=False)
+        return 1                                # nothing else is started for a page that cannot open
     _write_atomic(PORTS_FILE, json.dumps(p))
     port_msg = "" if p == DEFAULT_PORTS else f" on ports UI {p['ui']}, V5 {p['v5']}" + (f", V4 {p['v4']}" if use_v4 else "")
     say(f"Starting the terminal{port_msg} ...")
-    blocked = []
+    if blocked:
+        port_taken(blocked, p, use_v4)
+    for s in services:
+        if s not in blocked and not supervisor_alive(s):
+            (RUN / f"{s}.stopped.json").unlink(missing_ok=True)         # why an earlier start failed: the page would say it of this one
 
     def launch(s, state=None):
         going.check()
+        if s in blocked:
+            return
         state = state or probe(s, p[s])
         if state == "up":
             say(f"  {NAMES[s]} already running on :{p[s]}")
         elif state == "busy" and not supervisor_alive(s):
-            blocked.append(s)
-            warn(f"Port {p[s]} is used by another program, so the {NAMES[s]} cannot start there.")
-            say("     Close that program and start again, or use another port: open a command prompt in this folder and run")
-            say(f"     {'Start.cmd' if WIN else 'sh start.sh'} --{s}-port {p[s] + 100}")
+            blocked.append(s)                   # taken since the look at the ports above
+            port_taken([s], p, use_v4)
         elif state == "down" and not supervisor_alive(s):
             spawn(s, p)
             going.begun.append(s)
@@ -1171,11 +1228,12 @@ def _start(a, p: dict, going: Going, opening=None) -> int:
                 later.daemon = True
                 later.start()
 
+    def without():
+        say(f"\nThe page is open at {url}, but {' and '.join(NAMES[s] for s in backends if not up[s])} did not start: cards that need it stay empty.")
+
     if not getattr(a, "wait", False):
         # the page first: it opens on the dashboards of the last start (terminal/start_state.py) and fills as the data service comes up
         launch("ui", found["ui"])
-        if "ui" in blocked:
-            return 1                            # nothing else is started for a page that cannot open
         for s in backends:
             launch(s, found[s])
         if "v5" not in blocked and not supervisor_alive(DASHBOARDS_JOB):
@@ -1188,8 +1246,9 @@ def _start(a, p: dict, going: Going, opening=None) -> int:
         if up["ui"] and ready:
             show()
         going.let_go()
-        say("The data service is starting: about a minute the first time, longer on a slow computer. Cards fill in by themselves when it answers.")
-        if up["ui"] and not ready:
+        if "v5" not in blocked:
+            say("The data service is starting: about a minute the first time, longer on a slow computer. Cards fill in by themselves when it answers.")
+        if up["ui"] and not ready and "v5" not in blocked:
             say("The dashboards are built for this version, its keys and services first; the page opens then. This happens once after a change.")
         for s in backends:
             wait_for(s, poll=1.0)
@@ -1200,19 +1259,16 @@ def _start(a, p: dict, going: Going, opening=None) -> int:
         if all(up.values()):
             say("\nEverything is running.")
         elif up["ui"]:
-            say(f"\nThe page is open at {url}, but {' and '.join(NAMES[s] for s in backends if not up[s])} did not start: cards that need it stay empty.")
+            without()
         return 0 if all(up.values()) else 1
 
     # --wait: everything in turn, and the browser once the first data is loaded
-    if found["ui"] == "busy":
-        launch("ui", "busy")
-        if "ui" in blocked:
-            return 1
     pidfile(DASHBOARDS_JOB).unlink(missing_ok=True)     # of an earlier start
     for s in backends:
         launch(s)
     going.let_go()
-    say("Starting the data service. The first start takes about a minute, longer on a slow computer.")
+    if "v5" not in blocked:
+        say("Starting the data service. The first start takes about a minute, longer on a slow computer.")
     for s in backends:
         wait_for(s)
     # The UI pre-loads its boards from the backends as soon as it starts, so it starts once they answer.
@@ -1228,6 +1284,8 @@ def _start(a, p: dict, going: Going, opening=None) -> int:
         wait_for_warm(p["ui"], going=going)
     if up.get("ui"):
         show("running")
+        if up["ui"] and not all(up.values()):
+            without()
     else:
         say(f"\nTerminal: {url}")
     return 0 if all(up.values()) else 1
@@ -1522,7 +1580,7 @@ def cmd_restart(a):
     for s in targets:
         state = probe(s, p[s])
         if state == "busy" and not supervisor_alive(s):
-            warn(f"Port {p[s]} is used by another program, so the {NAMES[s]} cannot start there.")
+            port_taken([s], p, use_v4)
             up[s] = False
         elif state == "down":
             spawn(s, p)

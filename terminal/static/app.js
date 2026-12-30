@@ -1029,6 +1029,7 @@
   T.fixDefs = fixDefs;
   async function loadBackend(b) {
     try {
+      if (b.service === "blocked") throw new Error(b.serviceWhy);        // another program answers there
       var r = await fetchT(b.url + "/widgets.json", 60000);
       if (!r.ok) throw new Error("HTTP " + r.status);
       S.widgets[b.id] = fixDefs(await r.json());
@@ -1100,18 +1101,24 @@
    * A backend stopped answering (crash, restart, not started yet): say so once in the banner, poll it, and when it
    * answers again reload what it serves (cards that failed retry; cards it never described are rebuilt).
    */
+  function takeService(b, s) {
+    b.service = s ? s.state : "running"; b.serviceWhy = s && s.why || "";
+    b.blocked = b.service === "blocked" ? s : null;
+    if (s && s.port && b.url && String(s.port) !== String(new URL(b.url).port)) b.service = "moved";
+  }
   function watchBackend(b) {
     if (!b || b.watching || S.restarting) return;
     b.watching = true;
     var gen = (b._watchGen = (b._watchGen || 0) + 1);
     var tries = 0;
+    /** Its port belongs to another program, or it was started on a port this page does not know: only a new start changes that. */
+    function apart() { return b.service === "blocked" || b.service === "moved"; }
     /** Is the launcher still restarting this backend? "stopped" = its supervisor gave up: stop polling and say so. */
     function supervised() {
-      if (tries % 4 !== 1) return Promise.resolve(b.service || "running");
+      if (tries % 4 !== 1 && !apart()) return Promise.resolve(b.service || "running");
       return fetchT("/api/services", 4000).then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) {
         if (!b.watching || b._watchGen !== gen || S.restarting) return b.service || "running";
-        var s = j && j[b.id];
-        b.service = s ? s.state : "running"; b.serviceWhy = s && s.why || "";
+        takeService(b, j && j[b.id]);
         return b.service;
       }, function () { return b.service || "running"; });
     }
@@ -1120,13 +1127,13 @@
         b._watchTimer = null;
         if (!b.watching || b._watchGen !== gen || S.restarting) return;
         tries++;
-        fetchT(b.url + "/", 4000).then(function (r) { return r.ok || r.status < 500; }, function () { return false; }).then(function (ok) {
+        (apart() ? Promise.resolve(false) : fetchT(b.url + "/", 4000).then(function (r) { return r.ok || r.status < 500; }, function () { return false; })).then(function (ok) {
           if (!b.watching || b._watchGen !== gen || S.restarting) return;
           if (!ok) {
             var before = b.service;
             return supervised().then(function (state) {
               if (!b.watching || b._watchGen !== gen || S.restarting) return;
-              if (state === "not started" && before !== state && S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; })) openTab(S.tabId);
+              if (before !== state && (state === "not started" || state === "moved" || state === "blocked" || before === "blocked") && S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; })) openTab(S.tabId);
               if (state === "stopped") {                              // the launcher gave up: no more polling
                 b.watching = false; paintStatus();
                 if (S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; })) openTab(S.tabId);
@@ -1158,15 +1165,20 @@
     var box = $("backend-status"); box.textContent = "";
     box.className = "be-wrap"; box.title = "Data status: sources that are down upstream and API keys that are not set";
     box.onclick = function () { openDashboard(STATUS[0], STATUS[1]); };
-    var down = [], stopped = [], absent = [], restarting = [];
+    var down = [], stopped = [], absent = [], restarting = [], blocked = [], moved = [];
     S.backends.forEach(function (b) {
-      var st = b.up ? b.count + " widgets" : b.up === false ? (b.service === "restarting" ? "restarting…" : b.service === "stopped" ? "stopped" : b.service === "not started" ? "not started" : "offline") : "connecting…";
+      var st = b.up ? b.count + " widgets" : b.up === false ? (b.service === "restarting" ? "restarting…" : b.service === "stopped" ? "stopped" : b.service === "not started" ? "not started" : b.service === "blocked" ? "port in use" : b.service === "moved" ? "reload the page" : "offline") : "connecting…";
       box.appendChild(el("div", { class: "be " + (b.up ? "up" : b.up === false ? "down" : ""), title: (b.url || "this server") + (b.serviceWhy ? " · " + b.serviceWhy : "") }, [el("i"), b.name, el("span", { class: "n" }, st)]));
-      if (b.up === false) (b.service === "restarting" ? restarting : b.service === "stopped" ? stopped : b.service === "not started" ? absent : down).push(b.name);
+      if (b.up === false) (b.service === "restarting" ? restarting : b.service === "stopped" ? stopped : b.service === "not started" ? absent : b.service === "blocked" ? blocked : b.service === "moved" ? moved : down).push(b.service === "blocked" ? b : b.name);
     });
     var ban = $("banner"), parts = (S.notices || []).map(function (t) { return el("div", null, t); });
     function are(list) { return list.join(" and ") + (list.length > 1 ? " are" : " is"); }
     if (restarting.length) parts.push(el("div", null, "Restarting data services… Cards reload automatically when ready."));
+    blocked.forEach(function (b) {
+      parts.push(el("div", null, [b.name + " cannot start: " + b.serviceWhy + ". Close that program and start the terminal again, or use another port: open a command prompt in the terminal's folder and run ",
+        el("code", null, b.blocked && b.blocked.command || "Start.cmd"), ". Until then the cards that need it stay empty."]));
+    });
+    if (moved.length) parts.push(el("div", null, are(moved) + " on another port since this page was opened. Reload the page to use it."));
     if (down.length) parts.push(el("div", null, [are(down) + " not answering (starting or restarting). Its cards load by themselves when it is back; if it stays down for minutes, double-click ", el("code", null, "Start.cmd"), " (or start.sh). Logs: local/logs."]));
     if (stopped.length) parts.push(el("div", null, [are(stopped) + " stopped: it crashed repeatedly and the launcher no longer restarts it, so this page has stopped waiting for it. Look at local/logs, then start the terminal again with ", el("code", null, "Start.cmd"), " (or start.sh) and reload this page."]));
     if (absent.length) parts.push(el("div", null, [are(absent) + " not running (not started by the launcher). Its cards stay empty; start the terminal with ", el("code", null, "Start.cmd"), " (or start.sh)."]));
@@ -1183,7 +1195,8 @@
     S.warm = w || null;
     var ban = $("warm-banner"), st = $("warm-status");
     if (!ban || !st) return;
-    if (!w || w.phase === "idle" || w.phase === "ready") {
+    var waits = S.backends.some(function (b) { return b.up === false && b.service === "blocked"; });      // what is still missing does not come by itself
+    if (!w || w.phase === "idle" || w.phase === "ready" || waits) {
       ban.classList.add("hidden"); ban.textContent = "";
       st.classList.add("hidden"); st.textContent = "";
       return;
@@ -3331,7 +3344,11 @@
       if (lastInfo && lastInfo.restart && lastInfo.restart.last_ok === false) {
         restoreBtn();
         T.toast("Restart failed: " + (lastInfo.restart.error || "check local/logs"), true);
-        active.forEach(function (b) { b.service = "stopped"; watchBackend(b); });
+        active.forEach(function (b) {
+          takeService(b, lastInfo[b.id]);
+          if (b.service === "running" || b.service === "restarting") b.service = "stopped";
+          watchBackend(b);
+        });
         paintStatus();
         return;
       }

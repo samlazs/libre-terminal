@@ -17,7 +17,9 @@ import urllib.request
 from collections import deque
 
 import composite as C
+import local_paths
 import sec_pace
+import start_state
 
 from . import contract as _contract
 from .cache import REFRESH_SINCE, pressed_since, stamp
@@ -546,6 +548,8 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
         refused = _refused.get(base) if base else None
     if refused and now < refused[0] + REFUSED_FOR_S and not pressed_since(refused[2]):
         raise note_failure(_fail(refused[1], kind="upstream"), "refused" if base == C.V5 else "local")
+    if base and (taken := start_state.port_taken(local_paths.RUN_DIR, "v5" if base == C.V5 else "v4")):      # what answers there is another program
+        raise note_failure(_fail(f"{label} is not running: {taken['why']}.", kind="upstream"), "refused" if base == C.V5 else "local")
     if now < until:                                       # cooling down after a 429: no network I/O at all
         left = until - now
         raise _fail(f"{label} is limiting requests; try again in ~{int(left) + 1} s.", kind="rate_limited", retry_after=left)

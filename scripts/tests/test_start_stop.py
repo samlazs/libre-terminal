@@ -3,6 +3,7 @@ moment, on 127.0.0.1), and a browser that is only written down. What a window sa
 open one window, and a port another program has is said with what to do about it."""
 
 import concurrent.futures
+import http.server
 import json
 import os
 import socket
@@ -52,7 +53,7 @@ WRAPPED.write_text(textwrap.dedent(f'''\
     import launcher
     here = Path(__file__).resolve()
     launcher.THIS = here
-    launcher.PAGE_BACK_S = 1.0
+    launcher.PAGE_BACK_S, launcher.OPENED_S = 1.0, 2.0
     launcher.venv_python = lambda _env: Path(sys.executable)
     launcher.prune_local = lambda: None
     launcher.ours = lambda cmdline, root=None: here.parent.name in cmdline
@@ -221,10 +222,10 @@ def two_starts(fits):
 
 
 def start_beside_a_waiting_one():
-    with App("later", v5=9) as a:                               # the page is open, its data service needs a while
+    with App("later", v5=6) as a:                               # the page is open, its data service needs a while
         first = a.start()
         until(a.opened, "the page opens")
-        time.sleep(launcher.OPENED_S + 0.3)
+        time.sleep(2.3)
         second = a.start()
         until(lambda: len(a.opened()) == 2, "a start after that opens a window, though the first still waits")
         check(first.poll() is None, "the first start is still waiting")
@@ -240,11 +241,68 @@ def start_behind_one_without_browser():
         check(out(first)[0] == 0 and code == 0 and a.opened() == [a.url] and "already starting" not in text, f"a start that opens no browser keeps no other from it ({a.opened()}, {text})")
 
 
+# ---------------------------------------------------------------- another program has a port
+class Other(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        return None
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "5")
+        self.end_headers()
+        self.wfile.write(b"hello")
+
+
+def other_program():
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+COMING = ("is starting", "fill in", "opens then", "Starting the data")
+
+
+def data_port_taken(fits, *flags):
+    srv = other_program()
+    port = srv.server_address[1]
+    with App(f"v5-taken-{fits}-{len(flags)}", fits=fits, v5=0.2, ports=(closed_port(), port, closed_port())) as a:
+        code, text = out(a.start(*flags))
+        check(code == 1 and a.up() and a.opened() == [a.url] and text.count(f"Port {port} is used by another program") == 1, f"the page opens, and the port is said once ({text})")
+        check(not any(w in text for w in COMING) and "Everything is running" not in text and "Last lines" not in text and "stay empty" in text, f"nothing says that data is coming ({text})")
+        said = json.loads((a.local / "run" / "v5.stopped.json").read_text(encoding="utf-8"))
+        check(said["port"] == port and str(port) in said["why"] and said["command"] in text and "--v5-port" in said["command"], f"the page gets the same cause and remedy ({said})")
+        old = json.loads((a.local / "run" / "ui.json").read_text(encoding="utf-8"))
+        new = int(said["command"].split("--v5-port ")[1])
+        code, text = out(a.start(v5=new))                       # what it told to do
+        now = json.loads((a.local / "run" / "ui.json").read_text(encoding="utf-8"))
+        a.p["v5"] = new
+        check(code == 0 and a.up() and a.up("v5") and "Everything is running" in text and not (a.local / "run" / "v5.stopped.json").exists(), f"the remedy works, and the note is gone ({text})")
+        check(now["backends"][0] == new and now["supervisor"] != old["supervisor"], f"the page server started again: it knows the new port ({old}, {now})")
+    srv.shutdown()
+
+
+def both_ports_taken():
+    one, two = other_program(), other_program()
+    p = one.server_address[1], two.server_address[1]
+    with App("both-taken", ports=(*p, closed_port())) as a:
+        code, text = out(a.start())
+        command = next(line.strip() for line in text.splitlines() if "--ui-port" in line and "start" in line.lower())
+        check(code == 1 and a.opened() == [] and all(text.count(f"Port {n} is used by another program") == 1 for n in p) and not any(w in text for w in COMING) and "is open" not in text, f"both are said once, nothing is opened or promised ({text})")
+        check("--v5-port" in command and not any((a.local / "run" / f"{s}.json").exists() for s in ("ui", "v5", "v5.stopped", "dashboards")), f"one command for both, and nothing was started ({command})")
+        words = command.split()
+        a.p["ui"], a.p["v5"] = (int(words[words.index(f"--{s}-port") + 1]) for s in ("ui", "v5"))
+        code, text = out(a.start())
+        check(code == 0 and a.opened() == [a.url] and "Everything is running" in text, f"which works ({text})")
+    one.shutdown(), two.shutdown()
+
+
 SCENARIOS = [
     (stopped_while_waiting, "stop-v5", {"v5": 60}, lambda a: a.up()),
     (stopped_while_waiting, "stop-build", {"v5": 0.2, "build": 60}, lambda a: a.job() == "building"),
     (stopped_after_opening,), (stopped_with_wait,), (page_gone,), (start_during_stop,), (start_stop_start,),
     (two_starts, True), (two_starts, False), (start_beside_a_waiting_one,), (start_behind_one_without_browser,),
+    (data_port_taken, True), (data_port_taken, False), (data_port_taken, True, "--wait"), (both_ports_taken,),
 ]
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:         # each in a folder and on ports of its own
     for f in [ex.submit(*s) for s in SCENARIOS]:

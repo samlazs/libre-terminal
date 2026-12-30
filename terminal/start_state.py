@@ -68,6 +68,16 @@ def who_answers(name: str, port: int, timeout: float = 1.0) -> bool | None:
         c.close()
 
 
+def port_taken(run_dir, name: str) -> dict | None:
+    """{port, why, command} when the last start left out this data service because another program has its port (launcher.port_taken), else None. The command
+    starts the terminal on another one."""
+    try:
+        st = json.loads((Path(run_dir) / f"{name}.stopped.json").read_text(encoding="utf-8"))
+        return {"port": int(st["port"]), "why": str(st["why"])[:300], "command": str(st["command"])[:200]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None  # lt-allow: no such note, or one of a service that gave up for another reason (server.service_status says that one)
+
+
 def job_state(run_dir) -> tuple[str, str]:
     """How far the build of this start is, and why it failed."""
     try:

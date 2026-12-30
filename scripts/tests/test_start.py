@@ -201,7 +201,7 @@ check(st == 200 and body["app"] == VERSION, "a damaged dashboards.json: the page
 (RUN / "v5.json").write_text("{}", encoding="utf-8")
 with patch.object(server, "_port_open", lambda _p, timeout=0.15: False):
     st, svc = ask("/api/services")
-check(svc["v5"] == {"state": "running", "reachable": False, "starting": True}, f"a data service that was just started is starting ({svc['v5']})")
+check(svc["v5"] == {"state": "running", "reachable": False, "starting": True, "port": int(server.V5_PORT)}, f"a data service that was just started is starting ({svc['v5']})")
 check(svc["dashboards"]["state"] == "waiting" and svc["dashboards"]["shown"] == "bundled" and svc["dashboards"]["rev"], f"which dashboards are shown and that new ones are on their way ({svc['dashboards']})")
 local_paths.DASHBOARDS_FILE.write_text(dash("new", start_state.made_for(VERSION, False, [])), encoding="utf-8")
 (RUN / "dashboards.json").write_text(json.dumps({"state": "ready"}), encoding="utf-8")
@@ -315,6 +315,23 @@ with patch.object(composite, "_transport", nobody), patch.object(http_core, "_RE
     raised(lambda: composite.api(composite.V5, "a"))
     check(len(asked) == 6, "and it is asked again right after")
 composite.reset_outbound()
+
+# ---------------------------------------------------------------- another program has the port of the data service (launcher.port_taken wrote it down)
+(RUN / "v5.json").unlink(missing_ok=True)
+taken = {"why": "port 6900 is used by another program", "port": 6900, "command": "Start.cmd --v5-port 7000"}
+(RUN / "v5.stopped.json").write_text(json.dumps(taken), encoding="utf-8")
+try:
+    svc = server.service_status()["v5"]
+    check(svc == {"state": "blocked", **taken, "port": int(server.V5_PORT)}, f"/api/services names the cause and the remedy ({svc})")
+    b = next(b for b in server.config_for("127.0.0.1:6950")["backends"] if b["id"] == "v5")
+    check(b["service"] == "blocked" and b["blocked"]["command"] == taken["command"], f"and the page has it from its first look on ({b})")
+    asked.clear()
+    code, err = card(pid=False, fn=swallows)
+    check(code == 502 and err["message"] == "The data service is not running, and this card needs it." and not asked, f"a card says that the data service is not running, and the other program is asked nothing ({code}, {err})")
+    (RUN / "v5.stopped.json").write_text(json.dumps({"why": "5 crashes", "code": 1}), encoding="utf-8")
+    check(server.service_status()["v5"]["state"] == "stopped" and "service" not in next(b for b in server.config_for("127.0.0.1:6950")["backends"] if b["id"] == "v5"), "one that gave up is stopped, not blocked")
+finally:
+    (RUN / "v5.stopped.json").unlink()
 
 srv.shutdown()
 

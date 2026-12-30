@@ -97,6 +97,8 @@ def config_for(host_header: str) -> dict:
     for b in out["backends"]:
         if b["url"]:
             b["url"] = b["url"].replace("127.0.0.1", name, 1)
+            if taken := start_state.port_taken(local_paths.RUN_DIR, b["id"]):          # known from the first look on: that port is not asked at all
+                b.update(service="blocked", serviceWhy=taken["why"], blocked=taken)
     return out
 
 
@@ -314,7 +316,8 @@ def _spawn_stop(ui_port: int) -> None:
 
 
 def service_status() -> dict:
-    """Per backend: running (its supervisor's pid file is there), stopped (the supervisor gave up: why), or not started."""
+    """Per backend: running (its supervisor's pid file is there), blocked (another program has its port: why, port, command), stopped (the supervisor gave up:
+    why), or not started; and the port this server looks for it on."""
     with _restart_lock:
         restart_snap = dict(_restart_state)
     out: dict = {}
@@ -330,6 +333,8 @@ def service_status() -> dict:
         if (local_paths.RUN_DIR / f"{name}.json").exists():
             up = _service_there(name)
             out[name] = {"state": "running", "reachable": up, "starting": not up and _started_lately(name)}
+        elif taken := start_state.port_taken(local_paths.RUN_DIR, name):
+            out[name] = {"state": "blocked", **taken}
         elif stopped.exists():
             try:
                 out[name] = {"state": "stopped", "why": str(json.loads(stopped.read_text(encoding="utf-8")).get("why", ""))[:300]}
@@ -337,6 +342,8 @@ def service_status() -> dict:
                 out[name] = {"state": "stopped", "why": ""}
         else:
             out[name] = {"state": "not started"}
+    for name, port in (("v5", V5_PORT), ("v4", V4_PORT)):
+        out[name]["port"] = int(port)
     out["restart"] = restart_snap
     out["dashboards"] = start_state.dashboards_status(_dashboards)
     out["ui_threads"] = threading.active_count()

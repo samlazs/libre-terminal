@@ -2430,12 +2430,16 @@
     var name = item.title || item.name || String(item.widgetId || "Card").replace(/_(obb|custom_obb)$/, "").replace(/_/g, " ").replace(/^\w/, function (c) { return c.toUpperCase(); });
     var node = el("div", { class: "w" });
     if (item.uid) node.dataset.uid = String(item.uid);
-    var head = el("div", { class: "w-head" }, [el("span", { class: "w-title", title: name }, name), el("span", { class: "w-sub" }, down ? "waiting for the data backend" : ""),
+    var head = el("div", { class: "w-head" }, [el("span", { class: "w-title", title: name }, name), el("span", { class: "w-sub" }, down && !apart ? "waiting for the data backend" : ""),
       el("div", { class: "w-tools" }, el("button", { class: "icon-btn", type: "button", title: "Remove from dashboard", onclick: onRemove }, "✕"))]);
     node.appendChild(head);
     var stopped = down && (backend.service === "stopped" || backend.service === "not started");
+    var apart = down && (backend.service === "blocked" || backend.service === "moved");         // the banner says what to do
     var msg = (!backend && item.backend === "v4")
       ? el("div", { class: "msg center" }, [el("span", null, "This card uses the optional legacy V4 backend."), el("div", { class: "hint" }, "Start with Start.cmd --with-v4 (after Install.cmd --with-v4), or remove the card with ✕.")])
+      : apart
+      ? el("div", { class: "msg center" }, [el("span", null, backend.service === "moved" ? backend.name + " is on another port now." : backend.name + " cannot start: " + backend.serviceWhy + "."),
+        el("div", { class: "hint" }, backend.service === "moved" ? "Reload this page to use it." : "The message at the top of the page says what to do.")])
       : stopped
       ? el("div", { class: "msg center" }, [el("span", null, backend.name + (backend.service === "stopped" ? " has stopped (it crashed repeatedly)." : " is not running.")), el("div", { class: "hint" }, "Start the terminal again with Start.cmd (or start.sh), then reload this page.")])
       : down
