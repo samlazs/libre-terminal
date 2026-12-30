@@ -2,7 +2,7 @@
 nothing should open, `ok` [] that the right card does not exist or is not found) and the rules of the choice (search_checks.js), in headless
 Microsoft Edge / Chrome on the real page, with the built-in dashboards of this checkout and no data backend.
 
-fixtures/search/cards.json is what search reads of the V5 widget list (names, descriptions, sources, parameter names), so
+fixtures/search/cards.json is what search reads of the V5 widget list (names, descriptions, sources, parameter names; one code is written without its at sign), so
 the real layouts can be built on any computer. `--table` prints the first result of every query, `--try FILE` looks up
 one query per line and prints what comes back.
 """
