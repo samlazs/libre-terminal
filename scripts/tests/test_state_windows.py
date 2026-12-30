@@ -125,6 +125,69 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   await preview(newer, true, false, true);
   state = await read();
   assert(state.dashboards["user:in19"].name === "Earlier version" && state.private.notes.C, "explicit replace layouts only");
+  t.S.state.groups = {"d:markets": {Symbol:"AAA", Country:"CA"}};
+  t.S.state.private.watchlists.push({id:"w2", name:"Second list", symbols:[]});
+  t.saveState(); await save(t);
+  const stale = await page(), prompts = [];
+  const staleDoc = Array.from(document.querySelectorAll("iframe")).at(-1).contentDocument;
+  const held = staleDoc.body.appendChild(staleDoc.createElement("div"));
+  held.className = "modal";
+  stale.confirm = async msg => { prompts.push(msg); return false; };
+  const restore = t.writer.accepted();
+  t.S.state.groups["d:markets"].Symbol = "CCC";
+  t.saveState(); await save(t);
+  restore._rev = t.S.state._rev;
+  assert(await t.writer.commit(restore, t.writer.version(), "layout"), "restore AAA");
+  stale.S.state.groups["d:markets"] = {Symbol:"BBB", Country:"US"};
+  stale.saveState(); await save(stale);
+  state = await read();
+  assert(prompts.length === 1 && prompts[0].includes("Symbol") && !prompts[0].includes("Country") &&
+         state.groups["d:markets"].Symbol === "AAA" && state.groups["d:markets"].Country === "US", "restore barrier " + prompts);
+  await t.writer.refresh();
+  assert(await t.deleteOwned("w2", true) && await t.deleteOwned("user:in19"), "delete list and layout");
+  stale.S.state.private.watchlist = "w2";
+  stale.S.state.private.wlsel = {"d:markets:c1":"w2"};
+  stale.S.state.groups["user:in19"] = {Symbol:"TSLA"};
+  stale.saveState(); await save(stale);
+  state = await read();
+  assert(!state.groups["user:in19"] && state.private.watchlist !== "w2" &&
+    !Object.values(state.private.wlsel || {}).includes("w2"), "deleted references");
+  await t.writer.refresh();
+  t.S.state.private.watchlists.push({id:"w3",name:"Third",symbols:["ABC"]});
+  t.saveState(); await save(t);
+  const modal = await page(), modalDoc = Array.from(document.querySelectorAll("iframe")).at(-1).contentDocument;
+  modalDoc.body.appendChild(modalDoc.createElement("div")).className = "modal";
+  modal.confirm = async msg => { prompts.push(msg); return true; };
+  t.S.state.private.watchlists.find(x => x.id === "w3").name = "Renamed list";
+  t.saveState(); await save(t);
+  assert(await modal.deleteOwned("w3", true) && prompts.at(-1).includes("Renamed list") &&
+    !(await read()).private.watchlists.some(l => l.id === "w3"), "stale modal fresh preview and retry");
+  await t.writer.refresh();
+  t.S.state.private.watchlists.push({id:"w4",name:"Fourth",symbols:[]});
+  t.saveState(); await save(t);
+  const request = t.request;
+  t.request = async (url, opts) => {
+    const r = await request(url, opts);
+    if (opts && opts.headers && opts.headers["X-State-Action"] === "delete" && r.ok) {
+      t.request = request;
+      const after = await fetch("/api/state"), latest = await after.json();
+      for (const k of Object.keys(latest)) if (k.startsWith("_") && k !== "_rev") delete latest[k];
+      latest.private.notes.intervening = "kept";
+      const again = await fetch("/api/state", {method:"PUT", headers:{"Content-Type":"application/json",
+        "X-State-Op":"intervening", "X-State-Base":after.headers.get("X-State-Base")}, body:JSON.stringify(latest)});
+      if (!again.ok) throw Error("second writer");
+      throw Error("lost answer");
+    }
+    return r;
+  };
+  assert(await t.deleteOwned("w4", true) && t.S.state.private.notes.intervening &&
+    !t.S.state.private.watchlists.some(l => l.id === "w4"), "lost delete receipt after another save");
+  const savedPrompts = prompts.length;
+  held.remove(); await stale.writer.refresh(); staleDoc.body.appendChild(held);
+  t.sec.remember("ALPHA"); await save(t);
+  stale.sec.remember("BETA"); await save(stale);
+  assert((await read()).private.recent.slice(0,2).map(x => x.s).join() === "BETA,ALPHA" &&
+    prompts.length === savedPrompts, "recent companies merge without asking");
   document.title = "passed";
 })().catch(e => { document.title = "failure " + e.message + " " + e.stack; });
 </script>"""

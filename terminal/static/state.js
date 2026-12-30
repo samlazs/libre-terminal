@@ -30,11 +30,27 @@
   };
 
   // Assign one owner to each change. Arrays of identified objects merge by id, never by position.
-  T.mergeEdits = function (base, mine, saved, keepRemote) {
-    var conflicts = [];
+  T.mergeEdits = function (base, mine, saved, keepRemote, touched) {
+    var conflicts = [], paths = Object.keys(touched || {}).filter(function (k) { return touched[k] > (base._rev || 0); });
     function join(a, b, c, path) {
       if (same(a, b)) return c;
-      if (same(a, c) || same(b, c)) return b;
+      if (same(b, c)) return b;
+      if (b === undefined && record(c) && !Object.keys(c).length) return b;
+      if (c === undefined && record(b) && !Object.keys(b).length) return c;
+      if (path === "private.recent" || path === "ui.history") {
+        if (!Array.isArray(b) || !Array.isArray(c)) return b;
+        var keyOf = function (r) { return path === "private.recent" ? r.s : JSON.stringify(r); };
+        var prior = new Set((a || []).map(keyOf)), seen = new Set();
+        var newest = b.filter(function (r, i) { return !i || !prior.has(keyOf(r)); });
+        return newest.concat(c, b).filter(function (r) {
+          var k = keyOf(r);
+          if (seen.has(k)) return false;
+          seen.add(k); return true;
+        }).slice(0, path === "private.recent" ? 12 : undefined);
+      }
+      if (same(a, c) && !paths.some(function (k) {
+        return !path || k === path || k.startsWith(path + ".") || path.startsWith(k + ".");
+      })) return b;
       if (path === "last") return b;
       if (path === "_rev" || path === "_op") return c;
       var list = path === "private.watchlists", tabs = /^dashboards\.[^.]+\.tabs$/.test(path);
@@ -71,12 +87,13 @@
     var S = api.S, signal = api.status, owner;
     function adopt(st, sync) { api.adopt(st, sync); owner = S.state; }
     function stopTimer() { clearTimeout(timer); timer = null; }
+    var retryAction;
     function status(key) {
       signal.textContent = words[key];
       signal.setAttribute("role", "status");
       if (key === "retry" || key === "failed") {
         var button = document.createElement("button");
-        button.className = "btn"; button.textContent = words.again; button.onclick = flush;
+        button.className = "btn"; button.textContent = words.again; button.onclick = retryAction || flush;
         signal.append(" ", button);
         var download = button.cloneNode();
         download.textContent = words.draft;
@@ -97,7 +114,7 @@
     }
     function mark() {
       if (S.stateBroken || !base || owner !== S.state) return;
-      serial++; dirty = true;
+      serial++; dirty = true; retryAction = null;
       if (provisional()) return;
       status("saving");
       if (!active && !paused) schedule(60);
@@ -120,17 +137,22 @@
         paused = true; status("failed"); api.notice(words.root); return;
       }
       var other = unpack(st), current = JSON.parse(api.serialize());
-      var result = T.mergeEdits(base, current, other);
+      var result = T.mergeEdits(base, current, other, false, st._touched);
       if (result.conflicts.length) {
         var before = serial;
         var local = await T.confirm(words.changed + result.conflicts.join(", ") + words.review, "Use mine");
         if (serial !== before) { schedule(0); return; }
-        if (!local) result = T.mergeEdits(base, current, other, true);
+        if (!local) result = T.mergeEdits(base, current, other, true, st._touched);
       }
       base = copy(other); token = tag;
       result.state._rev = other._rev;
       adopt(copy(result.state), true);
       schedule(0);
+    }
+    function received(st, job, tag) {
+      var rev = (base._rev || 0) + 1;
+      return scope(tag) === scope(token) && ((st._op === job.id && st._rev === rev) ||
+        (Array.isArray(st._ops) && st._ops.some(function (row) { return row && row[0] === job.id && row[1] === rev; })));
     }
     async function send(job, exit) {
       var headers = { "Content-Type": "application/json", "X-State-Op": job.id, "X-State-Action": job.kind };
@@ -139,11 +161,11 @@
         keepalive: !!exit && job.body.length < 60000 });
       var answer = await r.json(), next = r.headers.get("X-State-Base");
       if (r.status === 409 && answer.state) {
-        if (scope(next) === scope(token) && answer.state._op === job.id && answer.state._rev === (base._rev || 0) + 1) return { token: next, rev: answer.state._rev };
+        if (received(answer.state, job, next)) return { token: next, rev: answer.state._rev, state: answer.state };
         return { changed: answer.state, token: next };
       }
       if (r.ok && answer.ok === true && answer.rev === (base._rev || 0) + 1 &&
-          (!token || (answer.op === job.id && next && scope(next) === scope(token)))) return { token: next, rev: answer.rev };
+          (!token || (answer.op === job.id && next && scope(next) === scope(token)))) return { token: next, rev: answer.rev, state: answer.state };
       return { failed: true, retry: r.status >= 500 && !answer.state_unreadable };
     }
     async function run(exit) {
@@ -155,32 +177,45 @@
         result = await send(job, exit);
         uncertain = null;
         if (result.changed) {
-          if (special) { special = null; api.notice(words.stale); status("failed"); return false; }
+          if (special) {
+            special = null;
+            if (scope(token) !== scope(result.token)) { paused = true; api.notice(words.root); status("failed"); return false; }
+            token = result.token; base = copy(unpack(result.changed)); adopt(copy(base), true);
+            retryAction = job.review;
+            status("failed"); return false;
+          }
           await reconcile(result.changed, result.token);
           return false;
         }
         if (result.failed) {
-          if (special) { special = null; status("failed"); }
+          if (special) { special = null; retryAction = job.review; status("failed"); }
           else if (result.retry) retry(); else status("failed");
           return false;
         }
         documentSent._rev = result.rev;
-        accepted(documentSent, result.token);
-        if (special) { special = null; adopt(copy(base)); }
         dirty = serial !== job.seq;
+        if (dirty && (special || result.state)) {
+          if (!special) base = documentSent;
+          special = null;
+          await reconcile(result.state || documentSent, result.token);
+          if (paused) return false;
+          stopTimer();
+          return await run(exit);
+        }
+        accepted(result.state ? unpack(result.state) : documentSent, result.token);
+        if (special || result.state) { adopt(copy(base), !special); special = null; }
         if (dirty) schedule(0); else status("saved");
         return true;
       } catch (err) {
         if (special) {
           try {
             var check = await T.request("/api/state", { cache: "no-store" }), latest = await check.json();
-            if (check.ok && latest._op === job.id && latest._rev === (base._rev || 0) + 1 &&
-                scope(check.headers.get("X-State-Base")) === scope(token)) {
+            if (check.ok && received(latest, job, check.headers.get("X-State-Base"))) {
               accepted(unpack(latest), check.headers.get("X-State-Base"));
               special = null; adopt(copy(base)); status("saved"); return true;
             }
           } catch (e) { api.notice(words.unreadable); }
-          special = null; status("failed");
+          special = null; retryAction = job.review; status("failed");
         } else retry();
         return false;
       } finally {
@@ -195,7 +230,7 @@
       active = Promise.resolve().then(function () { return run(exit === true); });
       return active;
     }
-    async function refresh() {
+    async function refresh(force) {
       if (S.dashboardsShown !== "built" || !base || !token || S.stateBroken || paused || special || active) return;
       if (dirty) { flush(); return; }
       var expected = token;
@@ -205,7 +240,7 @@
         if (!r.ok || scope(expected) !== scope(tag)) return false;
         if (expected === tag) return true;
         var st = unpack(await r.json());
-        if (dirty || active || token !== expected || document.querySelector(".modal")) return;
+        if (dirty || active || token !== expected || (force !== true && document.querySelector(".modal"))) return;
         token = tag; base = copy(st); adopt(st, true);
         return true;
       } catch (e) { return false; }
@@ -237,9 +272,10 @@
     }
     return { close: close, start: start, mark: mark, flush: flush, refresh: refresh, pending: function () { return !!(dirty || special); },
       version: function () { return token; }, accepted: function () { return copy(base); },
-      commit: function (candidate, expected, kind) {
+      commit: function (candidate, expected, kind, review) {
         if (provisional() || active || dirty || special || S.stateBroken || token !== expected) return Promise.resolve(false);
-        special = { id: T.newStateId(), body: JSON.stringify(candidate), seq: serial, kind: kind };
+        retryAction = null;
+        special = { id: T.newStateId(), body: JSON.stringify(candidate), seq: serial, kind: kind, review: review };
         status("saving"); return flush();
       } };
   };

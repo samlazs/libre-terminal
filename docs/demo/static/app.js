@@ -2540,17 +2540,31 @@
       Object.keys(p.wlsel || {}).forEach(function (k) { if (p.wlsel[k] === id) delete p.wlsel[k]; });
     } else if (id.startsWith("user:")) T.pruneDesk(doc, id);
     else delete doc.dashboards[id];
-    if (!await writer.commit(doc, writer.version(), "delete")) {
-      T.toast(T.stateWords.stale); return false;
+    var tag = writer.version();
+    async function review() {
+      var fresh = writer.accepted();
+      var target = list ? (fresh.private.watchlists || []).find(function (l) { return l.id === id; }) : fresh.dashboards[id];
+      if (!target) { T.toast(T.stateWords.stale); return false; }
+      var name = (target.name || id) + (list ? " · " + target.symbols.length : "");
+      if (!await T.confirm(T.stateWords.stale + " " + T.stateWords.remove + name + "?", T.stateWords.again)) return false;
+      return T.deleteOwned(id, list);
+    }
+    if (!await writer.commit(doc, tag, "delete", review)) {
+      return tag !== writer.version() ? review() : false;
     }
     if (!list) { returns = returns.filter(function (x) { return x.dash !== id; }); paintBack(); }
-    undo = { old: old, version: writer.version() };
+    undo = { old: old, after: doc, version: writer.version(), id: id };
     return true;
   };
   async function undoOwned() {
-    undo.old._rev = S.state._rev;
-    if (await writer.commit(undo.old, undo.version, "undo")) undo = null;
-    else T.toast(T.stateWords.stale);
+    if (!undo) return;
+    var tag = writer.version(), current = writer.accepted(), plan = T.mergeEdits(undo.after, undo.old, current);
+    plan.state._rev = current._rev;
+    async function review() {
+      if (await T.confirm(T.stateWords.stale + " " + T.stateWords.undo + " (" + undo.id + ")?", T.stateWords.again)) return undoOwned();
+    }
+    if (await writer.commit(plan.state, tag, "undo", review)) undo = null;
+    else if (tag !== writer.version()) return review();
   }
   function moreMenu() {
     var d = S.cur, items = [{ label: "New dashboard…", onClick: newDashboard }];
@@ -2940,7 +2954,7 @@
   async function commitImport(data, kind) {
     var w = T.stateWords;
     if (!await writer.flush() || writer.pending()) { T.toast(w.finish, true); return; }
-    if (await writer.refresh() === false) { T.toast(w.stale, true); return; }
+    if (await writer.refresh(true) === false) { T.toast(w.stale, true); return; }
     var tag = writer.version(), original = writer.accepted(), plan, action = kind, mixed = kind === "restore";
     var box = el("div", { style: { maxHeight: "50vh", overflow: "auto", overflowWrap: "anywhere" } });
     var layouts = el("input", { type: "checkbox", checked: true }), personal = el("input", { type: "checkbox" });
@@ -2987,9 +3001,10 @@
     if (!await dialog(title, box, w.apply, true, function () { return !!plan; })) return;
     var block = T.modal(el("div", { class: "modal" }, w.saving), function () {});
     var ok;
-    try { ok = await writer.commit(plan.state, tag, action); } finally { block.close(); }
+    function review() { return commitImport(data, kind); }
+    try { ok = await writer.commit(plan.state, tag, action, review); } finally { block.close(); }
     if (ok) return true;
-    if (await confirmBox(w.reviewAgain, w.again)) return commitImport(data, kind);
+    if (tag !== writer.version()) return review();
   }
   function importLayouts(restorePrivate) {
     if (S.stateBroken) { T.toast("Your saved layout could not be read: nothing can be imported in this window.", true); return; }

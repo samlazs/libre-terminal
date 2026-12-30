@@ -475,6 +475,63 @@ def _snapshot_list(key):
     return layout
 
 
+def _drop_deleted_refs(doc):
+    """Personal dashboards and lists have complete local inventories. Built-ins do not."""
+    dashboards, private = doc.get("dashboards", {}), doc["private"]
+    lists = {w["id"] for w in private.get("watchlists", [])} or {"main"}
+    changed = False
+
+    def gone(key):
+        return isinstance(key, str) and key.startswith("user:") and key not in dashboards
+
+    for name in ("groups", "srcsel", "viewsel", "colsel", "cardview", "libsel"):
+        for key in list(doc.get(name, {})):
+            if gone(key):
+                del doc[name][key]
+                changed = True
+    if any(map(gone, doc.get("order", []))):
+        doc["order"] = [k for k in doc["order"] if not gone(k)]
+        changed = True
+    if gone((doc.get("last") or {}).get("id")):
+        doc["last"] = None
+        changed = True
+    if private.get("watchlist") and private["watchlist"] not in lists:
+        del private["watchlist"]
+        changed = True
+    for key, value in list(private.get("wlsel", {}).items()):
+        if gone(key.rpartition(":")[0]) or (value and value not in lists):
+            del private["wlsel"][key]
+            changed = True
+    for key in list(private.get("checkpoints", {})):
+        if key not in lists:
+            del private["checkpoints"][key]
+            changed = True
+    return changed
+
+
+def _changed_paths(a, b, path=""):
+    """Use the same conflict units as mergeEdits, even when a restore returns to an older value."""
+    if a == b or path in ("last", "private.recent", "ui.history"):
+        return
+    if path == "private.watchlists" or re.fullmatch(r"dashboards\.[^.]+\.tabs", path):
+        left, right = ({row.get("id"): row for row in rows or []} for rows in (a, b))
+        if list(left) != list(right):
+            yield path + ".order"
+        for key in left.keys() | right.keys():
+            if left.get(key) != right.get(key):
+                yield f"{path}.{key}"
+    elif ((isinstance(a, dict) and isinstance(b, dict) or
+           (a is None or b is None) and path in ("groups", "ui", "private.notes", "private.wlsel",
+                                                 "srcsel", "viewsel", "colsel", "cardview", "libsel")) and
+          not re.fullmatch(r"private\.(checkpoints|peers)\.[^.]+|dashboards\.[^.]+\.overrides\.[^.]+", path)):
+        a, b = a or {}, b or {}
+        for k in a.keys() | b.keys():
+            if path or (k in STATE_SHAPE and not k.startswith("_")):
+                yield from _changed_paths(a.get(k), b.get(k), f"{path}.{k}" if path else k)
+    else:
+        yield path
+
+
 def _save_state(obj, headers):
     action = headers.get("X-State-Action", "save")
     if action in ("recover", "fresh"):
@@ -538,6 +595,14 @@ def _save_state(obj, headers):
         if expected:
             result["_op"] = op
             result["_savedRev"] = rev + 1
+            history = old.get("_ops")
+            result["_ops"] = (history[-63:] if isinstance(history, list) else []) + [[op, rev + 1]]
+        cleaned = bool(expected) and _drop_deleted_refs(result)
+        if expected and action != "save":
+            touched = old.get("_touched")
+            touched = dict(touched) if isinstance(touched, dict) else {}
+            touched.update(dict.fromkeys(_changed_paths(previous, result), rev + 1))
+            result["_touched"] = touched
         if validate_state(result, stored=True):
             return 400, {"detail": "Invalid combined state."}, base
         text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
@@ -560,7 +625,10 @@ def _save_state(obj, headers):
         prune_backups()
         if created:
             state_store.prune(STATE_DIR, created)
-        return 200, {"ok": True, "rev": rev + 1, "op": op}, state_store.revision(scope, encoded, result)
+        receipt = {"ok": True, "rev": rev + 1, "op": op}
+        if cleaned:
+            receipt["state"] = result
+        return 200, receipt, state_store.revision(scope, encoded, result)
 
 
 # Layout versions describe dashboard edits only. Private data evolves independently.
