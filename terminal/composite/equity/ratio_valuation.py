@@ -434,7 +434,10 @@ def _shares(sym, st, splits, prof, price_ccy, last):
         raise C.CompositeError(f"{F.LABELS[st.provider]} gives no share count for {sym}", kind="not_covered")
     if st.provider != "sec" and not (prof or {}).get("market_cap"):
         raise C.CompositeError(f"Yahoo Finance names no market value of {sym} just now, so whether its share count is that of the share quoted cannot be checked", kind="not_covered")
-    scale = valuation._adr_scale({"shares": sorted(pts)}, prof, price_ccy, last)
+    if st.provider == "sec" and any(str(r.get("form", "")).startswith(("20-F", "40-F")) for r in rows):
+        adjusted, scale = valuation.quoted_shares(got, prof, price_ccy, last)
+        return adjusted["shares"], rows, filed, sources, scale
+    scale = valuation._adr_scale({"shares": sorted(pts)}, prof, price_ccy, last, domestic=st.provider == "sec")
     if scale != 1.0:
         if st.provider == "sec":
             raise C.CompositeError(f"the share count in the filings of {sym}, which the figures per share here are on, is not that of the share quoted", kind="not_covered")
@@ -552,8 +555,7 @@ class Reader:
     @staticmethod
     def multiple(measure, x):
         import valuation
-        v = None if x["cap"] is None else valuation.multiple(measure, x["cap"], x["figures"].get)
-        return valuation.NM if measure.startswith("ev_") and isinstance(v, float) and v < 0 else v          # more net cash than market value
+        return None if x["cap"] is None else valuation.multiple(measure, x["cap"], x["figures"].get)
 
     @staticmethod
     def why_blank(on, last, x):
@@ -642,6 +644,10 @@ def forward(sym, est, worth, currency, hidden=()):
     import valuation
     now, est_rows, notes = worth["days"][0], est["rows"], []
     major, unit = C.MINOR_UNITS.get(worth["price_currency"]) or (worth["price_currency"], 1.0)
+    if est["eps_currency"] in C.MINOR_UNITS:
+        eps_major, scale = C.MINOR_UNITS[est["eps_currency"]]
+        est = dict(est, eps_currency=eps_major)
+        est_rows = [dict(r, eps=r["eps"] * scale if r["eps"] is not None else None) for r in est_rows]
     price = None
     if now["close"] is None or not est["eps_currency"]:
         pass

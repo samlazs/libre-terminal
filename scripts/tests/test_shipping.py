@@ -99,6 +99,6 @@ check_as_of("chokepoint_monitor", out, "2026-11-02", "the newest row")
 check(by["Suez Canal"]["as_of"] == "2026-10-30" and by["Suez Canal"]["days"] == 30, "each row keeps its own window")
 
 cols = {c["field"]: c for c in xwidgets.widgets()["x_chokepoints"]["data"]["table"]["columnsDefs"]}
-check(cols["days"]["unit"] == cols["days_1y"]["unit"] == "count" and cols["note"]["showIfAny"] and all(K.column_unit("chokepoint_monitor", f) for f in ("days", "days_1y")),
+check(cols["days"]["unit"] == cols["days_1y"]["unit"] == "days" and cols["note"]["showIfAny"] and all(K.column_unit("chokepoint_monitor", f) for f in ("days", "days_1y")),
       "sample counts are columns with a unit; the note shows only when a row has one")
 done("test_shipping")

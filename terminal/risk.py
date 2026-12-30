@@ -266,7 +266,12 @@ def risk_stats(symbols=DEFAULT, benchmark="SPY", range="1Y", freq="auto", symbol
         if len(px) > 1:
             row["max_dd"] = round(max_drawdown(px), 2)
             p0, p1 = C.num(px[0]), C.num(px[-1])
-            row["ret_1y"] = round((p1 / p0 - 1) * 100, 2) if (p0 and p0 > 0 and p1 is not None) else None
+            if rng == "1Y" and basis == "price":
+                from composite.core.series import year_price_return
+                value = year_price_return(series.get(s, []), today)
+                row["ret_1y"] = round(value * 100, 2) if value is not None else None
+            else:
+                row["ret_1y"] = round((p1 / p0 - 1) * 100, 2) if (p0 and p0 > 0 and p1 is not None) else None
         rows.append(row)
     if not any(r["vol"] is not None for r in rows):
         raise C.CompositeError("Too few common prices to compute risk statistics.")

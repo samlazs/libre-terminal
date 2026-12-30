@@ -509,6 +509,10 @@ MOVED_UIDS = {
             "spending-awards-6": None,
         },
     },
+    "2.0": {
+        # Global search takes the prominent slot. Preserve picks with the Canadian ETF search.
+        "d:etfs": {"etf-search-movers-2": "etf-search-movers-4"},
+    },
 }
 
 

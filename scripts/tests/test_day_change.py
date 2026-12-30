@@ -198,7 +198,7 @@ finally:
     c.history, c._meta, c._today = saved_f
     c.reset_runtime_caches()
 
-# ---- Expired cache refetch keeps previously saved active settlement prev_close on disk (no roll-gap flip after close)
+# ---- Expired cache refetch must discard the previous contract's unconfirmed settlement
 saved_fh = c._fetch_history
 try:
     sym_rf = "BZF_REFETCH_TEST=F"
@@ -214,12 +214,12 @@ try:
 
     c._fetch_history = settled_refetch
     h_refetch = c.history([sym_rf], dt.date(2026, 11, 1), "1d")
-    check(h_refetch.prev_close.get(sym_rf) == ("2026-11-26", 90.64),
-          f"expired cache refetch keeps saved prev_close immediately: {h_refetch.prev_close}")
+    check(sym_rf not in h_refetch.prev_close,
+          f"expired cache refetch clears unconfirmed prev_close immediately: {h_refetch.prev_close}")
     c._cache.clear()
     h_fresh = c.history([sym_rf], dt.date(2026, 11, 1), "1d")
-    check(h_fresh.prev_close.get(sym_rf) == ("2026-11-26", 90.64),
-          f"subsequent fresh cache hit also returns saved prev_close: {h_fresh.prev_close}")
+    check(sym_rf not in h_fresh.prev_close,
+          f"subsequent fresh cache hit cannot restore the deleted prev_close: {h_fresh.prev_close}")
 
     # Concurrent save race: slow reader that loaded old entry before foreground saved pc must wait behind _hist_lock
     import threading  # noqa: E402

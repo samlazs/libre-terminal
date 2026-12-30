@@ -12,7 +12,7 @@ from composite.core import names as N
 from composite.equity import holdings_13f, insiders, sec_events
 
 SMALL = 100_000                     # USD: net trades under it get no colour
-PUBLIC_MARKET = 1                   # SEDI: acquisition or disposition in the public market
+PUBLIC_MARKET = "Acquisition or disposition in the public market"
 
 
 def static_sources(name=None, params=None):
@@ -185,12 +185,29 @@ def _canada(sym):
     """(tile, source) of the insider reports on TMX: public-market trades of the last twelve months."""
     rows = C.api(C.V5, "tmx/equity/ownership/insider_transactions", symbol=sym.rsplit(".", 1)[0]) or []
     today = dt.date.fromisoformat(C._today().isoformat())
-    rows = [r for r in rows if r.get("transaction_type_code") == PUBLIC_MARKET and str(r.get("transaction_date") or "") >= (today - dt.timedelta(days=insiders.DAYS)).isoformat()]
+    start = (today - dt.timedelta(days=insiders.DAYS)).isoformat()
     since = (today - dt.timedelta(days=insiders.QUARTER_DAYS)).isoformat()
-    val = lambda rs: sum(C.num(r.get("market_value")) or 0 for r in rs)  # noqa: E731
+    # TMX uses its own id 1 for SEDI code 10. A named transaction must agree.
+    priced = []
+    for r in rows:
+        if str(r.get("transaction_type_code")) not in ("1", "10") or (r.get("transaction_type") or PUBLIC_MARKET) != PUBLIC_MARKET:
+            continue
+        if not start <= str(r.get("transaction_date") or "")[:10] <= today.isoformat():
+            continue
+        qty, mv, price = (C.num(r.get(k)) for k in ("securities_transacted", "market_value", "price"))
+        if not qty or (r.get("currency") or "CAD") != "CAD" or (not mv and (price or 0) <= 0):
+            C.note_blank(f"{sym}: trade excluded, missing signed quantity or Canadian dollar value")
+            continue
+        flow = abs(mv) * (1 if qty > 0 else -1) if mv else qty * price
+        priced.append(dict(r, flow=flow))
+    rows = priced
+
+    def val(rs):
+        return sum(r["flow"] for r in rs)
+
     late = [r for r in rows if str(r["transaction_date"]) >= since]
     q, y = val(late), val(rows)
-    buyers, sellers = (len({r["owner_name"] for r in rows if (C.num(r.get("securities_transacted")) or 0) * s > 0}) for s in (1, -1))
+    buyers, sellers = (len({r["owner_name"] for r in rows if r.get("owner_name") and (C.num(r.get("securities_transacted")) or 0) * s > 0}) for s in (1, -1))
     newest = max((str(r["transaction_date"])[:10] for r in rows), default=None)
     return (_tile(INSIDE, _verb(q) if late else "No market trade", f"{_money(q, 'C$')} in the public market in 3 months" if late else "in the public market in 3 months",
                   [f"12 months: {_money(y, 'C$')} ({_plural(buyers, 'buyer')}, {_plural(sellers, 'seller')})" if rows else "None in 12 months either",

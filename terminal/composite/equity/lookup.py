@@ -16,13 +16,16 @@ import composite as C
 # FRED's public CSV when no FRED key is set).
 TYPE_NAMES = {"equity": "Equity", "etf": "ETF", "mutualfund": "Fund", "index": "Index", "currency": "FX", "cryptocurrency": "Crypto", "future": "Future"}
 
-MINOR_UNITS = {"GBp": ("GBP", 0.01), "GBX": ("GBP", 0.01), "ILA": ("ILS", 0.01), "ZAc": ("ZAR", 0.01)}
+MINOR_UNITS = {"GBp": ("GBP", 0.01), "GBX": ("GBP", 0.01), "ILA": ("ILS", 0.01), "ZAc": ("ZAR", 0.01),
+               "GBx": ("GBP", 0.01), "ZAC": ("ZAR", 0.01), "ILX": ("ILS", 0.01)}
 
 
 def _syms(value, cap=40):
     out = []
     for s in C._split(value if isinstance(value, (list, tuple)) else str(value or "").replace(";", ",")):
         s = s.strip().upper()
+        if _SHARE_CLASS.fullmatch(s):
+            s = s.replace(".", "-")
         if s and s not in out:
             out.append(s)
     return out[:cap]
@@ -91,6 +94,16 @@ def search(query="", **_):
             out.sort(key=lambda x: x["symbol"] != query.upper())
         return out[:12]
     return {"results": C.cached(("search", q.lower()), 900, run)}
+
+
+def etf_search(query="SPY"):
+    """International listings in Yahoo's symbol search. Preserve exchange suffixes on selection."""
+    hits = [r for r in search(query)["results"] if r["type"] == "etf"]
+    if not hits:
+        raise C.CompositeError("No matching ETFs found in Yahoo Finance worldwide search.", kind="not_covered")
+    meta = C._meta([r["symbol"] for r in hits])
+    return {"results": [dict(symbol=r["symbol"], name=r["name"], currency=(meta.get(r["symbol"]) or {}).get("currency"),
+                             exchange="TSX" if r["exchange"] == "TOR" else r["exchange"]) for r in hits]}
 
 
 META_TTL = 24 * 3600
@@ -217,12 +230,12 @@ def snapshot_row(sym, p, m, q, st, ccy, bank):
     shares = pos(p.get("shares_outstanding"))
     row = {"symbol": sym, "shares_outstanding": int(shares) if shares is not None else None,
            "beta": C.num(m.get("beta") if m.get("beta") is not None else p.get("beta")),
-           "market_cap": pos(m.get("market_cap") or p.get("market_cap")), "enterprise_value": C.num(m.get("enterprise_value")),
+           "market_cap": pos(m.get("market_cap", p.get("market_cap"))), "enterprise_value": C.num(m.get("enterprise_value")),
            "target_mean": pos(st.get("target_consensus")), "target_low": pos(st.get("target_low")), "target_high": pos(st.get("target_high")),
            "analysts": int(n) if (n := pos(st.get("number_of_analysts"))) is not None else None, "target_upside": None}
-    if bank and row["enterprise_value"] is not None:
+    if bank:
         row["enterprise_value"] = None
-        notes.append("Enterprise value left blank: it carries no meaning for a bank.")
+        notes.append("Enterprise value left blank: it carries no meaning for a bank or broker.")
     if not major and (row["market_cap"] is not None or row["enterprise_value"] is not None):
         row["market_cap"] = row["enterprise_value"] = None
         notes.append("Market cap and enterprise value left blank: Yahoo did not name the trading currency.")
@@ -275,12 +288,20 @@ def snapshot(symbol="AAPL", **_):
             cut = desc[:560].rfind(". ")
             desc = desc[:cut + 1] if cut > 200 else desc[:560] + "…"
         dy = C.num(m.get("dividend_yield"))
+        from ..core.series import year_price_returns
+        yearly = year_price_returns([sym]).get(sym) if m.get("price_return_1y") is not None else None
+        from .comps import bank_or_broker
+        bank = bank_or_broker(p.get("industry_category"))
+        fund = str(q.get("asset_type") or p.get("issue_type") or "").lower() in ("etf", "mutualfund", "fund")
+        m = dict(m, current_price=last, market_cap=m.get("market_cap") or p.get("market_cap"))
         try:                                               # EV rebuilt in the trading currency (see _ev_parts)
-            e_ = C._ev_parts(m, ccy, C._usd_rates({ccy, m.get("currency")} - {None}))
+            e_ = C._ev_parts(m, ccy, C._usd_rates({ccy, m.get("currency")} - {None}), sym, bank=bank)
         except C.CompositeError:
-            e_ = C._ev_parts(dict(m, currency=None), ccy, {})
-        m = dict(m, enterprise_value=e_["ev_q"], enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"])
-        bank = C.is_bank(p.get("industry_category"))
+            e_ = C._ev_parts(m, ccy, {}, sym, bank=bank)
+        # Keep an unverified cap out of both the displayed card and the structured
+        # row, even when the profile repeats the rejected metrics value.
+        m = dict(m, market_cap=e_["market_cap"], forward_pe=e_["fwd_pe"], enterprise_value=e_["ev_q"],
+                 enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"], return_on_equity=e_["roe"])
         lo, hi = q.get("year_low"), q.get("year_high")
         e_date, e_end = C._date_span(cal.get("earnings_date"))
         past = bool(e_date) and (e_end or e_date) < dt.date.today().isoformat()
@@ -300,19 +321,20 @@ def snapshot(symbol="AAPL", **_):
         rows = [
             ("Last", f"{C._num(last)} {ccy}{chg}", "Gross margin", C._pc(m.get("gross_margin"))),
             ("52-week range (intraday low – high)", f"{C._num(lo)} – {C._num(hi)}", "Operating margin", C._pc(m.get("operating_margin"))),   # audit C9: Yahoo quote extremes are intraday (AAPL 360.83 high vs 356.27 best close); boards use closes
-            ("Market cap", C._big(m.get("market_cap") or p.get("market_cap"), MINOR_UNITS.get(ccy, (ccy,))[0]), "Net margin", C._pc(m.get("profit_margin"))),
+            ("Market cap", C._big(m.get("market_cap"), MINOR_UNITS.get(ccy, (ccy,))[0]), "Net margin", C._pc(m.get("profit_margin"))),
             ("Enterprise value", C._big(m.get("enterprise_value"), MINOR_UNITS.get(ccy, (ccy,))[0]), "Revenue growth (y/y)", C._pc(m.get("revenue_growth"), True)),
             ("P/E (trailing / forward)", f"{C._num(m.get('pe_ratio'), '{:,.1f}')} / {C._num(m.get('forward_pe'), '{:,.1f}')}", "EPS growth (y/y)", C._pc(m.get("earnings_growth"), True)),
             ("EV / EBITDA", C._num(m.get("enterprise_to_ebitda"), "{:,.1f}", "x"), "Return on equity", C._pc(m.get("return_on_equity"))),
             ("EV / Sales", C._num(m.get("enterprise_to_revenue"), "{:,.1f}", "x"), "Debt / equity", C._num(m.get("debt_to_equity"), "{:,.0f}", "%")),
             ("Price / book", C._num(m.get("price_to_book"), "{:,.1f}", "x"), "Beta", C._num(m.get("beta") or p.get("beta"))),
-            ("Dividend yield", C._num(dy, "{:,.2f}", "%") if dy is not None else "–", "1-year price return", C._pc(m.get("price_return_1y"), True)),
+            ("Dividend yield", C._num(dy, "{:,.2f}", "%") if dy is not None else "–", "1-year price return (close to close)", C._pc(yearly, True)),
         ]
         fdic, fdic_missing = None, False
         if bank:                                           # a bank: EV, EBITDA, gross margin and debt/equity carry no meaning
             na = {"Gross margin", "Enterprise value", "EV / EBITDA", "EV / Sales", "Debt / equity"}
-            rows = [(a, C.BANK_NA if a in na else b, c, C.BANK_NA if c in na else d) for a, b, c, d in rows]
-            if str(p.get("hq_country") or "") == "United States" and "." not in sym:   # U.S. bank holding companies only (Stage 3 8a-ext)
+            label = C.BANK_NA if C.is_bank(p.get("industry_category")) else "n/m for brokers"
+            rows = [(a, label if a in na else b, c, label if c in na else d) for a, b, c, d in rows]
+            if C.is_bank(p.get("industry_category")) and str(p.get("hq_country") or "") == "United States" and "." not in sym:   # U.S. bank holding companies only (Stage 3 8a-ext)
                 fdic, fdic_missing = _fdic_rows(sym)
         md = [head, " · ".join(bits), "", desc, "",
               "| Price & valuation | | Profitability & growth | |", "|---|---:|---|---:|"]
@@ -327,6 +349,8 @@ def snapshot(symbol="AAPL", **_):
                f"| Analysts | {st.get('number_of_analysts') or '–'} · consensus **{rec or '–'}** ({C._num(st.get('recommendation_mean'), '{:.1f}')} on 1 = strong buy … 5 = sell) |",
                f"| Price target (mean, low – high) | {C._num(tgt)}{(' ' + t_ccy) if t_ccy and tgt is not None else ''}{upside} ({C._num(st.get('target_low'))} – {C._num(st.get('target_high'))}) |",
                f"| Ex-dividend date | {str(cal.get('ex_dividend_date') or '–')[:10]} |"]
+        if e_["note"] and not fund:
+            md.extend(["", e_["note"]])
         out = {"content": "\n".join(md)}
         out.update(snapshot_row(sym, p, m, q, st, ccy, bank))
         stamp = C.newest_date([q.get("last_timestamp"), q.get("timestamp"), q.get("date")])          # a quote's own time, when the feed sends one

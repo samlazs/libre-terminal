@@ -125,12 +125,46 @@ def _year_ago(a, b):
     return YEAR_AGO[0] <= (a - b).days <= YEAR_AGO[1]
 
 
-def _combine(parts, share_rows, fields, before=None):
+def _share_basis(rows, symbol):
+    """Use the same split evidence as the ratios page. A large count change
+    alone cannot distinguish a split from a share issue or a repurchase."""
+    from .ratios import share_factors
+    counts = {}
+    for r in rows:
+        end = r.get("period_ending")
+        count = next((v for k, v in r.items() if line_kind(k) == "shares" and ("average" in k or "weighted_ave_" in k)
+                      and (C.num(v) or 0) > 0), None)
+        if count is None or not end or (end in counts and not .8 < count / counts[end] < 1.25):
+            return {}
+        counts[end] = count
+    periods = sorted(counts.items(), reverse=True)
+    factors = share_factors(periods, None)
+    if all(factors.values()):
+        return factors
+    if symbol and all(counts):
+        import valuation
+        try:
+            splits = valuation._splits(symbol)
+        except C.CompositeError as exc:
+            C.partial_from(exc, "Stock splits")
+            return {}
+        if splits and any(periods[-1][0] < d <= periods[0][0] for d, _ in splits):
+            return share_factors(periods, [(d, r) for d, r in splits if d <= periods[0][0]])
+    return {}
+
+
+def _combine(parts, share_rows, fields, before=None, symbol=None):
     """Each field over the signed parts [(row, +1 | -1)]; share counts averaged over share_rows; rates blank. A field
     missing from any part is None (never a sum of what happens to be there). The cash at the end of the period is the one of the
     latest row (the last of share_rows), the cash at its start the end of `before` (the period that ended when it began) or,
     without one, the start of the first part."""
     out = {}
+    basis = {}
+    if any(line_kind(f) in ("eps", "shares") for f in fields):
+        basis = _share_basis([r for r, _ in parts] + share_rows, symbol)
+        if not basis or not all(basis.values()):
+            C.note_blank("LTM earnings per share and shares left blank: share basis across periods unverified")
+            basis = {}
     for f in fields:
         kind = line_kind(f)
         if f in CASH_AT:
@@ -143,10 +177,13 @@ def _combine(parts, share_rows, fields, before=None):
             out[f] = None
             continue
         if kind == "shares":
-            vals = [r.get(f) for r in share_rows]
+            vals = [r[f] * basis[r.get("period_ending")] if basis and r.get(f) is not None else None for r in share_rows]
             out[f] = None if not vals or any(v is None for v in vals) else C.num(sum(vals) / len(vals))
             continue
-        vals = [(r.get(f), s) for r, s in parts]
+        if kind == "eps":
+            vals = [(r[f] / basis[r.get("period_ending")] if basis and r.get(f) is not None else None, s) for r, s in parts]
+        else:
+            vals = [(r.get(f), s) for r, s in parts]
         out[f] = None if any(v is None for v, _ in vals) else C.num(sum(v * s for v, s in vals))
     return out
 
@@ -156,7 +193,7 @@ def _span_words(days):
     return f"{m} months"
 
 
-def _ltm_ytd(fy, fy_end, cur, interims, fields):
+def _ltm_ytd(fy, fy_end, cur, interims, fields, symbol):
     """FY + current year-to-date (or half year) - the same period a year earlier."""
     from_fy = (cur.begin is not None and 0 < (cur.begin - fy_end).days <= 10) or \
               (cur.begin is None and abs((cur.end - fy_end).days - cur.span) <= 20)
@@ -169,11 +206,11 @@ def _ltm_ytd(fy, fy_end, cur, interims, fields):
     latest_q = [q.row for q in interims if q.end == cur.end and _is_quarter(q)]
     formula = (f"FY to {fy_end} + {_span_words(cur.span)} to {cur.end} - {_span_words(p.span)} to {p.end} "
                "(year-to-date as filed; shares: latest period; rates blank)")
-    return dict(_combine([(fy, 1), (cur.row, 1), (p.row, -1)], latest_q[:1] or [cur.row], fields, before=p.row), ltm_formula=formula,
+    return dict(_combine([(fy, 1), (cur.row, 1), (p.row, -1)], latest_q[:1] or [cur.row], fields, before=p.row, symbol=symbol), ltm_formula=formula,
                 basis="ytd"), None
 
 
-def _ltm_quarters(fy, fy_end, last, interims, fields):
+def _ltm_quarters(fy, fy_end, last, interims, fields, symbol):
     """The last four contiguous quarters, else FY + the quarters after it - the same quarters a year earlier."""
     by_end = {}
     for q in interims:
@@ -185,7 +222,7 @@ def _ltm_quarters(fy, fy_end, last, interims, fields):
             and (four[-1].end - four[0].end).days < 300:
         formula = f"sum of the last four quarters to {last.end} (shares: 4-quarter average; rates blank)"
         rows = [q.row for q in four]
-        return dict(_combine([(r, 1) for r in rows], rows, fields), ltm_formula=formula, basis="4q"), None
+        return dict(_combine([(r, 1) for r in rows], rows, fields, symbol=symbol), ltm_formula=formula, basis="4q"), None
     new = [q for q in qs if q.end > fy_end]
     chain = [fy_end] + [q.end for q in new]
     if not new or not all(QUARTER[0] <= (b - a).days <= QUARTER[1] for a, b in zip(chain, chain[1:])):
@@ -199,10 +236,10 @@ def _ltm_quarters(fy, fy_end, last, interims, fields):
     formula = (f"FY to {fy_end} + {len(new)} quarter{'s' if len(new) > 1 else ''} to {last.end} - the same "
                f"quarter{'s' if len(new) > 1 else ''} a year earlier (shares: latest quarter; rates blank)")
     parts = [(fy, 1)] + [(q.row, 1) for q in new] + [(p.row, -1) for p in prior]
-    return dict(_combine(parts, [new[-1].row], fields, before=prior[-1].row), ltm_formula=formula, basis="fy+q"), None
+    return dict(_combine(parts, [new[-1].row], fields, before=prior[-1].row, symbol=symbol), ltm_formula=formula, basis="fy+q"), None
 
 
-def ltm(fy, interim_rows):
+def ltm(fy, interim_rows, symbol=None):
     """(LTM row or None, why it is missing or None) from the latest fiscal year and the interim rows (scrubbed)."""
     fy_end = _d(fy.get("period_ending"))
     interims = _periods(interim_rows, fy_end)
@@ -214,9 +251,9 @@ def ltm(fy, interim_rows):
     fields = _fields([fy] + [p.row for p in interims])
     ytd = max((p for p in at_last if p.span > QUARTER[1]), key=lambda p: p.span, default=None)
     if ytd is not None:                           # as filed beats quarters derived from it
-        row, why = _ltm_ytd(fy, fy_end, ytd, interims, fields)
+        row, why = _ltm_ytd(fy, fy_end, ytd, interims, fields, symbol)
     elif any(_is_quarter(p) for p in at_last):
-        row, why = _ltm_quarters(fy, fy_end, next(p for p in at_last if _is_quarter(p)), interims, fields)
+        row, why = _ltm_quarters(fy, fy_end, next(p for p in at_last if _is_quarter(p)), interims, fields, symbol)
     else:
         return None, f"the latest interim period (to {last_end}) is neither a quarter nor year-to-date"
     if row is None:
@@ -374,7 +411,7 @@ def _build(sym, statement, period, limit, provider):
         if statement == "balance":
             head = mrq(rows[0], q_rows)
         else:
-            head, why = ltm(rows[0], q_rows)
+            head, why = ltm(rows[0], q_rows, sym)
             if why:
                 C.note_partial([f"the LTM column ({why})"])
     std, tax = _standard(extra) if provider == "sec" else ("Reported", None)
@@ -521,7 +558,7 @@ def statement_set(sym, source="auto"):
     U.S. filers when it answers all three and still follows the company, else Yahoo Finance for all three."""
     if source == "auto" and C.non_us_listing(sym):
         source = "yfinance"
-    key = ("statement_set", 5, sym, source)
+    key = ("statement_set", 6, sym, source)
     return C.cache(key, lambda v: BRIEF if v.get("brief") else TTL, lambda: _set_auto(sym) if source == "auto" else _said(_set_of(sym, source)), disk=C.disk_name("finset_", repr(key)))
 
 
@@ -552,7 +589,7 @@ def financials(symbol="AAPL", statement="income", period="annual", source="auto"
     period = "quarter" if period == "quarterly" else period
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
-    key = ("financials", 6, sym, statement, period, source, n)
+    key = ("financials", 7, sym, statement, period, source, n)
     return C.cache(key, TTL, lambda: _compute(sym, statement, period, source, n), disk=C.disk_name("fin_", repr(key)))
 
 

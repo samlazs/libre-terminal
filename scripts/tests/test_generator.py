@@ -319,9 +319,9 @@ else:
     srch = etf_tabs["etf-search-movers"]["items"]
     check(any(it["widgetId"] == "x_board" and it.get("params", {}).get("preset") == "major_etfs" for it in srch)
           and any(it["widgetId"] == "x_perf_bars" for it in srch)
-          and any(it["widgetId"] == "etf_search_tmx_obb" for it in srch)
+          and any(it["widgetId"] == "x_etf_search" and it["uid"] == "etf-search-movers-2" for it in srch)
           and any(it["widgetId"] == "etf_equity_exposure_nasdaq_obb" and it.get("params", {}).get("symbol") == "AAPL" and not it.get("groups") for it in srch),
-          "d:etfs > ETF Search & Movers places major_etfs board, sector perf_bars, TMX ETF search, and unlinked AAPL equity exposure")
+          "d:etfs > ETF Search & Movers places major_etfs board, sector perf_bars, global ETF search, and unlinked AAPL equity exposure")
     mut = etf_tabs["mutual-funds"]["items"]
     check(len(mut) == 7 and all(it["widgetId"].startswith("yfinance_funds_") and it.get("groups") == ["Fund"] for it in mut),
           "d:etfs > Mutual Funds places all 7 yfinance_funds_* cards linked to Fund")

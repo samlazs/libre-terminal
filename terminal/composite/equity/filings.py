@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
+from typing import NamedTuple
 
 import composite as C
 
@@ -49,15 +51,116 @@ def _latest_sym_end(spans):
     return max((pts[-1][0] for k in ("quarter", "annual", "instant") for pts in [spans.get(k)] if pts), default="")
 
 
+class _Fact(NamedTuple):
+    start: str
+    value: float
+    tag: str
+    basis: str | None
+    filed: str
+    derived: bool
+
+    def original(self, end):
+        # The next year's comparative is not an original filing. Allow six
+        # months for delayed filings and foreign filers with longer deadlines.
+        return self.filed and 0 <= (dt.date.fromisoformat(self.filed) - dt.date.fromisoformat(end)).days <= 183
+
+
+def _reissued_quarters(year, first, quarters, fourth):
+    """Reconcile a change of basis in the first 10-K itself."""
+    revised = {}
+    for end, old in first.items():
+        # A quarter disclosed in the 10-K already has the annual basis.
+        candidates = [p for p in quarters[end] if p.tag == old.tag and p.start == old.start and p.basis == old.basis
+                      and not p.derived and p.filed and old.filed != year.filed
+                      and 0 < (dt.date.fromisoformat(p.filed) - dt.date.fromisoformat(year.filed)).days < 365]
+        revised[end] = min(candidates, key=lambda p: p.filed, default=old)
+    if revised == first:
+        return first, fourth
+    # A partial revision is usable only when it reconciles to reported Q4
+    # or the independently filed nine months (allow for rounding).
+    implied = year.value - sum(p.value for p in revised.values())
+    if fourth and math.isclose(implied, fourth.value, rel_tol=.001):
+        return revised, fourth
+    if fourth and not fourth.derived:
+        return first, fourth
+    if all(revised[e].value != first[e].value for e in first):
+        return revised, None
+    return None, None
+
+
+def _quarter_history(annual, quarters):
+    """Use the first annual filing as the anchor for each fiscal year.
+
+    SEC fy describes the filing, not the period. A later 10-K may repeat a
+    total under a new tag, restate it, or even supply a derived Q4 combining
+    a restated FY with old nine-month figures. Keep filing dates throughout.
+    """
+    history, gaps = {}, set()
+    for end, versions in quarters.items():
+        for p in versions:
+            if p.derived and not p.original(end):
+                gaps.add(end)
+                continue
+            if end not in history or p.tag == history[end].tag and p.filed < history[end].filed:
+                history[end] = p
+
+    # A first 10-K can itself change the basis, e.g. a Q4 disposal. Identify
+    # filings that also revise earlier years under the same accounting tag.
+    recasts = {(p.tag, p.filed) for versions in annual.values() for p in versions for old in versions
+               if p.tag == old.tag and old.filed < p.filed and not math.isclose(p.value, old.value, rel_tol=.001)}
+    for end, versions in annual.items():
+        anchor = min((p for p in versions if p.original(end)), key=lambda p: p.filed, default=None)
+        if not anchor:
+            gaps.add(end)
+            continue
+        for year in versions:
+            if (year.start, year.value, year.basis) != (anchor.start, anchor.value, anchor.basis):
+                continue
+            by_end = {}
+            for qe, points in quarters.items():
+                if not year.start or not year.start <= qe < end or qe not in history:
+                    continue
+                options = [p for p in points if p.tag == year.tag and p.basis == year.basis and p.start >= year.start
+                           and (not p.derived or p.original(qe))]
+                if not options or history[qe].tag != year.tag and all(p.value != history[qe].value for p in options):
+                    continue
+                # A quarter explicitly reissued in this 10-K supersedes its 10-Q.
+                first = min(options, key=lambda p: p.filed)
+                by_end[qe] = next((p for p in options if p.filed == anchor.filed and not p.derived), first)
+            if len(by_end) != 3:
+                continue
+            date = dt.date.fromisoformat
+            ends = sorted(by_end)
+            starts = [date(by_end[e].start) for e in ends] + [date(ends[-1]) + dt.timedelta(days=1)]
+            if (starts[0] != date(year.start) or any((a - date(b)).days != 1 for a, b in zip(starts[1:], ends))
+                    or any(not 60 <= (date(b) - a).days <= 120 for a, b in zip(starts, ends + [end]))):
+                continue
+            fourth = history.get(end)
+            if (year.tag, anchor.filed) in recasts:
+                by_end, fourth = _reissued_quarters(anchor, by_end, quarters, fourth)
+                if not by_end:
+                    history.pop(end, None)
+                    gaps.add(end)
+                    break
+            history.update(by_end)
+            if not fourth:
+                value = year.value - sum(p.value for p in by_end.values())
+                history[end] = year._replace(start=starts[-1].isoformat(), value=value, derived=True)
+            break
+    return history, sorted(gaps - history.keys())
+
+
 def _fetch_sec_fact_series(symbols, tags, instant, optional=False):
     # every tag is asked for every company and merged by period: companies change tags over time (AAPL revenue is
     # SalesRevenueNet to FY2018, then RevenueFromContractWithCustomerExcludingAssessedTax; AMZN capex moved to
     # PaymentsToAcquireProductiveAssets in 2017), so "the first tag with data" cut their history short. A period
     # reported under several tags keeps the value of the tag listed first.
     merged = {}
+    excluded = {}
     for tag in tags:
         try:
-            rows = C.api(C.V5, "equity/compare/company_facts", provider="sec", symbol=",".join(symbols), fact=tag, instantaneous="true" if instant else None)
+            rows = C.api(C.V5, "equity/compare/company_facts", provider="sec", symbol=",".join(symbols), fact=tag,
+                         **({"instantaneous": "true"} if instant else {"point_in_time": "true"}))
         except C.CompositeError as e:
             if not optional:
                 C.partial_from(e, f"SEC {tag}")
@@ -73,21 +176,34 @@ def _fetch_sec_fact_series(symbols, tags, instant, optional=False):
                 continue
             if not instant and span == "annual" and base_form and base_form not in ANNUAL_FORMS:
                 continue
+            unit = r.get("unit")
+            if unit != "USD":
+                excluded.setdefault(r["symbol"], set()).add(f"{base_form or 'filing'} in {unit or 'unknown units'}")
+                continue
             val = C.num(r.get("value"))
             if val is None:
                 continue
             d = merged.setdefault(r["symbol"], {"quarter": {}, "annual": {}, "instant": {}})[span]
-            d.setdefault(str(r["period_ending"])[:10], (str(r.get("period_beginning") or "")[:10], float(val)))
+            end = str(r["period_ending"])[:10]
+            filed = str(r.get("reported_date") or "")[:10]
+            point = _Fact(str(r.get("period_beginning") or "")[:10], float(val), tag, r.get("basis"), filed, bool(r.get("derived")))
+            d.setdefault(end, []).append(point)
     out = {}
     for sym, spans in merged.items():
-        # fiscal Q4 is only reported inside the annual figure: annual minus the three reported quarters
-        for end, (begin, total) in spans["annual"].items():
-            inside = sorted((qe, qb, v) for qe, (qb, v) in spans["quarter"].items() if begin and qb >= begin and qe <= end)
-            if len(inside) == 3 and end not in spans["quarter"]:
-                covered_to = max(q[0] for q in inside)
-                if (dt.date.fromisoformat(end) - dt.date.fromisoformat(covered_to)).days > 60:
-                    spans["quarter"][end] = (covered_to, total - sum(q[2] for q in inside))
-        out[sym] = {k: sorted([e, v[1]] for e, v in d.items()) for k, d in spans.items()}
+        history, gaps = _quarter_history(spans["annual"], spans["quarter"])
+        out[sym] = {"quarter": sorted([end, p.value] for end, p in history.items())}
+        for span in ("annual", "instant"):
+            # The annual view keeps the latest revision of the preferred tag.
+            out[sym][span] = sorted([end, max((p for p in points if p.tag == points[0].tag), key=lambda p: p.filed).value]
+                                    for end, points in spans[span].items())
+        if gaps:
+            out[sym]["_basis_gaps"] = gaps
+        revised = [end for end, points in spans["annual"].items()
+                   if any(p.tag == points[0].tag and p.value != points[0].value for p in points)]
+        if revised:
+            out[sym]["_last_revision"] = max(revised)
+    for sym, units in excluded.items():
+        out.setdefault(sym, {})["_unit_note"] = f"{sym} also reports SEC {', '.join(sorted(units))}, excluded from USD figures"
     return out
 
 
@@ -116,7 +232,7 @@ def _facts(symbols, fact):
         if not out:
             raise C.CompositeError(f"SEC filings have no '{label}' figures for: {', '.join(symbols)}")
         return out
-    return C.cached_disk(C.disk_name("facts8_" + fact + "_", "_".join(sorted(symbols))), 12 * 3600, run)
+    return C.cached_disk(C.disk_name("facts13_usd_" + fact + "_", "_".join(sorted(symbols))), 12 * 3600, run)
 
 
 # HANDOFF P3-5: peer ratios. Derived figures combine two reported ones matched on the period end; a ratio is None when
@@ -232,6 +348,16 @@ def compare(group="hyperscalers", symbols=None, fact="capex", period="quarter", 
         traces.append({"type": "scatter", "mode": "lines+markers", "name": name, "x": [q[0] for q in pts], "y": [None if q[1] is None else round(q[1], 3) for q in pts],
                        "line": {"width": 2, "color": C.PALETTE[n % len(C.PALETTE)]}, "marker": {"size": 5, "color": C.PALETTE[n % len(C.PALETTE)]}, "connectgaps": False,
                        "hovertemplate": ("%{y:,.1f}%" if pct else "$%{y:,.2f}bn") + "<extra>" + s + "</extra>"})
+    unit_notes = sorted({d["_unit_note"] for data in datas.values() for d in data.values() if d.get("_unit_note")})
+    if period in ("quarter", "ttm"):
+        if any(d.get("_last_revision", "")[:4] >= since for data in datas.values() for d in data.values()):
+            unit_notes.append("Quarters use the first annual filing. Later annual revisions can differ.")
+        for sym in syms:
+            gaps = sorted({end for data in datas.values() for end in data.get(sym, {}).get("_basis_gaps", []) if end[:4] >= since})
+            if gaps:
+                unit_notes.append(f"{sym}: original filing basis unavailable for {', '.join(gaps)}")
+    if not traces and unit_notes:
+        raise C.CompositeError("; ".join(unit_notes))
     if not traces:
         raise C.CompositeError(f"No '{label}' figures since {since} for: {', '.join(syms)}")
     lay = C._layout(len(traces) > 1, hovermode="closest")
@@ -242,6 +368,7 @@ def compare(group="hyperscalers", symbols=None, fact="capex", period="quarter", 
         (["No figures under the tags this source covers: " + ", ".join(missing)] if missing else []) + \
         (["Missing quarters in the SEC data (line not drawn across them): " + ", ".join(holes)] if holes else []) + \
         (["Blank where the denominator is missing or not above zero"] if pct else [])
+    notes.extend(unit_notes)
     if notes:
         lay["annotations"] = [C._note("<br>".join(notes))]
     return {"data": traces, "layout": lay, "results": [table[e] for e in sorted(table, reverse=True)]}

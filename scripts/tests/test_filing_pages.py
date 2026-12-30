@@ -80,13 +80,13 @@ P.clear()
 asked.clear()
 with patch.object(P, "WAITED_S", 0.02):
     for i in range(2):
-        raises(lambda i=i: P.once(f"s{i}", page("x", 0.03, err("no answer", "timeout"))))
+        raises(lambda i=i: P.once(f"s{i}", page("x", 0.06, err("no answer", "timeout"))))
     P.once("fine", page("fine", 0))
     for i in range(2, 4):
-        raises(lambda i=i: P.once(f"s{i}", page("x", 0.03, err("no answer", "timeout"))))
+        raises(lambda i=i: P.once(f"s{i}", page("x", 0.06, err("no answer", "timeout"))))
     check(P.once("fine2", page("fine2", 0)) == "fine2", "a page that did not answer now and then stops nothing")
     for i in range(4, 7):
-        raises(lambda i=i: P.once(f"s{i}", page("x", 0.03, err("no answer", "timeout"))))
+        raises(lambda i=i: P.once(f"s{i}", page("x", 0.06, err("no answer", "timeout"))))
     n = len(asked)
     began = time.monotonic()
     _, e = raises(lambda: P.once("s9", page("x", 5)))

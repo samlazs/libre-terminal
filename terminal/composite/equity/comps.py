@@ -443,10 +443,161 @@ def multiple(field, raw, what=None):
     return C.banded(field, v, what) if field in C.BANDS else v
 
 
+def _financial_data(sym):
+    """OpenBB key metrics omit the separate operands of Yahoo's mixed-currency EV."""
+    def run():
+        try:
+            import yfinance as yf
+            raw = yf.Ticker(sym)._data.get_raw_json(
+                f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym, safe='')}",
+                params={"modules": "financialData"}, timeout=6)
+            data = raw["quoteSummary"]["result"][0]["financialData"]
+            fields = {"total_debt": "totalDebt", "total_cash": "totalCash", "ebitda": "ebitda", "total_revenue": "totalRevenue"}
+            return dict(currency=data["financialCurrency"], **{k: C.num((data.get(v) or {}).get("raw")) for k, v in fields.items()})
+        except Exception:  # optional Yahoo module, including unavailable session or throttling
+            return C.Partial({})
+    return C.cached(("ev_inputs", sym), 900, run, partial_ttl=60)
+
+
+def _share_mismatch(m, ccy):
+    """Compare shares implied by cap / price with trailing sales / sales per share.
+
+    Allow for buybacks and issuance since the weighted average. Neither implied
+    count is a replacement for shares outstanding or a class conversion factor.
+    """
+    cap, ev, multiple, sales, book, pb = (C.num(m.get(k)) for k in (
+        "market_cap", "enterprise_value", "enterprise_to_revenue", "revenue_per_share", "book_value", "price_to_book"))
+    if not cap or cap <= 0 or ev is None:
+        return False
+    price = C.num(m.get("current_price"))
+    if price:
+        price *= C.MINOR_UNITS.get(ccy, (ccy, 1))[1]
+    elif book and pb:
+        price = book * pb
+    if price and price > 0 and sales and sales > 0 and multiple and ev / multiple > 0:
+        return not math.isclose(cap / price, (ev / multiple) / sales, rel_tol=.20)
+    # Without sales per share, a large implied net cash position needs
+    # independent balances before accepting a per-share book comparison.
+    return bool(book and pb and ev < cap / 2)
+
+
+def _class_values(m, sym, major):
+    """Resolve conflicting share counts using company totals in one currency."""
+    from .financials import yahoo_currencies
+    parts = _financial_data(sym)
+    if parts.get("currency") != major:
+        parts = {}
+    cap = C.num(m.get("market_cap"))
+    debt, cash = C.num(parts.get("total_debt")), C.num(parts.get("total_cash"))
+    revenue, margin, pe = (C.num(v) for v in (parts.get("total_revenue"), m.get("profit_margin"), m.get("pe_ratio")))
+    # Validate the quoted cap independently of book, EV and shares outstanding.
+    # Trailing P/E uses diluted EPS, so this is a check, never an estimated cap.
+    if revenue and margin and pe and min(revenue, margin, pe) > 0:
+        verified = math.isclose(cap, pe * margin * revenue, rel_tol=.10)
+    else:
+        ev = C.num(m["enterprise_value"])
+        # With only a net-cash flag (no conflicting share counts), keep the
+        # reported cap for a cash-rich issuer and rebuild EV from its balances.
+        verified = debt is not None and cash is not None and min(debt, cash) >= 0 and (
+            math.isclose(ev - debt + cash, cap, rel_tol=.10)
+            or (ev < 0 and not m.get("revenue_per_share") and cash > debt))
+    if not verified:
+        return dict(m, market_cap=None, price_to_book=None, enterprise_value=None, enterprise_to_ebitda=None,
+                    enterprise_to_revenue=None)
+    row = C._first("equity/fundamental/balance", sym, period="quarter", limit=1, provider="yfinance")
+    end = row.get("period_ending")
+    unit = row.get("currency")
+    if end and not unit:
+        named = C._safe(yahoo_currencies, sym, missing="Yahoo statement currency") or {}
+        unit = named.get(str(end)[:10])
+    equity = C.num(row.get("common_stock_equity"))
+    pb = cap / equity if end and unit == major and equity and equity > 0 else None
+    shares, book = C.num(row.get("ordinary_shares_number")), C.num(m.get("book_value"))
+    if pb and shares and book and not math.isclose(equity, shares * book, rel_tol=.02):
+        pb = None  # A stale balance sheet cannot validate the current book figure.
+    ev = None
+    if debt is not None and cash is not None and min(debt, cash) >= 0:
+        ev = cap + debt - cash
+
+    def ratio(key):
+        v = C.num(parts.get(key))
+        return ev / v if ev and ev > 0 and v and v > 0 else None
+    return dict(m, price_to_book=pb, enterprise_value=ev, enterprise_to_ebitda=ratio("ebitda"),
+                enterprise_to_revenue=ratio("total_revenue"))
+
+
+def bank_or_broker(industry):
+    return is_bank(industry) or str(industry or "").strip().lower() == "capital markets"
+
+
+def _forward_pe(m, ccy, sym):
+    raw = C.num(m.get("forward_pe"))
+    if raw is None:
+        return None, None
+    if raw <= 0:
+        return None, "Forward P/E not meaningful: expected earnings zero or negative"
+    major, scale = C.MINOR_UNITS.get(ccy, (ccy, 1))
+    reporting = m.get("currency")
+    if major and major == C.MINOR_UNITS.get(reporting, (reporting,))[0]:
+        return multiple("fwd_pe", raw, sym), None
+    # An ADR estimate may already be per receipt in the trading currency. Confirm
+    # that directly with the next fiscal year's estimate for this exact listing.
+    price = C.num(m.get("current_price"))
+    if sym and price and price > 0 and major:
+        def estimates():
+            return C.api(C.V5, "yfinance/estimates/earnings", provider="yfinance", symbol=sym)
+        rows = C._safe(lambda: C.cached(("forward_eps", sym), 900, estimates), missing="Yahoo forward EPS")
+        for r in rows or []:
+            if r.get("period") == "+1y" and r.get("currency") == major and (C.num(r.get("mean")) or 0) > 0:
+                return multiple("fwd_pe", price * scale / r["mean"], sym), None
+    return None, "Forward P/E left blank: expected earnings in the trading currency unverified"
+
+
 def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
     non-finite or outside its band is blank with a note naming `what` (the symbol)."""
-    out = C._ev_figures(m, ccy, fx)
+    major = C.MINOR_UNITS.get(ccy, (ccy,))[0]
+    class_mix = what and major and major == m.get("currency") and not bank and _share_mismatch(m, ccy)
+    if class_mix:
+        m = _class_values(m, what, major)
+    if bank:
+        m = dict(m, enterprise_value=None, enterprise_to_ebitda=None, enterprise_to_revenue=None)
+    elif (what and m.get("symbol") == what and major and m.get("currency") and major != m["currency"]
+          and (m.get("total_debt") is None or m.get("total_cash") is None)):
+        extra = _financial_data(what)
+        if extra.get("currency") == m["currency"]:
+            m = dict(m, **extra)
+    out = C._ev_figures(m, ccy, fx, bank=bank)
+    if class_mix:
+        out["pb"] = m["price_to_book"]
+        reasons = ["Possible share class mismatch. Valuations use company totals"]
+        if not m["market_cap"]:
+            reasons.append("Market cap, P/B, EV and leverage left blank: company market cap unverified")
+        else:
+            if out["pb"] is None:
+                reasons.append("P/B left blank: no matching consolidated book equity")
+            if out["ev_q"] is None:
+                reasons.append("EV and leverage left blank: debt or cash unverified")
+        out["note"] = ". ".join(reasons)
+    out["market_cap"] = m.get("market_cap")
+    out["fwd_pe"], why = _forward_pe(m, ccy, what)
+    if why:
+        out["note"] = ". ".join(filter(None, (out["note"], why)))
+    book, pb, roe = (C.num(m.get(k)) for k in ("book_value", "price_to_book", "return_on_equity"))
+    out["roe"] = roe
+    reason = None
+    if (book is not None and book <= 0) or (pb is not None and pb <= 0):
+        out["pb"] = out["roe"] = None
+        reason = "P/B and ROE left blank: book equity zero or negative"
+    elif roe is not None and book is None and pb is None:
+        out["roe"] = None
+        reason = "ROE left blank: book equity unverified"
+    elif roe is not None and abs(roe) > 2:
+        reason = "ROE can be large when equity is small after buybacks"
+    if reason:
+        out["note"] = ". ".join(filter(None, (out["note"], reason)))
+    if out["note"]:
+        C.note_blank(f"{what}: {out['note']}" if what else out["note"])
     ev = C.num(m.get("enterprise_value"))
     checks = (("pb", "price_to_book"),) if bank else (("ev_ebitda", "enterprise_to_ebitda"), ("ev_sales", "enterprise_to_revenue"), ("pb", "price_to_book"))
     for f, key in checks:
@@ -463,12 +614,11 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     return out
 
 
-def _ev_figures(m, ccy, fx):
+def _ev_figures(m, ccy, fx, *, bank=False):
     """Enterprise-value figures for one company, currency-consistent.
 
-    Yahoo adds the market cap (trading currency) to net debt (reporting currency, metrics["currency"]) without converting,
-    so for a company that reports in another currency (ADRs, London listings reporting in dollars) its enterprise value and
-    every EV multiple are wrong. Net debt, EBITDA and sales are recovered in the reporting currency and recombined.
+    Yahoo can supply a mixed or a reporting-currency EV. Both can look plausible.
+    Only combine a foreign balance sheet with a quote using independent debt and cash.
     fx: USD per unit, keyed by currency code as quoted (minor units such as GBp included). Amounts returned in USD billions.
     """
     def pos(v):
@@ -485,40 +635,46 @@ def _ev_figures(m, ccy, fx):
     eve, evs, pb = pos(m.get("enterprise_to_ebitda")), pos(m.get("enterprise_to_revenue")), pos(m.get("price_to_book"))
     out = {"mcap_usd": mc * rq / 1e9 if mc and rq else None, "ev_usd": None, "ev_ebitda": None, "ev_sales": None, "pb": None,
            "nd_ebitda": None, "note": None, "ev_q": None}
-    if mc and ev is not None and eve:                 # EBITDA = ev / eve, kept only when positive (the one multiple rule)
-        nd = (ev - mc) / (ev / eve) if ev and ev / eve > 0 else None   # both in the reporting currency: ratio right as is
-        out["nd_ebitda"] = nd
-    if not f or f == q:                              # one currency (or unknown): Yahoo's figures stand, with the old sanity guard
-        if mc and ev and not 0.2 < ev / mc < 5:
-            out["nd_ebitda"] = None
-            out["note"] = "EV and P/B left out: Yahoo reports them in the home currency"
-            return out
-        out.update(ev_usd=ev * rq / 1e9 if ev and rq else None, ev_ebitda=eve, ev_sales=evs, pb=pb, ev_q=ev)
+    if not f or not q:
+        out.update(nd_ebitda=None, note="EV and P/B left out: missing trading or reporting currency")
         return out
-    rf = fx.get(f)
-    if not (mc and ev is not None and rq and rf):
-        out["note"] = f"EV and P/B left out: reported in {f}, no exchange rate"
+    if f == q:
+        if mc and ev and ev > 0 and eve:
+            out["nd_ebitda"] = (ev - mc) / (ev / eve)
+        if ccy in C.MINOR_UNITS:
+            # bookValue is per ordinary share in major units. Never scale a vendor ratio:
+            # it may already have been corrected. Require a price from this same observation.
+            price, book = pos(m.get("current_price")), pos(m.get("book_value"))
+            pb = price * C.MINOR_UNITS[ccy][1] / book if price and book else None
+            if pb is None:
+                out["note"] = f"P/B left blank: minor-unit quote ({ccy}) could not be verified against major-unit book equity"
+        if ev is not None and ev <= 0:
+            eve = evs = None
+            out["note"] = ". ".join(filter(None, (out["note"], "EV multiples not meaningful: enterprise value zero or negative")))
+        out.update(ev_usd=ev * rq / 1e9 if ev is not None and rq else None, ev_ebitda=eve, ev_sales=evs, pb=pb, ev_q=ev)
         return out
-    k = rq / rf                                      # reporting-currency units per trading-currency unit
-    whole = False                                    # Yahoo sometimes gives the whole EV in the reporting currency (TSM: TWD)
-    if ev > 0 and not 0.5 <= k <= 2:
-        whole = abs(math.log(ev / mc / k)) < abs(math.log(ev / mc))
-    blank = dict(nd_ebitda=None, note=f"EV and P/B left out: Yahoo's enterprise value for this listing is not usable (reported in {f})")
-    # Neither reading is believable (share-count mismatches on some ADRs, e.g. TSM, ASML): show nothing rather than a guess.
-    if (whole and not 0.5 <= ev / mc / k <= 3) or (not whole and not 0.2 < (mc * rq + (ev - mc) * rf) / (mc * rq) < 5):
-        out.update(blank)
+    if bank:
+        out["note"] = f"P/B left out: book value is reported in {f}"
         return out
-    if whole:
-        nd = (ev - mc * k) / (ev / eve) if eve else None
-        out.update(ev_usd=ev * rf / 1e9, ev_q=ev / k, ev_ebitda=eve, ev_sales=evs, nd_ebitda=nd,
-                   note=f"P/B left out: book value is reported in {f}")
+    rf = pos(fx.get(f))
+    if not (mc and pos(rq) and rf):
+        out["note"] = f"EV and P/B left out: reported in {f}, missing market cap or exchange rate"
         return out
-    ev_usd = mc * rq + (ev - mc) * rf                # market cap in dollars + net debt converted from the reporting currency
-    ev_f = ev_usd / rf
-    out.update(ev_usd=ev_usd / 1e9, ev_q=ev_usd / rq,
-               ev_ebitda=pos(ev_f / (ev / eve)) if eve and ev else None,
-               ev_sales=pos(ev_f / (ev / evs)) if evs and ev else None,
+    debt, cash = C.num(m.get("total_debt")), C.num(m.get("total_cash"))
+    if debt is None or cash is None or min(debt, cash) < 0:
+        out["note"] = f"EV left out: cross-currency listing ({q}/{f}) without separate debt and cash. P/B left out: book value is reported in {f}"
+        return out
+    nd = debt - cash
+    ev_usd = mc * rq + nd * rf
+    ebitda, revenue = pos(m.get("ebitda")), pos(m.get("total_revenue"))
+    out.update(ev_usd=ev_usd / 1e9, ev_q=ev_usd / rq, nd_ebitda=nd / ebitda if ebitda else None,
+               ev_ebitda=ev_usd / rf / ebitda if ev_usd > 0 and ebitda else None,
+               ev_sales=ev_usd / rf / revenue if ev_usd > 0 and revenue else None,
                note=f"P/B left out: book value is reported in {f}")
+    if ev_usd <= 0:
+        out["note"] += ". EV multiples not meaningful: enterprise value zero or negative"
+    if not ebitda or not revenue:
+        out["note"] += ". Multiples require positive reported EBITDA or sales"
     return out
 
 
@@ -567,6 +723,8 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
                         _METRICS.popitem(last=False)
         if not attempt and len(met) < len(syms):
             time.sleep(1.5)                   # Yahoo's client sometimes drops symbols when several requests run at once
+    from ..core.series import year_price_returns
+    yearly = year_price_returns([s for s in syms if met.get(s, {}).get("price_return_1y") is not None])
     meta = C._meta(syms)
     try:
         prof = C._profiles(syms)
@@ -585,8 +743,15 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         if not m:
             rows.append({"name": name, "symbol": s, "note": "no data on Yahoo Finance", "_hl": s == sym})
             continue
-        bank = is_bank((prof.get(s) or {}).get("industry"))
+        bank = bank_or_broker((prof.get(s) or {}).get("industry"))
         ccy = q.get("currency")
+        major = C.MINOR_UNITS.get(ccy, (ccy,))[0]
+        need_book = ccy in C.MINOR_UNITS and (C.num(m.get("book_value")) or 0) > 0
+        need_eps = major != m.get("currency") and (C.num(m.get("forward_pe")) or 0) > 0
+        if ccy and (need_book or need_eps) and not m.get("current_price"):
+            quote = C._first("equity/price/quote", s, provider="yfinance")
+            if quote.get("currency") == ccy:
+                m = dict(m, current_price=quote.get("last_price"))
         e = C._ev_parts(m, ccy, fx, s, bank=bank)         # EV rebuilt in one currency (ADRs, dollar reporters listed abroad)
         reporting = m.get("currency")
         if not ccy or not reporting:
@@ -597,18 +762,18 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         rows.append({
             "name": name, "symbol": s, "currency": ccy, "report_currency": reporting,
             "mcap_usd": e["mcap_usd"], "ev_usd": e["ev_usd"],
-            "pe": multiple("pe", m.get("pe_ratio"), s), "fwd_pe": (fpe := multiple("fwd_pe", m.get("forward_pe"), s)),
+            "pe": multiple("pe", m.get("pe_ratio"), s), "fwd_pe": (fpe := e["fwd_pe"]),
             "peg": peg(fpe, m.get("earnings_growth"), s),
             "ev_ebitda": e["ev_ebitda"], "ev_sales": e["ev_sales"], "pb": e["pb"],
             "gross_margin": m.get("gross_margin"), "ebitda_margin": m.get("ebitda_margin"), "op_margin": m.get("operating_margin"), "net_margin": m.get("profit_margin"),
-            "rev_growth": m.get("revenue_growth"), "eps_growth": m.get("earnings_growth"), "roe": m.get("return_on_equity"), "nd_ebitda": nd,
+            "rev_growth": m.get("revenue_growth"), "eps_growth": m.get("earnings_growth"), "roe": e["roe"], "nd_ebitda": nd,
             "div_yield": dy / 100 if dy is not None else None,                  # Yahoo now reports the dividend yield in percent
-            "beta": m.get("beta"), "ret_1y": m.get("price_return_1y"), "_hl": s == sym,
+            "beta": m.get("beta"), "ret_1y": yearly.get(s), "_hl": s == sym,
             "note": e["note"],
         })
         if bank:
             rows[-1].update({f: None for f in BANK_BLANK})
-            rows[-1]["note"] = "; ".join(x for x in (e["note"], "bank: EV, EBITDA and gross margin " + BANK_NA) if x)
+            rows[-1]["note"] = "; ".join(x for x in (e["note"], "bank: EV, EBITDA and gross margin " + BANK_NA if is_bank((prof.get(s) or {}).get("industry")) else "broker: EV and EBITDA not meaningful") if x)
     out = {"convention": "Trailing 12-month P/E, EV/sales and EV/EBITDA. Forward P/E is consensus. Amounts in USD billions.",
            "results": rows + peer_stats(rows[1:]), "peers": plist, "auto": not custom,
            "peer_sectors": {s: {"sector": p.get("sector") or "", "industry": p.get("industry") or ""}
