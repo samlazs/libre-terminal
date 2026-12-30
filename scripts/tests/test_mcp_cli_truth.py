@@ -10,6 +10,7 @@ import urllib.parse
 from _common import TMP_LOCAL, check, done
 from _mcp import HELLO, META, Client, Terminal, modern
 
+import columns
 import composite
 import local_paths
 import mcp_outside as O
@@ -211,7 +212,7 @@ check(all(COL["comps"][k][0] == "fraction" for k in ("ret_1y", "div_yield", "op_
 check("formatted text" in text["company_earnings"], "company_earnings is text, not a table")
 ui.views["board"] = lambda p: {"results": [{"symbol": "SPY", "price": 600.0, "ytd": 0.1, "range52": 81.7}, {"symbol": "^TNX", "price": 4.3, "ytd": 90.1}], "as_of": "2026-01-01", "sources": SRC}
 u = rpc(ui.port, "market_board", {"symbols": "SPY,^TNX"})[1]["units"]
-check(u[contract.UNIT_MEANING["fraction"]] == "ytd" and "range52" in u[contract.UNIT_MEANING["pct"]] and "basis points" in u["for the yields (^TNX)"], f"and every table names the units of its columns ({u})")
+check(u[columns.X_UNIT_KINDS["fraction"]] == "ytd" and "range52" in u[columns.X_UNIT_KINDS["score"]] and "basis points" in u["for the yields (^TNX)"], f"and every table names the units of its columns ({u})")
 
 # ---- set-ups of 1.9: a bond by its issuer alone
 ui.views["bond_lookup"] = lambda p: {"results": [{"issuer": p["issuer"]}], "as_of": "2026-01-01", "sources": SRC}

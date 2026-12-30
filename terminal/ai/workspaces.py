@@ -114,6 +114,7 @@ def _dashboards_index(path: Path) -> dict:
         e = out.get(("v5", wid))
         if e and isinstance(spec, dict):
             e["read"] = spec
+            e["formats"] = ((data.get("columns") or {}).get(wid) or {}).get("f") or {}          # how the card shows its columns
             e["param_specs"] = [dict(rule, name=name) for name, rule in spec["params"].items() if name != "provider"]
     return out
 

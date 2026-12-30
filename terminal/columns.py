@@ -382,6 +382,17 @@ X_UNITS = {
 }
 
 
+# A number an /x/* answer carries and no table column shows, where the unit list of composite.core.contract is too coarse to name it.
+OFF_TABLE_UNITS = {"mbs_pricer": {"price": "per100"}}
+_SCALES = {"bn": "billions", "mn": "millions", "k": "thousands"}
+
+
+def unit_text(unit: str) -> str:
+    """A declared unit in words: "USD mn" -> "millions of USD"."""
+    ccy, _space, scale = unit.partition(" ")
+    return X_UNIT_KINDS.get(unit) or (f"{_SCALES[scale]} of {ccy}" if scale else ccy)
+
+
 def x_unit_ok(unit) -> bool:
     return isinstance(unit, str) and (unit in X_UNIT_KINDS or bool(_CCY_UNIT.match(unit)))
 

@@ -787,8 +787,8 @@ OUTSIDE = {
                     "limit": _int("Rows (default 100).", 1, 500), "detail": _ROWS}, []),
     "company_snapshot": ("Company profile", "Business summary, delayed quote, margins and price target. Yahoo dates none of its statistics "
                          "(as_of_na). London quotes are in pence (GBp), market cap in pounds.", {"symbol": _SYM}, ["symbol"]),
-    "company_financials": ("Financial statements", "Reported statements, newest first, in whole currency units, with period end. U.S. filers: "
-                           "SEC, with the filing's link; others: Yahoo.",
+    "company_financials": ("Financial statements", "Reported statements, newest first, in whole currency units (EPS per share), with period end. U.S. filers: "
+                           "SEC, with a link; others: Yahoo.",
                            {"symbol": _SYM, "statement": _str("Default income.", enum=["income", "balance", "cash"]),
                             "period": _str("Default annual.", enum=["annual", "quarter"]),
                             "currency": _str("Default as reported.", enum=["reported", "USD", "EUR", "GBP", "JPY"]),
@@ -831,7 +831,7 @@ OUTSIDE = {
     "policy_path": ("Policy rate path", "The central bank rate that overnight swaps imply after each coming meeting: rate in percent, step, cum_bp, chg_* and vs_policy "
                     "in basis points, priced in percent of a 25 bp move. USD: the effective fed funds rate, not the target range.",
                     {"currency": _str("Default USD.", enum=["USD", "EUR", "GBP", "JPY", "CAD", "AUD"])}, []),
-    "bond_lookup": ("U.S. corporate bonds", "A U.S. issuer's bonds: coupon, maturity, price (percent of par) and yield (percent). Needs company or issuer.",
+    "bond_lookup": ("U.S. corporate bonds", "A U.S. issuer's bonds: coupon, maturity, price (per 100 of par) and yield (percent). Needs company or issuer.",
                     {"company": _str("Ticker or name: AAPL."), "issuer": _str("Exact issuer name."),
                      "all_types": {"type": "boolean", "description": "Also floaters and other types."},
                      "include_old": {"type": "boolean", "description": "Also matured or called."}}, []),
@@ -958,21 +958,70 @@ def _filing(name: str, args: dict, port: int) -> dict:
     return dict(out, notes=list(out.get("notes") or []) + more)
 
 
-def _units(view: str, rows) -> dict:
-    """{unit: the columns of these rows in it}, from the declarations the terminal's own cards are held to (contract.COLUMNS)."""
+# The unit names of contract.COLUMNS in the words of the cards' own columns (columns.X_UNIT_KINDS).
+_CARD_WORD = {"pct": "percent", "fraction": "fraction", "bp": "bp", "x": "x", "usd": "USD", "usd_bn": "USD bn", "ccy": "ccy", "index": "index", "count": "count",
+              "years": "years", "ratio": "ratio", "tonnes_per_day": "tonnes/day", "mn_tonnes": "mn tonnes"}
+_OTHER = {"days": "days", "ccy_bn": "billions of the currency the answer or the row names"}
+
+
+def _column_units(view: str, card: str = "") -> dict:
+    """{column: its unit}: what the card's own column says; for a column no card shows, what the view declares (contract.COLUMNS)."""
+    import columns  # noqa: PLC0415
+    if card:
+        from ai import workspaces  # noqa: PLC0415
+        shown = (workspaces.widget_catalog().get(("v5", card)) or {}).get("formats") or {}
+        return {col: unit for col, how in shown.items() if isinstance(how, dict) and (unit := columns.format_unit(how))}
+    import xwidgets  # noqa: PLC0415
     from composite.core import contract  # noqa: PLC0415
+    out = {col: _CARD_WORD.get(unit, unit) for col, (unit, _how) in (contract.COLUMNS.get(view) or {}).items() if unit not in ("text", "date")}
+    out.update(columns.OFF_TABLE_UNITS.get(view) or {})
+    for w in xwidgets.widgets().values():
+        if str(w.get("endpoint") or "").split("?")[0] == f"/x/{view}":
+            for c in ((w.get("data") or {}).get("table") or {}).get("columnsDefs") or []:
+                if c.get("cellDataType") == "number" and c.get("unit"):
+                    out[c["field"]] = c["unit"]
+    return out
+
+
+def _statement_units(rows: list) -> dict:
+    """The lines of a financial statement have no columns of their own on the card: it tells them apart by kind, as here."""
+    from composite.equity import financials  # noqa: PLC0415
+    kinds: dict = {}
+    for k in dict.fromkeys(k for r in rows for k, v in r.items() if M._is_num(v)):
+        if k not in financials._META:
+            kinds.setdefault(financials.line_kind(k), []).append(k)
+    said = {"eps": "the answer's currency, per share", "shares": "a count of shares", "rate": "a fraction (0.05 = 5%)"}
+    out = {said[k]: ", ".join(kinds[k]) for k in said if k in kinds}
+    return dict(out, **{"whole units of the answer's currency": "every other line" if out else "every line"}) if "money" in kinds else out
+
+
+def _units(view: str, rows, card: str = "") -> dict:
+    """{unit: the columns of these rows in it}, as the terminal's own cards show them."""
+    import columns  # noqa: PLC0415
     from composite.markets.prices import is_yield  # noqa: PLC0415
     rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    have = {k for r in rows for k in r}
-    out: dict = {}
-    for col, (unit, _how) in (contract.COLUMNS.get(view) or {}).items():
-        if col in have and unit not in ("text", "date", "count"):
-            out.setdefault(contract.UNIT_MEANING.get(unit, unit), []).append(col)
+    if view == "financials":
+        return _statement_units(rows)
+    have, out = {k for r in rows for k in r}, {}
+    for col, unit in _column_units(view, card).items():
+        if col in have:
+            out.setdefault(_OTHER.get(unit) or columns.unit_text(unit), []).append(col)
     out = {k: ", ".join(v) for k, v in out.items()}
     yields = [str(r["symbol"]) for r in rows if is_yield(str(r.get("symbol") or ""))] if view == "board" else []
     if yields:
         out[f"for the yields ({', '.join(yields[:8])})"] = "price, low52 and high52 in percent, every change in basis points"
     return out
+
+
+def _name_units(table, units: dict) -> None:
+    """The same units for data_read and calc. Where the unit list of the tables is too coarse (a price per 100 of par is no amount in
+    dollars), the column gets its unit in words, which calc never turns into another."""
+    import columns  # noqa: PLC0415
+    same = {word: name for name, word in _CARD_WORD.items()}
+    for c in table.columns:
+        unit = units.get(c["name"])
+        if unit and unit not in _OTHER:
+            c["unit"] = same.get(unit) or columns.unit_text(unit)
 
 
 def _read(name: str, args: dict, port: int) -> dict:
@@ -991,10 +1040,13 @@ def _read(name: str, args: dict, port: int) -> dict:
         return M.run_tool_local(name, args, port=port, ai_mode=False)
     rows: list = []
     out = M.run_tool_local(name, args, port=port, ai_mode=False, rows_out=rows)
-    if units := _units(str(out.get("view")), out.get("results")):
+    card = str(args.get("card") or "")
+    if units := _units(str(out.get("view")), out.get("results"), card):
         out.setdefault("units", units)
     if rows and isinstance(out.get("results"), list) and all(isinstance(r, dict) for r in rows):
         did = datasets.PROCESS.next_id()
-        datasets.PROCESS.put(datasets.build(did, rows, out, {"tool": name, "args": args}))
+        table = datasets.build(did, rows, out, {"tool": name, "args": args})
+        _name_units(table, _column_units(str(out.get("view")), card))
+        datasets.PROCESS.put(table)
         out = dict({"view": out.get("view"), "dataset": did}, **out)
     return out

@@ -128,6 +128,7 @@ test_mcp_cli_places 62 62 62
 test_mcp_cli_protocol 66 66 66
 test_mcp_cli_safe 157 157 157
 test_mcp_cli_truth 72 72 72
+test_mcp_cli_units 290 290 290
 test_mct 82 82 82
 test_medium 37 37 37
 test_multpl 114 114 114
