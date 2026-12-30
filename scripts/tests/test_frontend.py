@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 
-from _browser import CAPTURE, REPORT, find_browser
+from _browser import CAPTURE, REPORT, browser_error, find_browser
 from _catalogs import catalog
 from _common import ROOT, browser_server, check, done
 
@@ -111,8 +111,7 @@ finally:
     shutil.rmtree(profile, ignore_errors=True)
 
 m = re.search(r'id="frontend-result">([^<]*)<', dom)
-tail = (r.stderr or "").strip().splitlines()
-result = m.group(1) if m else "no result in the page" + (f" ({tail[-1][:200]})" if tail else "")
+result = m.group(1) if m else f"no result in the page ({browser_error(r.stderr)})"
 check(m is not None, "the browser ran the page: " + result)
 notes = re.search(r'id="frontend-notes">([^<]*)<', dom)
 if notes and notes.group(1):

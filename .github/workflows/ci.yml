@@ -65,6 +65,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/prepare
+      # The hosted image runs chmod -R 777 /opt, so Edge refuses its own sandbox helper and quits. Give the helper its
+      # installed mode back instead of testing without a sandbox.
+      - name: Restore the browser's sandbox helper
+        if: runner.os == 'Linux'
+        run: sudo chmod 4755 /opt/microsoft/msedge/msedge-sandbox
       - run: python scripts/tests/run_all.py --strict browser -j 2
 
   lifecycle-smoke:
