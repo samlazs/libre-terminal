@@ -1449,7 +1449,7 @@
       slowTimer = setTimeout(function () {
         slowTimer = null;
         if (!alive || my !== seq) return;
-        if (!seen() && !visible) { pending = true; if (quietly) pendingForce = true; return; }      // asked again when it is seen
+        if (!seen() && !visible) { wants(quietly); return; }                // asked again when it is seen
         repeating = quietly;
         load(quietly, quietly);
       }, seconds * 1000);
@@ -1458,13 +1458,13 @@
     /** The answer on screen matches the choice and stays, with its own time; the footer says what failed and what happens next. */
     async function keepAnswer(e, msg, silent, my) {
       var why, next, down = !!(e && e.backendDown);
+      failed = true;                                          // asked again as soon as the service, the network or the computer is back
       if (!down && /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
         down = !await T.request(base + "/", { mode: "no-cors", timeout: 5000 }).then(function () { return true; }, function () { return false; });
         if (my !== seq || !alive) return;
         if (!down) msg = "upstream failed: the source did not answer (Bad Gateway)";
       }
       if (down) {
-        failed = true;                                        // asked again as soon as it is back
         if (ctx.backendDown) ctx.backendDown(ctx.backend.id);
         why = base ? "the data service is not answering" : "the terminal is not answering"; next = "Asked again when it is back.";
       } else if (e && e.cameEmpty) why = srcName() + " returned nothing";
@@ -1501,7 +1501,7 @@
       if (shown === null) message("load", "Loads when scrolled into view…");
     }
     async function fetchNow(force, silent) {
-      pending = false;
+      pending = pendingQuiet = false;
       if (force && !repeating) slowRetries = 0;
       repeating = false;
       retryAt = 0;
@@ -1814,6 +1814,7 @@
       } catch (e) {
         if (e && e.name === "AbortError") return;
         if (my !== seq || !alive) return;
+        if (e && e.waitsFor && ctx.backendDoubt) ctx.backendDoubt(e.waitsFor);
         if (!keep && e && Array.isArray(e.sources) && e.sources.length) { cardFrame.answerSources = e.sources; paintSource(); }
         var msg = e && e.message || String(e);
         if (keep) return keepAnswer(e, msg, silent, my);
@@ -1878,17 +1879,20 @@
     }
     // A forced reload of a card that is off screen waits until it is near the viewport, and then still bypasses the
     // memory and browser caches for this card only (other cards keep their cached answers).
-    var pendingForce = false;
+    var pendingForce = false, pendingQuiet = false;
+    /** Ask when the card is next seen. quietly: an answer is on screen, and stays while the newer one is fetched. */
+    function wants(quietly) { pending = true; if (quietly) pendingForce = pendingQuiet = true; }
     function refresh(force) {
       if (!alive) return;
       measure();
       if (!visible) {
         if (node.isConnected && (item.needsKey || item.manual || missingParams(eff()).length)) return load(false);
         pending = true;
+        pendingQuiet = false;
         if (force) { pendingForce = true; dropCached((/^https?:/.test(def.endpoint) ? "" : base) + def.endpoint + qs(eff())); }
         return;
       }
-      pendingForce = false;
+      pendingForce = pendingQuiet = false;
       return load(force);
     }
 
@@ -1918,8 +1922,8 @@
       if (visible && needPlotResize && plotNode && window.Plotly && plotNode.data) {
         try { window.Plotly.Plots.resize(plotNode); needPlotResize = false; } catch (e) { /* ignore */ }
       }
-      if ((visible || item.needsKey || item.manual) && pending) { var f = pendingForce; pendingForce = false; load(f); }
-      else if (every && !inFlight && !slowTimer && askedAt !== null && Date.now() - askedAt >= every && seen()) load(true, true);      // due while nobody looked
+      if ((visible || item.needsKey || item.manual) && pending) { var f = pendingForce, q = pendingQuiet; pendingForce = pendingQuiet = false; load(f, q); }
+      else if (every && !inFlight && !slowTimer && askedAt !== null && Date.now() - askedAt >= every && seen()) { caughtUp = Date.now(); load(true, true); }      // due while nobody looked
     }
     var ro = new ResizeObserver(T.debounce(function () {
       if (!alive) return;
@@ -1934,9 +1938,11 @@
       }
     }, 120));
     ro.observe(body);
-    var every = typeof def.refetchInterval === "number" && def.refetchInterval >= 30000 ? def.refetchInterval : 0, started = Date.now();
-    function nextTick() { return started + Math.ceil((Date.now() + 1000 - started) / every) * every; }
+    var every = typeof def.refetchInterval === "number" && def.refetchInterval >= 30000 ? def.refetchInterval : 0, ticked = Date.now(), caughtUp = 0;      // caughtUp: when check() last asked for a card that was due
+    function nextTick() { return ticked + Math.max(1, Math.ceil((Math.max(Date.now() + 1000, caughtUp && caughtUp + every / 2) - ticked) / every)) * every; }
     if (every) timer = setInterval(function () {
+      ticked = Date.now();
+      if (ticked - caughtUp < every / 2) return;                       // asked a moment ago, when the page came back
       if (!seen()) return;                                             // due: check() asks when the card is seen again
       if (inFlight && inFlight.silent) return;
       load(true, true);
@@ -1981,7 +1987,12 @@
       },
       check: check,
       /** Reload only if the last attempt failed (used when a backend comes back). */
-      retryIfFailed: function () { if (failed && alive) { failed = false; pending = true; check(); } },
+      retryIfFailed: function () {
+        if (!failed || !alive) return;
+        failed = false; slowRetries = 0;
+        if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
+        wants(shown !== null); check();
+      },
       backend: ctx.backend.id,
       redrawParams: function (changedParam) {      // the dashboard ticker changed: row picks no longer apply
         slowRetries = 0;

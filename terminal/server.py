@@ -1193,21 +1193,21 @@ class Handler(BaseHTTPRequestHandler):
             refused = not restarting and kind in ("upstream", "timeout", "not_covered") and cause == "refused"
             if refused and not _started_lately("v5"):
                 return self._json(502, contract.error_body("upstream", "The data service is not running, and this card needs it.",
-                                                           sources=_safe_sources(name, params), user_message=True))
+                                                           sources=_safe_sources(name, params), user_message=True, waits_for="v5"))
             if refused and _started_lately("v5"):
                 # the data service was not there yet, whatever the view made of it ("Yahoo returned no prices"). The page asks
                 # again by itself for this kind and wording only, and shows these words (widgets.js T.classifyKind "slow")
                 return self._json(504, contract.error_body(
                     "timeout", "The data service is starting; this card keeps loading in the background.", retry_after=X_RETRY_AFTER,
-                    sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
-            if restarting or (kind in ("upstream", "timeout") and v5_starting(str(e))):
+                    sources=_safe_sources(name, params), user_message=True, waits_for="v5"), headers={"Retry-After": str(X_RETRY_AFTER)})
+            if restarting or (kind in ("upstream", "timeout") and (cause == "local" and _started_lately("v5") and not _service_there("v5") or v5_starting(str(e)))):
                 # the data service is being restarted on purpose, or is still starting: say so, and let the card retry,
                 # instead of a source or connection error
                 msg = ("The data service is restarting; this card retries shortly." if restarting
                        else "The data services are starting; this card retries shortly.")
                 return self._json(503, contract.error_body(
                     "unavailable", msg, retry_after=X_RETRY_AFTER,
-                    sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
+                    sources=_safe_sources(name, params), user_message=True, waits_for="v5"), headers={"Retry-After": str(X_RETRY_AFTER)})
             code = e.status or contract.STATUS_BY_KIND[kind]
             return self._json(code, contract.error_body(kind, redact(str(e)), retry_after=e.retry_after,
                                                         sources=_safe_sources(name, params), user_message=True))

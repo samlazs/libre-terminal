@@ -1740,9 +1740,9 @@ window.__fcPromise = (async function (T) {
     var wBan = document.getElementById("warm-banner"), wSt = document.getElementById("warm-status");
     try {
       T.paintWarm({ phase: "landing", done: 2, total: 4, current: "Market news" });
-      ok(wBan && !wBan.classList.contains("hidden") && /2\/4/.test(wBan.textContent) && wSt && !wSt.classList.contains("hidden"), "paintWarm shows banner & sidebar status during landing phase");
+      ok(wBan && wBan.classList.contains("hidden") && wSt && !wSt.classList.contains("hidden") && /2\/4/.test(wSt.textContent), "paintWarm says in the sidebar only how far the first data is");
       T.paintWarm({ phase: "background", bg_done: 1, bg_total: 4 });
-      ok(wBan.classList.contains("hidden") && !wSt.classList.contains("hidden") && /1\/4/.test(wSt.textContent), "paintWarm hides banner and shows subtle sidebar pill in background phase");
+      ok(wBan.classList.contains("hidden") && !wSt.classList.contains("hidden") && /1\/4/.test(wSt.textContent), "paintWarm goes on in the sidebar while more data is loaded");
       T.paintWarm({ phase: "ready" });
       ok(wBan.classList.contains("hidden") && wSt.classList.contains("hidden"), "paintWarm clears indicators when ready");
       T.paintWarm({ phase: "idle" });

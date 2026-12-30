@@ -149,6 +149,7 @@ window.T = window.T || {};
     err.status = status;
     if (j && typeof j === "object") {
       err.userMessage = j.user_message === true;
+      if (typeof j.waits_for === "string") err.waitsFor = j.waits_for;       // the service this answer needs and did not reach
       if (Array.isArray(j.sources)) err.sources = j.sources;
       if (j.error && typeof j.error.kind === "string") { err.errorKind = j.error.kind; err.retryAfter = +j.error.retry_after || 0; err.retryable = j.error.retryable === true; }
     }
