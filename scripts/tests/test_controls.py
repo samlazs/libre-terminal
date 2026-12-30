@@ -69,7 +69,7 @@ var out = [], states = [];
   document.documentElement.dataset.style = look;
   document.querySelectorAll("section").forEach(function (s) {
     s.querySelectorAll("button[data-react]").forEach(function (b) {
-      var c = getComputedStyle(b); states.push([look, s.dataset.place].concat(b.dataset.react.split("|"), [c.backgroundColor + c.color + c.borderTopColor]));
+      var c = getComputedStyle(b); states.push([look, s.dataset.place].concat(b.dataset.react.split("|"), [c.backgroundColor + c.color + c.borderTopColor, /, 0\\)$/.test(c.borderTopColor)]));
     });
     s.querySelectorAll("button:not([data-react]), input, select").forEach(function (b) {
       var c = getComputedStyle(b), r = b.getBoundingClientRect(), more = parseFloat(getComputedStyle(b, "::after").top) || 0, m = c.backgroundColor.match(/[\\d.]+/g).map(Number);
@@ -111,6 +111,9 @@ for look in ("pro", "glass"):
 
 for look in ("pro", "glass"):
     for place in PLACES:
+        bare = {tuple(s[2:4]): s[5] for s in states if s[:2] == [look, place]}
+        grown = [kind for kind in REACT if kind != "btn primary" and bare[(kind, "rest")] and not bare[(kind, "greyed")]]
+        check(not grown, f"{look}, {place}: a greyed button has no edge that it lacks at rest: {grown}")
         looks = {tuple(s[2:4]): s[4] for s in states if s[:2] == [look, place]}
         dead = [(kind, state) for kind in REACT for state in STATES if looks[(kind, state)] == looks[(kind, "rest")] and (kind, state) not in (("btn primary", "pressed"), ("btn primary", "on"))]      # one main action: done, not switched on
         check(len(looks) == len(REACT) * 5 and not dead, f"{look}, {place}: a button answers to the pointer, a press, being on and being greyed: {dead[:6]}")

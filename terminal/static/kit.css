@@ -22,7 +22,7 @@
     &.icon-btn:where(.sq, .x) { color: var(--muted); }
     &:is(.btn, .metric-apply, .ai-jump) { flex-shrink: 0; background: var(--c-fill); border-color: var(--c-line); color: var(--text); }
     /* in a bar a button stands without an edge: the row itself holds it together */
-    :where(#topbar, .ai-ws-bar, .side-power, .ai-preview, .ai-sb-head, .chat-toolbar, .chat-contact-btns) &:is(.btn):where(:not(.primary)) { background: none; border-color: transparent; color: var(--text-2); }
+    :where(#topbar, .ai-ws-bar, .side-power, .ai-preview, .ai-sb-head, .chat-toolbar, .chat-contact-btns) &:is(.btn):where(:not(.primary)) { --c-edge: transparent; background: none; border-color: transparent; color: var(--text-2); }
     &:hover { background: var(--c-hover); color: var(--text); }
     &:active { background: var(--c-press); }
     &[aria-expanded=true] { background: var(--c-hover); color: var(--text); }
@@ -30,8 +30,8 @@
     &.danger { color: var(--down); &:hover { background: var(--c-bad); border-color: transparent; color: var(--down-hi); } }
     &.primary { background: var(--cta); border-color: transparent; color: var(--cta-ink); font-weight: 600; &:hover { background: var(--cta-hover); } &:active { background: var(--cta); } }
     /* greyed means quieter ink and nothing under the pointer, never a see-through one */
-    &:is(:disabled, .dim) { background: none; border-color: var(--c-edge); color: var(--empty); cursor: default; }
-    &:is(.sq, .chip, .icon-btn):is(:disabled, .dim) { border-color: transparent; }
+    &:is(:disabled, .dim) { background: none; border-color: transparent; color: var(--empty); cursor: default; }
+    &:is(.btn, .metric-apply, .ai-jump):is(:disabled, .dim) { border-color: var(--c-edge); }
   }
   /* a choice that is on or off by itself */
   :is(.chip, .news-theme, .ai-ctx-pill, .ai-conn-pill, .wl-filter-btn, .files-bar button):not(.on, :disabled) { border-color: var(--c-edge); }

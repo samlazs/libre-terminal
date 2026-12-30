@@ -69,7 +69,7 @@ test_comps_stats 31 31 31
 test_congress_store 30 30 30
 test_congress_views 153 153 153
 test_contract 1453 1453 1453
-test_controls 237 237 237 browser browser
+test_controls 259 259 259 browser browser
 test_cot_engine 131 131 131
 test_cot_semiweekly 86 86 86
 test_country_monitor 75 75 75
