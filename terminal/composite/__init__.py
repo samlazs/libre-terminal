@@ -67,7 +67,7 @@ from .rates.curves import (  # noqa: F401
 from .rates.policy import (  # noqa: F401
     ISO_NAMES, POLICY_OPTIONS, EURO_MEMBERS, BIS_SOURCE, _bis_rates, _bis_policy, _bis_policy_daily,
     DAILY_POLICY_MAX_AGE, _policy_series, _policy_row, policy_rates, _policy_history_points,
-    policy_rate_history, FED_SOURCE, ECB_SOURCE, _fed_target, _ecb_dfr, _policy_feeds, policy_sources,
+    policy_rate_history, FED_SOURCE, ECB_SOURCE, _fed_target, _ecb_dfr, _policy_feeds, policy_sources, rate_text,
 )
 from .rates.oecd import (  # noqa: F401
     _oecd_series, _oecd_latest, OECD_ALIAS, DURATIONS, _oecd_key, FRED_MEI, FRED_MEI_PREFIX, oecd_source,
@@ -164,6 +164,7 @@ def dispatch(name, params, fn=None):
         return out if out.get("as_of") or out.get("as_of_na") else dict(out, as_of_na=_contract.UNDATED.get(name, _contract.NO_DATE))
     out = _contract.finish(out, name)
     _contract.enforce(name, out)
+    _contract.enforce_declared(name, fn, out)
     return out
 
 DELAYED_VIEWS = {"board", "futures_term_structure", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}
@@ -210,6 +211,8 @@ def static_sources(name, params=None):
               src("SEC", "earnings release: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")] if name == "earnings" else [])
     if name in ("comps", "snapshot", "search"):
         return [src("Yahoo Finance", "company profile, quote, valuation and consensus" if name != "search" else "symbol search", YAHOO_URL)]
+    if name == "series_search":
+        return [src("FRED", "series search", "https://fred.stlouisfed.org/")]
     if name == "chart":
         syms = _chart_symbols(p)
         yahoo = [s for s in syms if not s.startswith(("FRED:", "YIELD:"))]
@@ -381,6 +384,7 @@ LATE_VIEWS = {
     "onchain_history": ("crypto_onchain", "onchain_history"),
     "ofr_fsi": ("composite.macro.ofr_fsi", "ofr_fsi"),
     "mct_inflation": ("composite.macro.mct", "mct_inflation"),
+    "series_search": ("composite.macro.series_search", "series_search"),
     "customs_duties": ("composite.macro.customs", "customs_duties"),
     "oil_scorecard": ("composite.macro.energy_desk", "oil_scorecard"),
     **{v: ("composite.macro.agri_desk", v) for v in ("crop_stocks_use", "crop_balances", "food_price_index")},

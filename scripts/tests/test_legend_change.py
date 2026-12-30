@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from _browser import find_browser
+from _browser import browser_error, find_browser
 from _common import check, done, make_tmp_dir
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -82,7 +82,7 @@ try:
 finally:
     shutil.rmtree(profile, ignore_errors=True)
 m = re.search(r"<pre id=\"out\">([^<]*)</pre>", r.stdout or "")
-check(m is not None and m.group(1) != "none", "the browser ran the legend code: " + (m.group(1)[:200] if m else (r.stderr or "")[-200:]))
+check(m is not None and m.group(1) != "none", "the browser ran the legend code: " + (m.group(1)[:200] if m else browser_error(r.stderr)))
 got = json.loads(m.group(1).replace("&quot;", '"'))
 
 

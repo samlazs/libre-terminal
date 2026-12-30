@@ -276,6 +276,11 @@ check(G.tree_rss_mb(rows_, 11) == 206.0 and G.tree_rss_mb(rows_, 99) is None, "a
 check(G.tree_rss_mb([(5, 6, MB_), (6, 5, MB_)], 5) == 2.0, "a parent-PID cycle (PID reuse) is counted once")
 tree = G.process_tree_rss_mb(_os.getpid())
 check(tree is not None and tree >= rss * 0.5, f"this process's tree RSS is readable ({tree})")
+check(G.parse_ps_rows("  501     1  61440\n 777 501 8\nps: x\n 9 ? 3\n 9 1 \u00b2\n") == [(501, 1, 60 * MB_), (777, 501, 8192)],
+      "ps rows: kilobytes, and lines that are no row are left out")
+if os.name != "nt":
+    ps_tree = G.tree_rss_mb(G.ps_rows(), _os.getpid())
+    check(ps_tree is not None and 0.5 * rss <= ps_tree <= 4 * rss, f"ps, the only source on macOS, reads the same tree ({ps_tree} against {rss})")
 
 # ---- launcher wiring
 r = subprocess.run([sys.executable, str(ROOT / "scripts" / "launcher.py"), "gate", "--help"], capture_output=True, text=True, timeout=60)

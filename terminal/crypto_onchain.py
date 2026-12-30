@@ -149,7 +149,7 @@ def _bars(name, series, start, color, digits, unit, **extra):
 
 def _caption(layout, text):
     """The chart's own line of figures above the curves, in room kept for it: at the bottom right it covered their last days."""
-    layout["annotations"] = [{**C._note(text), "y": 1, "yanchor": "top", "align": "right"}]
+    layout["annotations"] = [{**C._note(text), "name": "band", "y": 1, "yanchor": "top", "align": "right"}]
     layout["yaxis"]["domain"] = [0, round(1 - 0.02 - 0.06 * (1 + text.count("<br>")), 2)]
 
 

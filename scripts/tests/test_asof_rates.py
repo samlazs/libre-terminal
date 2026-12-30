@@ -12,6 +12,8 @@ from _common import check, check_as_of, done, make_tmp_dir
 import cds
 import composite as C
 import policy_path as pp
+from composite.rates import cnbc
+from composite.rates.sovereign import Observation, YieldKey
 
 
 @contextlib.contextmanager
@@ -94,6 +96,31 @@ o = run("global_yields", {},
         rates_by_country=lambda **_: {"results": [{"country": "France", "m3": 2.4, "y10": 3.1, "as_of": "2026-10", "y10_chg_1m": 3, "y10_chg_1y": -20}],
                                       "sources": [{"name": "OECD", "detail": "3-month interbank and 10-year interest rates, monthly", "url": ""}]})
 check_as_of("global_yields", o, "2026-11-23", "Germany's curve is the newest point, the monthly row is older")
+
+# A quote from Tokyo or Sydney carries that market's date, which is already the reader's tomorrow. The footer of every card
+# that takes such a quote said "data as of" that day (29 December: 2026-12-30), a day nothing on the card had reached.
+_today = dt.date.today()
+_next = (_today + dt.timedelta(days=1)).isoformat()
+
+
+def _tokyo(countries, *_a, **_k):
+    q = cnbc.Quote(YieldKey("cnbc", "market", "JP", 10), Observation(_next, 2.1, quote_ts=dt.datetime.now(dt.timezone.utc).isoformat()), "Test", "1")
+    return {c: {10: q} for c in countries}
+
+
+def _no_bars(*_a, **_k):
+    raise C.CompositeError("No bars", kind="upstream")
+
+
+for view, params in (("global_yields", {"source": "auto"}), ("yield_curves", {"country": "japan", "source": "auto"}),
+                     ("yield_curve_table", {"country": "japan", "source": "auto"})):
+    with patch(cnbc, history=_no_bars):
+        o = run(view, params, curves=fake_curves({"japan": {(_today - dt.timedelta(days=1)).isoformat(): JP_CURVE}}), _policy_series=lambda: {},
+                rates_by_country=no_rates, market_quotes=_tokyo)
+    check(o["as_of"] == _today.isoformat(), f"{view}: a Tokyo quote a day ahead is dated by the reader's day ({o.get('as_of')})")
+    with patch(cnbc, history=_no_bars):
+        o = run(view, params, curves=fake_curves({"japan": {_today.isoformat(): JP_CURVE}}), _policy_series=lambda: {}, rates_by_country=no_rates, market_quotes=_tokyo)
+    check(not any("Newest official" in x for x in o.get("notes") or []), f"{view}: today's official yields are not called older than Tokyo's morning quote ({o.get('notes')})")
 
 # ---------------------------------------------------------------- yield_curves
 o = run("yield_curves", {"country": "united_states"}, curves=fake_curves({"united_states": {"2026-11-24": US_CURVE, "2026-11-23": US_CURVE}}))

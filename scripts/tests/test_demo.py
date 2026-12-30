@@ -22,7 +22,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from _browser import CAPTURE, REPORT, find_browser
+from _browser import CAPTURE, REPORT, browser_error, find_browser
 from _common import ROOT, browser_server, check, done
 
 import build_demo as bd  # noqa: E402
@@ -467,11 +467,10 @@ def _run_edge(url_suffix: str, width: int, height: int, budget_ms: int) -> tuple
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
         dom = r.stdout or ""
-        tail = (r.stderr or "").strip().splitlines()
     finally:
         shutil.rmtree(profile, ignore_errors=True)
     m = re.search(r'id="frontend-result">([^<]*)<', dom)
-    res_txt = m.group(1) if m else "no result in page" + (f" ({tail[-1][:200]})" if tail else "")
+    res_txt = m.group(1) if m else f"no result in page ({browser_error(r.stderr)})"
     check(m is not None, f"headless Edge ({width}x{height}) ran demo: {res_txt}")
     mm = re.match(r"frontend checks: (\d+) passed", res_txt)
     check(mm is not None, f"headless Edge ({width}x{height}) passed: {res_txt}")

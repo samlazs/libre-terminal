@@ -224,7 +224,7 @@ def consensus_revisions(symbol="AAPL", period="0y", basis=None, **_):
     lay["yaxis"].update(title={"text": f"EPS ({ccy})", "font": {"size": 10}}, tickformat=",.2f")
     lay["xaxis"].update(type="date")
     lay["shapes"] = [{"type": "line", "xref": "x", "yref": "paper", "x0": d, "x1": d, "y0": 0, "y1": 1, "line": {"color": C.INK["muted"], "width": 1, "dash": "dot"}} for d, _ in shown]
-    lay["annotations"] = [dict(C._note(f"{_times(f)} split"), x=d, xref="x", y=1, yanchor="top", xanchor="left") for d, f in shown] + \
+    lay["annotations"] = [dict(C._note(f"{_times(f)} split"), name="date", x=d, xref="x", y=1, yanchor="top", xanchor="left") for d, f in shown] + \
         [dict(C._note(f"{sym} · {label} · {named} · range on {last[DAY]}: " + (f"{last[LOW]:,.2f} to {last[HIGH]:,.2f}" if None not in (last[LOW], last[HIGH]) else "not given")), y=1.02)]   # above the line, never over it
     page = C.YAHOO_URL + "quote/" + urllib.parse.quote(sym) + "/analysis"
     return {"data": traces, "layout": lay, "as_of": last[DAY], "currency": ccy, "sources": [C.src("Yahoo Finance", f"EPS consensus ({named}) as seen on each visit, and its points of 7 to 90 days before", page)],

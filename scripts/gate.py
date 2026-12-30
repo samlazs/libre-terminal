@@ -305,9 +305,9 @@ def process_rss_mb(pid: int) -> float | None:
             for line in Path(f"/proc/{pid}/status").read_text().splitlines():
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) / 1024.0
-        except OSError:
-            return None
-        return None
+        except OSError:                                  # no such process, or no /proc at all (macOS)
+            pass
+        return next((rss / (1024.0 * 1024.0) for p, _, rss in ps_rows() if p == pid), None)
     rc, lines = run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], 30)
     return next((v for v in (parse_tasklist_kb(ln) for ln in lines) if v is not None), None) if rc == 0 else None
 
@@ -331,6 +331,22 @@ def tree_rss_mb(rows, pid: int) -> float | None:
         total += size.get(p, 0)
         todo += kids.get(p, [])
     return total / (1024.0 * 1024.0)
+
+
+def parse_ps_rows(text: str) -> list[tuple[int, int, int]]:
+    """(pid, parent pid, resident bytes) from `ps -axo pid=,ppid=,rss=`, which reports kilobytes."""
+    cells = (ln.split() for ln in text.splitlines())
+    return [(int(c[0]), int(c[1]), int(c[2]) * 1024) for c in cells if len(c) == 3 and all(x.isascii() and x.isdigit() for x in c)]
+
+
+def ps_rows() -> list[tuple[int, int, int]]:
+    """process_rows() from ps: macOS has no /proc."""
+    try:
+        r = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_ps_rows(r.stdout) if r.returncode == 0 else []
 
 
 def process_rows() -> list[tuple[int, int, int]]:
@@ -357,7 +373,7 @@ def process_rows() -> list[tuple[int, int, int]]:
             rows.append((int(st.parent.name), parent, rss))
         except (OSError, ValueError, IndexError):
             continue
-    return rows
+    return rows or ps_rows()
 
 
 def process_tree_rss_mb(pid: int) -> float | None:

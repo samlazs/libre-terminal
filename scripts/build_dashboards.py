@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "terminal"))
 import columns  # noqa: E402
 import composite  # noqa: E402
+import keys_api  # noqa: E402
 import local_paths  # noqa: E402
 import xwidgets  # noqa: E402
 
@@ -163,18 +164,16 @@ __all__ = [
 ]
 
 def needs_key(prov, ep):
-    """The credential a card needs, or None (FRED series work without a key; see FRED_KEY_ONLY)."""
-    if prov == "fred" and ep not in FRED_KEY_ONLY:
-        return None
-    if prov == "congress_gov":              # bills, laws, votes and members come from GovInfo and Voteview files; the key only adds Congresses before 2003
-        return None
-    return KEYS.get(prov)
+    """The credential a card needs, or None when it works without a key (keys_api.key_table() is the one list)."""
+    row = keys_api.key_for(prov, ep)
+    return row["id"] if row else None
 
 def credentials():
+    outside = keys_api.environment_ids()                    # the data service uses those too
     try:
-        return {k for k, v in json.loads((Path.home() / ".openbb_platform" / "user_settings.json").read_text(encoding="utf-8")).get("credentials", {}).items() if v}
+        return outside | {k for k, v in json.loads((Path.home() / ".openbb_platform" / "user_settings.json").read_text(encoding="utf-8")).get("credentials", {}).items() if v}
     except (OSError, ValueError):
-        return set()
+        return outside
 
 # ------------------------------------------------------------------ index
 CATALOG = local_paths.CACHE_DIR / "catalog-{}.json"     # last widgets.json of each backend: lets scripts/tests replay a build offline
@@ -662,8 +661,8 @@ def build(report=False):
             wid_ep.setdefault((b, w), ep)
             m = {"b": b, "w": w, "l": label, "_ep": ep, **opt}
             pk = provider_of(defs[b][w])
-            if KEYS.get(pk) and KEYS[pk] not in have_keys:
-                m["k"] = KEYS[pk]
+            if needs_key(pk, ep) and needs_key(pk, ep) not in have_keys:
+                m["k"] = needs_key(pk, ep)
             members.append(m)
         if len(members) < 1 or (len(members) < 2 and not any(m.get("mk") for m in members)):
             continue

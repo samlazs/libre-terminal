@@ -590,8 +590,8 @@ class Handler(BaseHTTPRequestHandler):
     _cors_origin = None             # an extra origin this response names in its CORS headers (reset per request)
 
     def log_message(self, fmt, *args):  # quieter console
-        if os.environ.get("TERMINAL_DEBUG"):
-            super().log_message(fmt, *args)
+        if os.environ.get("TERMINAL_DEBUG"):        # the request line holds whatever was put into the address
+            super().log_message("%s", redact(re.sub(r"(/api/keys)\?\S*", r"\1?...", fmt % args)))
 
     def log_error(self, fmt, *args):    # e.g. request timeouts; never a traceback for a client that went away
         if os.environ.get("TERMINAL_DEBUG"):
