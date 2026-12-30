@@ -15,8 +15,8 @@
   *.kept              an identity file of the other system (Windows, or Mac and Linux), set aside when the owner replaced
                       the identity here; never deleted. Rename it back to use it again
   .lock               empty; held while the identity or the room secrets change (folder_lock.py)
-  chat.db             SQLite (WAL): received events, profiles, mutes, relay cursors, publish acknowledgements and
-                      local contacts (nicknames and notes, never published)
+  chat.db             SQLite (WAL): received events, profiles, mutes, relay cursors, publish acknowledgements, what
+                      became of each sent message (outbox.py) and local contacts (nicknames and notes, never published)
 
 Neither the secret key nor a room secret is ever written in plain text. Every file is written atomically (temp file +
 replace); identity and room files are also read back and opened before they take the place of an older one. Settings written by earlier versions (enabled, use_moderator, moderator_pubkey, channel_id) migrate on load:
@@ -35,7 +35,7 @@ from pathlib import Path
 
 import local_paths
 
-from . import constants, crypto, room
+from . import constants, crypto, outbox, room
 from .events import is_hex64, validate_relay_url
 from .folder_lock import WAIT_SEC, FolderLock
 
@@ -144,7 +144,7 @@ CREATE TABLE IF NOT EXISTS contacts (
     updated_at INTEGER NOT NULL,
     origin TEXT NOT NULL DEFAULT ''
 );
-"""
+""" + outbox.SCHEMA
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -747,9 +747,9 @@ class ChatStore:
 
     def insert_event(self, ev: dict, *, scope: str, peer: str = "", reply_to: str | None = None,
                      received_at: int | None = None, raw_json: str | None = None, outer_id: str = "",
-                     outer_pubkey: str = "") -> int | None:
+                     outer_pubkey: str = "", also=None) -> int | None:
         """Store a (validated) event. -> its seq, or None when the id is already stored. outer_id / outer_pubkey: the
-        room wrap that carried it (kept so the author can delete the wrap too)."""
+        room wrap that carried it (kept so the author can delete the wrap too). also(db) runs in the same transaction."""
         raw = raw_json if raw_json is not None else json.dumps(ev, ensure_ascii=False, separators=(",", ":"))
         row = (ev["id"], ev["kind"], ev["pubkey"], ev["created_at"], int(received_at or time.time()), scope,
                peer or "", reply_to, ev["content"], json.dumps(ev["tags"], ensure_ascii=False, separators=(",", ":")),
@@ -763,6 +763,8 @@ class ChatStore:
                 if cur.rowcount != 1:
                     return None
                 seq = cur.lastrowid
+                if also is not None:
+                    also(db)
                 if ev["kind"] != constants.KIND_DELETE:
                     hit = db.execute("SELECT 1 FROM events WHERE kind=? AND pubkey=? AND tags_json LIKE ? LIMIT 1",
                                      (constants.KIND_DELETE, ev["pubkey"], f'%["e","{ev["id"]}"%')).fetchone()
@@ -1173,6 +1175,8 @@ class ChatStore:
                 n = db.execute("DELETE FROM events WHERE scope='room' AND peer=?", (room_id,)).rowcount
                 db.execute("DELETE FROM relay_cursors WHERE sub_name=?", (sub_name,))
                 db.execute("DELETE FROM meta WHERE key=?", (read_key,))
+                for sql in outbox.PURGE:
+                    db.execute(sql)
             return n
 
     def purge_legacy_moderation(self) -> None:
@@ -1303,6 +1307,9 @@ class ChatStore:
                             (chunk,)).rowcount
                     out["soft_cap"] += gone
                     db.execute("DELETE FROM relay_acks WHERE event_id NOT IN (SELECT id FROM events)")
+        with db:
+            for sql in outbox.PURGE:
+                db.execute(sql)
         return out
 
     def close(self) -> None:

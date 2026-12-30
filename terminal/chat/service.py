@@ -65,6 +65,7 @@ from websockets.sync.client import connect
 
 from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room, sync
 from .events import is_hex64
+from .outbox import NotTakenBack, SendMixin, digest, fresh
 from .relay import RelayPool, is_auth_required
 from .store import PRIVATE_ROOM_DEFAULT_NAME, ChatStore
 from .unread import UnreadMixin, read_key
@@ -158,10 +159,11 @@ class RoomFileBusy(ValueError):
                          "moment.")
 
 
-class ChatService(UnreadMixin):
+class ChatService(UnreadMixin, SendMixin):
     def __init__(self, chat_dir: Path | None = None, *, backoff_base: float = 2.0, backoff_max: float = 60.0,
                  on_secret=None):
         self.store = ChatStore(chat_dir)
+        self._init_outbox()
         self._on_secret = on_secret
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
@@ -508,7 +510,8 @@ class ChatService(UnreadMixin):
     def _start_pool(self) -> None:
         if self._pool is not None:
             return
-        pool = RelayPool(subscriptions=self._subscriptions_for, signer=self._sign_auth,
+        pool = RelayPool(subscriptions=self._subscriptions_for, signer=self._sign_auth, on_answer=self._on_answer,
+                         on_unsent=self._on_unsent, expects=self._expects,
                          backoff_base=self._backoff_base, backoff_max=self._backoff_max)
         halt = threading.Event()
         with self._sub_lock:
@@ -701,6 +704,7 @@ class ChatService(UnreadMixin):
         if isinstance(eid, str):
             hit, ts = self._seen(eid)
             if hit:                     # already validated once; the copy itself is not trusted
+                self._came_back(relay_url, eid)         # only a relay that has it knows its id
                 if ts is not None:
                     self._track(relay_url, sub_id, ts)
                 return
@@ -772,6 +776,7 @@ class ChatService(UnreadMixin):
         inner = res["inner"]
         hit, _ = self._seen(inner["id"])
         if hit or self.store.get_event(inner["id"]) is not None:
+            self._came_back(relay_url, ev["id"], inner["id"])
             self._remember(ev["id"], ev["created_at"])      # a re-wrapped copy: no flood charge, nothing new
             self._track(relay_url, sub_id, ev["created_at"])
             return
@@ -1277,12 +1282,12 @@ class ChatService(UnreadMixin):
         return {"ncryptsec": crypto.nip49_encrypt(sk, passphrase, key_security=sec), **self._identity_info()}
 
     # ------------------------------------------------------------------ outbound
-    def _publish(self, ev: dict) -> dict:
+    def _publish(self, ev: dict, before=None) -> dict:
         with self._state_lock:
             pool = self._pool
         if pool is None:
             return {}
-        res = pool.publish(ev, timeout=constants.PUBLISH_WAIT_SEC)
+        res = pool.publish(ev, timeout=constants.PUBLISH_WAIT_SEC, before=before)
         for url, st in res.items():
             if st["status"] != "pending":
                 try:
@@ -1354,20 +1359,45 @@ class ChatService(UnreadMixin):
         return rk
 
     def send_room_message(self, content: str, reply_to: str | None = None, extra_tags=None, pow_bits: int = 0,
-                          mentions=None, *, room_id: str | None = None) -> dict:
+                          mentions=None, *, room_id: str | None = None, client_id: str | None = None,
+                          identity: str | None = None) -> dict:
         """Sign the inner kind 42 (carrying the owner's name), wrap it for the room (default: the global room) and
-        publish the wrap. -> {event (inner), outer, seq, relays}."""
+        publish the wrap. client_id, identity: see outbox.py; with a client_id a message written while no relay is
+        connected is kept as "waiting". -> {event (inner), outer, seq, relays, send: its state}."""
         self._check_open()
-        sk = self._require_sk()
+        sk, me = self._signer(identity)
         with self._state_lock:
             if self._pool is None:
                 raise ValueError("chat is not enabled")
         rk = self._sendable_room(room_id)
-        if not any(h["connected"] for h in self.relay_health()):
+        online = self._online()
+        if client_id is None and not online:
             raise ConnectionError("Disconnected from all relays")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("empty message")
-        self._post_pending_meta(rk)
+        content_digest = digest(content, reply_to, extra_tags, mentions)
+        with self._one_send(client_id):
+            known = self._known_send(client_id, me, rk.room_id, content_digest)
+            if known is not None:
+                return self._send_again(known)
+            if online:
+                self._post_pending_meta(rk)
+            ev, outer = self._build_room_message(sk, rk, content, reply_to, extra_tags, pow_bits, mentions)
+            self._remember(ev["id"], ev["created_at"])
+            self._remember(outer["id"], outer["created_at"])
+            try:
+                seq = self._file_send(client_id, ev, outer, content_digest, [outer], scope="room", peer=rk.room_id,
+                                      reply_to=reply_to, outer_id=outer["id"], outer_pubkey=outer["pubkey"])
+            except sqlite3.IntegrityError:          # another program on this folder was first with this client_id
+                return self._send_again(self._known_send(client_id, me, rk.room_id, content_digest))
+            self._notify()
+            acks = self._hand_out("room", rk.room_id, [outer]) if online else {}
+            self._record_acks(ev["id"], acks)
+            return {"event": ev, "outer": outer, "seq": seq, "relays": acks, "send": self.send_state(event_id=ev["id"])}
+
+    def _build_room_message(self, sk: bytes, rk: room.RoomKey, content: str, reply_to, extra_tags, pow_bits: int,
+                            mentions) -> tuple[dict, dict]:
+        """(signed inner event, its wrap) of a new room message; nothing is stored or sent."""
         try:
             size = len(content.encode("utf-8"))
         except UnicodeEncodeError:
@@ -1390,8 +1420,8 @@ class ChatService(UnreadMixin):
             reply_pubkey = target["pubkey"] if target else None
         tagged = [t[1] for t in tags if len(t) >= 2 and t[0] == "p"] + ([reply_pubkey] if reply_pubkey else [])
         tags += self._mention_tags(mentions, tagged) + self._name_tags()
-        ev = events.build_channel_message(sk, rk.room_id, content, reply_to=reply_to,
-                                          reply_pubkey=reply_pubkey, extra_tags=tags)
+        ev = fresh(lambda at: events.build_channel_message(sk, rk.room_id, content, reply_to=reply_to, reply_pubkey=reply_pubkey,
+                                                           extra_tags=tags, created_at=at), self.store.get_event)
         ok, why = events.validate_event(ev)
         if not ok:
             raise ValueError(f"message not sendable: {why}")
@@ -1399,14 +1429,7 @@ class ChatService(UnreadMixin):
             outer = room.wrap_room_event(rk, sk, ev, pow_bits=max(pow_bits, self._room_pow(rk)))
         except ValueError as e:
             raise ValueError(f"message not sendable: {e}") from None
-        self._remember(ev["id"], ev["created_at"])
-        self._remember(outer["id"], outer["created_at"])
-        seq = self.store.insert_event(ev, scope="room", peer=rk.room_id, reply_to=reply_to,
-                                      outer_id=outer["id"], outer_pubkey=outer["pubkey"])
-        self._notify()
-        acks = self._publish(outer)
-        self._record_acks(ev["id"], acks)
-        return {"event": ev, "outer": outer, "seq": seq, "relays": acks}
+        return ev, outer
 
     @staticmethod
     def _room_pow(rk: room.RoomKey) -> int:
@@ -1424,7 +1447,8 @@ class ChatService(UnreadMixin):
 
     def delete_message(self, event_id: str, reason: str = "", *, room_id: str | None = None) -> dict:
         """Delete one of the owner's room messages: a wrapped inner kind 5 in its room (the stored row's room, else
-        room_id, else the global room) plus a clear kind 5 of the wrap signed by the wrap's one-time key."""
+        room_id, else the global room) plus a clear kind 5 of the wrap signed by the wrap's one-time key. A message no
+        relay has is just forgotten here: nothing is sent, and the answer has no deletion event."""
         self._check_open()
         sk = self._require_sk()
         if not is_hex64(event_id):
@@ -1436,6 +1460,13 @@ class ChatService(UnreadMixin):
         row = self.store.get_event(event_id)
         if row is not None and row["pubkey"] != me:
             raise ValueError("only your own messages can be deleted")
+        sent = self.send_state(event_id=event_id)
+        if sent is not None and sent["can_take_back"]:
+            try:
+                self.take_back(sent["client_id"])
+                return {"event": {"id": ""}, "outer": None, "outer_delete": None, "relays": {}, "outer_relays": {}}
+            except NotTakenBack:
+                pass  # lt-allow: a relay got it meanwhile: it is deleted like any other message
         if row is not None and row["scope"] == "dm":
             return self.unsend_dm(event_id)
         if row is not None and row["scope"] == "room" and is_hex64(row["peer"]):
@@ -1546,8 +1577,9 @@ class ChatService(UnreadMixin):
                 self._dm_relay_misses[peer_pubkey] = time.monotonic()
         return found
 
-    def _publish_to(self, ev: dict, urls: list[str]) -> dict:
+    def _publish_to(self, ev: dict, urls: list[str], before=None) -> dict:
         """Publish to the given relays: through the pool when connected there, else one short-lived connection each.
+        before: as in RelayPool.publish.
         -> {relay_url: {"status": "ok" | "rejected" | "pending", "message": str}}"""
         with self._state_lock:
             pool = self._pool
@@ -1556,9 +1588,9 @@ class ChatService(UnreadMixin):
         external = [u for u in urls if u not in in_pool]
         out: dict = {}
         if pooled:
-            out.update(pool.publish(ev, relay_urls=pooled, timeout=constants.PUBLISH_WAIT_SEC))
+            out.update(pool.publish(ev, relay_urls=pooled, timeout=constants.PUBLISH_WAIT_SEC, before=before))
         if external:
-            out.update(self._publish_external(ev, external))
+            out.update(self._publish_external(ev, external, before))
         for url, st in out.items():
             if st["status"] != "pending":
                 try:
@@ -1567,9 +1599,9 @@ class ChatService(UnreadMixin):
                     pass
         return out
 
-    def _publish_external(self, ev: dict, urls: list[str]) -> dict:
+    def _publish_external(self, ev: dict, urls: list[str], before=None) -> dict:
         results = {u: {"status": "pending", "message": ""} for u in urls}
-        threads = [threading.Thread(target=self._publish_once, args=(u, ev, results), name="chat-dm-publish",
+        threads = [threading.Thread(target=self._publish_once, args=(u, ev, results, before), name="chat-dm-publish",
                                     daemon=True) for u in urls]
         for t in threads:
             t.start()
@@ -1578,14 +1610,22 @@ class ChatService(UnreadMixin):
             t.join(max(0.0, deadline - time.monotonic()))
         return {u: dict(st) for u, st in results.items()}
 
-    def _publish_once(self, url: str, ev: dict, results: dict) -> None:
+    def _publish_once(self, url: str, ev: dict, results: dict, before=None) -> None:
         """EVENT on a fresh connection to a validated relay URL; answers a NIP-42 challenge once if refused."""
         orig_url = url
+
+        def answered(ok: bool, message: str) -> None:
+            ok = ok or message.lower().startswith("duplicate:")
+            self._on_answer(orig_url, ev["id"], ok, message)
+            results[orig_url] = {"status": "ok" if ok else "rejected", "message": message[:200]}
         try:
             url = events.validate_relay_url(url)
             local = (urlsplit(url).hostname or "") in ("127.0.0.1", "localhost")
             with connect(url, open_timeout=EXTERNAL_OPEN_TIMEOUT, close_timeout=EXTERNAL_CLOSE_TIMEOUT,
                          max_size=EXTERNAL_MAX_FRAME, proxy=None if local else True, user_agent_header=None) as ws:
+                if before is not None and not before(orig_url, ev["id"]):
+                    results[orig_url] = {"status": "pending", "message": "not sent: it could not be noted"}
+                    return
                 ws.send(json.dumps(["EVENT", ev], ensure_ascii=False, separators=(",", ":")))
                 deadline = time.monotonic() + constants.PUBLISH_WAIT_SEC
                 challenge, auth_id, retried = None, None, False
@@ -1612,7 +1652,7 @@ class ChatService(UnreadMixin):
                                 ws.send(json.dumps(["EVENT", ev], ensure_ascii=False, separators=(",", ":")))
                                 deadline = time.monotonic() + constants.PUBLISH_WAIT_SEC
                             else:
-                                results[orig_url] = {"status": "rejected", "message": message[:200]}
+                                answered(False, message)
                                 return
                         elif msg[1] == ev["id"]:
                             if (not msg[2] and is_auth_required(message) and not retried
@@ -1624,35 +1664,35 @@ class ChatService(UnreadMixin):
                                     ws.send(json.dumps(["AUTH", auth], ensure_ascii=False, separators=(",", ":")))
                                     deadline = time.monotonic() + constants.PUBLISH_WAIT_SEC
                                     continue
-                            results[orig_url] = {"status": "ok" if msg[2] else "rejected", "message": message[:200]}
+                            answered(msg[2], message)
                             return
         except Exception as exc:
             results[orig_url] = {"status": "pending", "message": type(exc).__name__}
 
     def send_dm(self, peer_pubkey: str, content: str, *, reply_to: str | None = None, extra_tags=None,
-                mentions=None) -> dict:
+                mentions=None, client_id: str | None = None, identity: str | None = None) -> dict:
         """A private message (dm.py): the recipient's copy to their inbox relays, a self-copy to the owner's. The rumor
         carries the owner's name. Writing to someone moves their message request into the inbox. An edit or unsend
-        (extra tag ["lt-edit" | "lt-unsend", id]) must name one of the owner's messages in this thread."""
+        (extra tag ["lt-edit" | "lt-unsend", id]) must name one of the owner's messages in this thread. client_id,
+        identity: see outbox.py."""
         self._check_open()
         if not is_hex64(peer_pubkey):
             raise ValueError("invalid peer pubkey")
-        sk = self._require_sk()
+        sk, me = self._signer(identity)
         with self._state_lock:
             if self._pool is None:
                 raise ValueError("chat is not enabled")
             if not self._settings["dms_open"]:
                 raise ValueError("direct messages are closed")
-            me = self._pubkey
-            own_inbox = list(self._settings["dm_relays"])
-            room_relays = list(self._settings["relays"])
-        if not any(h["connected"] for h in self.relay_health()):
+        online = self._online()
+        if client_id is None and not online:
             raise ConnectionError("Disconnected from all relays")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("empty message")
         if reply_to is not None and not is_hex64(reply_to):
             raise ValueError("invalid reply id")
         extra = [t for t in dm._clean_tags(extra_tags) if t[0] != "name"]
+        content_digest = digest(content, reply_to, extra, mentions)
         if mentions is not None:
             tagged = [peer_pubkey] + [t[1] for t in extra if len(t) >= 2 and t[0] == "p"]
             extra = extra + self._mention_tags(mentions, tagged)
@@ -1663,34 +1703,44 @@ class ChatService(UnreadMixin):
                     or target["kind"] != constants.KIND_DM or target["deleted"]):
                 raise ValueError("only your own messages in this thread can be edited or unsent")
         extra_tags = (extra + self._name_tags()) or None
-        rumor, to_peer, to_self = dm.wrap_dm_pair(sk, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags)
-        for w in (to_peer, to_self):
-            ok, why = events.validate_event(w)
-            if not ok:
-                raise ValueError(f"message not sendable: {why}")
-        peer_relays = self.discover_dm_relays(peer_pubkey) if peer_pubkey != me else (own_inbox or [])
-        self._remember(rumor["id"], None)
-        self._remember(to_peer["id"], None)
-        self._remember(to_self["id"], None)
-        with self._write_lock:
-            if ctl is not None:
-                seq = self.store.insert_event(rumor, scope="dmctl", peer=peer_pubkey)
-                self.store.apply_dm_control(ctl[0], ctl[1], me, peer_pubkey, content, rumor["created_at"])
-            else:
-                self.store.promote_request(peer_pubkey)
-                seq = self.store.insert_event(rumor, scope="dm", peer=peer_pubkey, reply_to=reply_to)
-        self._notify()
-        targets = peer_relays or room_relays
-        acks = self._publish_to(to_peer, targets)
-        self_acks = self._publish_to(to_self, own_inbox or room_relays)
-        for url, st in acks.items():
-            if st["status"] != "pending":
-                try:
-                    self.store.record_ack(rumor["id"], url, st["status"] == "ok", st["message"])
-                except RuntimeError:
-                    pass
-        return {"id": rumor["id"], "event": rumor, "seq": seq, "relays": acks, "self_relays": self_acks,
-                "has_inbox": bool(peer_relays)}
+        with self._one_send(client_id):
+            known = self._known_send(client_id, me, peer_pubkey, content_digest)
+            if known is not None:
+                return self._send_again(known)
+            at = fresh(lambda t: dm.build_rumor(me, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags, created_at=t),
+                       self.store.get_event)["created_at"]
+            rumor, to_peer, to_self = dm.wrap_dm_pair(sk, peer_pubkey, content, reply_to=reply_to, extra_tags=extra_tags, now=at)
+            for w in (to_peer, to_self):
+                ok, why = events.validate_event(w)
+                if not ok:
+                    raise ValueError(f"message not sendable: {why}")
+            targets, own, has_inbox = self._dm_targets(peer_pubkey)
+            self._remember(rumor["id"], None)
+            self._remember(to_peer["id"], None)
+            self._remember(to_self["id"], None)
+            try:
+                with self._write_lock:
+                    if ctl is None:
+                        self.store.promote_request(peer_pubkey)
+                    seq = self._file_send(client_id, rumor, to_peer, content_digest, [to_peer, to_self], peer=peer_pubkey,
+                                          **({"scope": "dmctl"} if ctl is not None else {"scope": "dm", "reply_to": reply_to}))
+                    if ctl is not None:
+                        self.store.apply_dm_control(ctl[0], ctl[1], me, peer_pubkey, content, rumor["created_at"])
+            except sqlite3.IntegrityError:          # another program on this folder was first with this client_id
+                return self._send_again(self._known_send(client_id, me, peer_pubkey, content_digest))
+            self._notify()
+            acks = self._publish_to(to_peer, targets, before=self._ask) if online else {}
+            self_acks = self._publish_to(to_self, own) if online else {}
+            self._record_acks(rumor["id"], acks)
+            return {"id": rumor["id"], "event": rumor, "seq": seq, "relays": acks, "self_relays": self_acks,
+                    "has_inbox": has_inbox, "send": self.send_state(event_id=rumor["id"])}
+
+    def _dm_targets(self, peer: str) -> tuple[list[str], list[str], bool]:
+        """(relays for the recipient's copy, relays for the owner's own copy, the recipient has inbox relays)."""
+        with self._state_lock:
+            me, own, rooms = self._pubkey, list(self._settings["dm_relays"]), list(self._settings["relays"])
+        inbox = self.discover_dm_relays(peer) if peer != me else own
+        return inbox or rooms, own or rooms, bool(inbox)
 
     def _own_dm(self, event_id: str) -> dict:
         if not is_hex64(event_id):

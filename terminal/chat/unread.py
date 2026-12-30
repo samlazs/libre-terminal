@@ -6,7 +6,7 @@ Messages of the owner's own keys, the present one and any used here before, are 
 count and no preview.
 
 Earlier keys are not listed anywhere: they are read off the messages themselves (the owner's side of a direct message
-thread, room messages that a relay acknowledged to this computer), so they are forgotten with the last of those
+thread, room messages sent from this computer, or acknowledged to it by a relay), so they are forgotten with the last of those
 messages and nothing on disk links two keys that the messages do not link already. The limit: a room message written
 under an earlier key on another device, with no such trace here, counts like anyone's.
 
@@ -24,7 +24,7 @@ from .events import is_hex64
 _OWN_AUTHORS = """
     SELECT DISTINCT pubkey FROM events WHERE scope='dm' AND peer != '' AND pubkey != peer
     UNION SELECT DISTINCT pubkey FROM events WHERE scope='room' AND (id IN (SELECT event_id FROM relay_acks)
-        OR (outer_id != '' AND outer_id IN (SELECT event_id FROM relay_acks)))"""
+        OR (outer_id != '' AND outer_id IN (SELECT event_id FROM relay_acks)) OR id IN (SELECT event_id FROM outbox))"""
 
 
 class UnreadMixin:
