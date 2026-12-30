@@ -53,16 +53,21 @@
 [data-style] :is(.w-src .k, .w-src .dd) { color: var(--muted); }
 [data-style] .w-tools .icon-btn { color: var(--text-2); }
 [data-style] .w-tools .icon-btn:is(:hover, .on) { color: var(--accent); }
+[data-style] .wl-filter-btn.on { color: var(--text); }
 [data-style] :is(.dd-btn, .w .p input, .w .w-filter, .chart-cfg select, .news-wl-select) { background-color: var(--field); }
 [data-style] .ptabs { width: fit-content; padding: 1px; background: var(--field); border-radius: var(--r-pill); }
 [data-style] .ptabs button { color: var(--text-2); border-radius: var(--r-pill); }
 [data-style] .ptabs button.on { background: var(--selected); color: var(--accent); border-color: transparent; }
 [data-style] .w-body iframe, [data-style] .w-body .frame-wait { background: var(--solid); }
+[data-style] .w-foot:hover { --muted: var(--text-2); }
 [data-style] .tv { font-variant-numeric: tabular-nums lining-nums; }
 [data-style] .tv th { background: var(--stick-head); }
 [data-style] .tv td.pin { background: var(--stick); }
 [data-style] .tv th.pin { background: var(--stick-head); }
 [data-style] .tv tr:nth-child(even):not(.tot, .hl, .pinrow, .sec, .node):not(:hover) td:not(.heat, .pin) { background-color: #ffffff05; }
+/* heat: a shade over the colour table.js sets, so white figures keep 4.5; excluded rows lose their heat */
+[data-style] .tv td.heat { background-image: linear-gradient(#00000024, #00000024) !important; }
+[data-style] .tv tr.comp-excl td.heat { background: none !important; }
 [data-style] .tv td.null { color: var(--empty); }
 [data-style] .tv td.ind { color: var(--text-2); }
 [data-style] .tv tr:is(.hl, .tot) td, [data-style] .tv tr:is(.hl, .tot) td.pin { background: var(--selected); }
@@ -75,6 +80,7 @@
 [data-style] .tv polyline[stroke="#c3c2b7"] { stroke: var(--text-2); }
 /* greyed means quieter ink, never a see-through one */
 [data-style] :is(button, .btn, .opt, .chip, .ai-desk-act, .metric-apply):is(:disabled, [disabled], .dim) { opacity: 1; color: var(--empty); border-style: dashed; }
+[data-style] :is(.btn.primary, .chip.on):is(:disabled, [disabled], .dim) { color: var(--empty); background: var(--solid); border-color: var(--border-ctl); box-shadow: none; filter: none; }
 [data-style] :is(.src-pop .opt.dim, .news-co.none, .chat-compose.off, .tv tr.comp-excl td) { opacity: 1; color: var(--empty); }
 [data-style] .tag { background: var(--surface-3); color: var(--text-2); }
 [data-style] :is(.opt, .menu .opt:focus-visible):is(:hover, .hl) { background: var(--selected); }
@@ -87,6 +93,10 @@
 /* Agent Workspace */
 [data-style] .ai-sb { background: var(--rail); width: var(--sb-w); }
 [data-style] .ai-desk.on { background: var(--selected); border-color: transparent; }
+[data-style] .ai-desk.on .ai-desk-meta { color: var(--text-2); }
+[data-style] .ai-desk-act:hover:not([disabled]) { background: var(--solid); }
+[data-style] .ai-desk-act.danger:hover:not([disabled]) { color: var(--down-hi); }
+[data-style] body.ai-drawer-open .w-ai-tag.on { background: var(--accent); color: var(--accent-ink); }
 [data-style] .ai-grid { gap: var(--gutter); }
 [data-style] .ai-starter-btn { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 [data-style] .ai-starter-btn::after { content: "↗"; color: var(--accent); }
@@ -95,6 +105,7 @@
 [data-style] .ai-starter.landing::before { content: ""; width: 44px; height: 44px; background: linear-gradient(135deg, var(--text), var(--accent) 65%, var(--axis));
   clip-path: polygon(50% 0, 62% 36%, 100% 50%, 62% 63%, 50% 100%, 37% 63%, 0 50%, 37% 36%); }
 [data-style] .ai-starter.landing .ai-starter-title { font-size: 25px; letter-spacing: -.6px; }
+[data-style] .ai-conn-banner { background: var(--note-warn); color: #ffe6bd; border-color: var(--divider); }
 [data-style] .ai-input { padding: 10px 12px; border-radius: var(--radius); background: var(--field); border-color: var(--border-ctl); }
 
 /* ===== Pro (Spaced) ===== */
@@ -112,8 +123,10 @@
 [data-style=glass] :is(#app, .ai-ws) { background: var(--sky) 0 0 / 100vw 100vh no-repeat; }
 [data-style=glass] #app { isolation: isolate; }
 /* inside the pane every fill is a tint of it; only what is lifted off is solid again */
-[data-style=glass] :is(#sidebar, #command-stack, #canvas-wrap, .ai-ws) {
+[data-style=glass] :is(#sidebar, #command-stack, #canvas-wrap, #ai-drawer, .ai-ws) {
   --page: var(--well); --surface-1: transparent; --head: var(--tint-0); --surface-2: var(--tint-2); --surface-3: var(--tint-3); --selected: var(--tint-on); --rail: transparent; }
+[data-style=glass] :is(#command-stack, .ai-ws-bar) { --accent: #d6edfd; --muted: #d6dfe6; --empty: #ccd6de; --surface-3: #dcefff1a; }     /* lighter ink where the sky is brightest */
+[data-style=glass] .w:not(.max) :is(.w-head, .w-strip, .w-params) { --accent: #d6edfd; --muted: #c6d1d9; --empty: #c2cdd5; }
 [data-style=glass] :is(.w.max, .w.dragging) {
   --page: #13171a; --surface-1: #191f24; --head: #21292f; --surface-2: #262e34; --surface-3: #353f47; --selected: #34414b; }
 /* regions are parted by hairlines alone; the sidebar's fades out where the light crosses it */
@@ -170,10 +183,12 @@
 [data-style=glass] .ai-ws-main:is(.mode-empty, .mode-chat) .ai-compose { border-top: 0; }
 [data-style=glass] .ai-starter-btn { background: var(--tint-2); border-color: var(--divider); }
 [data-style=glass] .ai-msg.bot { background: none; border: 0; border-left: 2px solid var(--divider); border-radius: 0; }
-/* overlays: thicker glass. Behind a docked drawer there is only sky, so it needs no blur */
-[data-style=glass] :is(.modal, .pop, #chat-drawer, #ai-drawer) { background: var(--shine), var(--sheet-fill); border: 1px solid #d2e8ff42; border-top-color: #e3f4ff80; box-shadow: var(--rim), var(--sheet); }
+/* the docked AI drawer is one more region of the pane, a shade deeper */
+[data-style=glass] #ai-drawer { background: #0c11154d; border-left-color: var(--divider); }
+/* overlays: thicker glass */
+[data-style=glass] :is(.modal, .pop, #chat-drawer) { background: var(--shine), var(--sheet-fill); border: 1px solid #d2e8ff42; border-top-color: #e3f4ff80; box-shadow: var(--rim), var(--sheet); }
 [data-style=glass] :is(.modal, .pop, #chat-drawer) { -webkit-backdrop-filter: blur(14px); backdrop-filter: var(--lens, blur(8px)) blur(6px); }
-[data-style=glass] #ai-drawer { border-width: 0 0 0 1px; }
+@media (max-width: 680px) { [data-style=glass] #ai-drawer { background: #171e23; } }
 [data-style=glass] #ai-ws.sb-overlay .ai-sb { position: absolute; background: var(--shine), var(--sheet-fill); }
 
 /* ===== asked for less: no see-through, more contrast, no motion ===== */
@@ -181,6 +196,6 @@
   [data-style=glass] :is(#app, .ai-ws) { background: var(--page); }
   [data-style=glass] #command-stack.scrolled::before { background: #13171a; opacity: 1; }
   [data-style=glass] :is(#command-stack.scrolled, .modal, .pop, #chat-drawer) { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-style=glass] :is(.modal, .pop, #ai-drawer, #chat-drawer, #ai-ws.sb-overlay .ai-sb) { background: #191f24; }
+  [data-style=glass] :is(.modal, .pop, #chat-drawer, #ai-ws.sb-overlay .ai-sb) { background: #191f24; }
 }
 @media (prefers-reduced-motion: reduce) { [data-style] *, [data-style] ::before, [data-style] ::after { transition: none !important; } }

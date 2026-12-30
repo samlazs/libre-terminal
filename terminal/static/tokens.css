@@ -19,7 +19,7 @@
 :root[data-style="pro"] {
   --page: #101010; --rail: #161616; --surface-1: #1c1c1c; --head: #212121; --surface-2: #292929; --surface-3: #343434; --selected: #343434;
   --hair: #303030; --divider: #303030; --border: #3a3a3a; --border-ctl: #707070; --axis: #606060;
-  --text: #f6f6f6; --text-2: #d8d8d8; --muted: #a2a2a2; --empty: #989898;
+  --text: #f6f6f6; --text-2: #d8d8d8; --muted: #a2a2a2; --empty: #9d9d9d;
   --accent: #5aa2ff; --down: #ff6f65; --down-hi: #ff8a81;
   --field: #101010; --stick: #1c1c1c; --stick-head: #242424; --solid: #1c1c1c; --note-warn: #3a2d0a; --note-info: #13253a;
   --gutter: 8px; --radius: 6px; --r-pill: 6px; --r-sheet: 10px;
@@ -29,7 +29,7 @@
 :root[data-style="glass"] {
   --page: #13171a; --rail: #191e22; --surface-1: #191f24; --head: #21292f; --surface-2: #262e34; --surface-3: #353f47; --selected: #34414b;
   --hair: rgba(210,226,238,.11); --divider: #d1e5f331; --border: #d2e8ff2e; --border-ctl: #8fa3b3; --axis: #7f909c;
-  --text: #f5f8fa; --text-2: #dbe3e9; --muted: #bbc6cf; --empty: #a8b4be;
+  --text: #f5f8fa; --text-2: #dbe3e9; --muted: #bbc6cf; --empty: #afbbc5;
   --accent: #a5d9fa; --down: #ff857c; --down-hi: #ffa49c;
   --field: #090f166b; --stick: #1a2127; --stick-head: #212a31; --solid: #191f24; --note-warn: #ffca7624; --note-info: #a5d9fa1f;
   --gutter: 0px; --radius: 12px; --r-pill: 30px; --r-sheet: 16px;
@@ -37,7 +37,7 @@
   --plot-ground: #191f24; --plot-hover: #262e34;
   /* tints of the one pane, for anything nested in it */
   --tint-0: #e4f5ff08; --tint-1: #e4f5ff12; --tint-2: #dcefff12; --tint-3: #dcefff26; --tint-on: #dcefff2b; --well: #0a10178c;
-  --pill: linear-gradient(145deg, #dcf3ff42, #a5d4ff1c); --pill-edge: inset 0 1px #ffffff58, inset 0 -1px #daefff21, 0 1px 4px #0003;
+  --pill: linear-gradient(145deg, #dcf3ff38, #a5d4ff1c); --pill-edge: inset 0 1px #ffffff58, inset 0 -1px #daefff21, 0 1px 4px #0003;
   --lit: linear-gradient(#d5f3fff5, #91d6fff2);
   /* the sky: painted once per window, always the size of the window */
   --sky: radial-gradient(ellipse 44vw 190px at 50vw 0, #3267a5 0, #2a588d99 46%, transparent 100%),

@@ -19,6 +19,9 @@ window.T = window.T || {};
   function key(c) { var m = /^rgba?\((\d+), *(\d+), *(\d+)/.exec(c); return m ? m.slice(1, 4).join() : c.length === 7 ? [1, 3, 5].map(function (i) { return parseInt(c.substr(i, 2), 16); }).join() : ""; }
   function learn(ink) { Object.keys(ink).forEach(function (r) { var k = key(ink[r]); if (k && !(k in roles)) roles[k] = r; }); }
   learn(OFF);
+  // the colours the data service gives its own charts, in their order
+  ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#bcbd22"].forEach(function (c, i) { roles[key(c)] = "chart-" + (i + 1); });
+  var plain = new WeakMap();                              // per chart: the colours it came with, for the way back to no look
   /** The colours of a look, read from tokens.css once. */
   function ink(look) {
     if (inks[look]) return inks[look];
@@ -46,11 +49,11 @@ window.T = window.T || {};
       if (typeof v === "string") {
         t = tint(v, to);
         if (/^(paper|plot)_bgcolor$/.test(p) && t === to["plot-ground"]) t = "rgba(0,0,0,0)";     // the card is the ground
-        if (t !== v) leaf(p, t);
+        if (t !== v) leaf(p, t, v);
       }
       else if (Array.isArray(v) && /color/i.test(k)) {
         t = v.map(function (c) { return Array.isArray(c) ? [c[0], roles[key(String(c[1]))] === "hair" ? to["heat-mid"] : tint(c[1], to)] : tint(c, to); });
-        if (JSON.stringify(t) !== JSON.stringify(v)) leaf(p, t);
+        if (JSON.stringify(t) !== JSON.stringify(v)) leaf(p, t, v);
       } else if (v && typeof v === "object" && !ArrayBuffer.isView(v)) walk(v, to, p, leaf);
     });
   }
@@ -61,15 +64,21 @@ window.T = window.T || {};
       else o = o[k] = Array.isArray(o[k]) ? o[k].slice() : Object.assign({}, o[k]);
     });
   }
-  function dyed(node, to) { var out = Object.assign({}, node); walk(node || {}, to, "", function (p, v) { put(out, p, v); }); return out; }
+  function dyed(node, to, was) { var out = Object.assign({}, node); walk(node || {}, to, "", function (p, v, v0) { put(out, p, v); if (was) was[p] = v0; }); return out; }
   /** Recolour the charts on screen by single values, so zoom, camera, hidden series and picks stay. */
   function repaint() {
     var to = ink(now());
     return Promise.all([].map.call(document.querySelectorAll(".js-plotly-plot"), function (gd) {
       if (!gd.data || !gd.layout) return null;
-      var lay = {}, tr = {}, n = gd.data.length;
-      walk(gd.layout, to, "", function (p, v) { lay[p] = v; });
-      gd.data.forEach(function (t, i) { walk(t, to, "", function (p, v) { (tr[p] = tr[p] || new Array(n))[i] = v; }); });
+      var lay = {}, tr = {}, n = gd.data.length, was = plain.get(gd), fresh = was ? null : { lay: {}, tr: [] };
+      function one(i, p, v) { (tr[p] = tr[p] || new Array(n))[i] = v; }
+      walk(gd.layout, to, "", function (p, v, v0) { lay[p] = v; if (fresh) fresh.lay[p] = v0; });
+      gd.data.forEach(function (t, i) { var f = {}; walk(t, to, "", function (p, v, v0) { one(i, p, v); f[p] = v0; }); if (fresh) fresh.tr[i] = f; });
+      if (now()) { if (fresh) plain.set(gd, fresh); }
+      else if (was) {
+        Object.assign(lay, was.lay); plain.delete(gd);
+        was.tr.slice(0, n).forEach(function (t, i) { Object.keys(t).forEach(function (p) { one(i, p, t[p]); }); });
+      }
       if (!Object.keys(lay).length && !Object.keys(tr).length) return null;
       return Promise.resolve(window.Plotly.update(gd, tr, lay)).catch(function (e) { if (gd.isConnected && gd.data) throw e; });
     }));
@@ -81,9 +90,10 @@ window.T = window.T || {};
     ["react", "newPlot"].forEach(function (fn) {
       var draw = P[fn];
       P[fn] = function (gd, data, layout, config) {
-        if (!now() || !Array.isArray(data)) return draw.apply(P, arguments);
-        var to = ink(now());
-        return draw.call(P, gd, data.map(function (t) { return dyed(t, to); }), dyed(layout, to), config);
+        if (!now() || !Array.isArray(data)) { plain.delete(gd); return draw.apply(P, arguments); }
+        var to = ink(now()), was = { lay: {}, tr: data.map(function () { return {}; }) };
+        if (gd && gd.nodeType) plain.set(gd, was);
+        return draw.call(P, gd, data.map(function (t, i) { return dyed(t, to, was.tr[i]); }), dyed(layout, to, was.lay), config);
       };
     });
     var image = P.toImage;                                // a saved picture is the same from both looks: Pro ink on its card ground
