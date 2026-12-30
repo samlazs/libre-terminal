@@ -859,6 +859,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _agent(url: str) -> str:
+    """The name the test asks under: EIA answers 403 to any but the plain Python agent (composite.PYTHON_UA), whatever the key."""
+    if urlsplit(url).hostname == "api.eia.gov":
+        return f"Python-urllib/{sys.version_info[0]}.{sys.version_info[1]} LibreTerminal"
+    return "Mozilla/5.0 (compatible; LibreTerminal)"
+
+
 def _ask(url: str, data: bytes | None) -> tuple | None:
     """(status, body) of one request, within TEST_TIMEOUT altogether; None without an answer. Errors are dropped here:
     their text can hold the address, and the address holds the key."""
@@ -866,7 +873,7 @@ def _ask(url: str, data: bytes | None) -> tuple | None:
 
     def run():
         try:
-            headers = {"User-Agent": "Mozilla/5.0 (compatible; LibreTerminal)", "Accept": "application/json"}
+            headers = {"User-Agent": _agent(url), "Accept": "application/json"}
             if data is not None:
                 headers["Content-Type"] = "application/json"
             req = urllib.request.Request(url, data=data, headers=headers)
