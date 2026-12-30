@@ -1,0 +1,75 @@
+:root {
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface-1: #1a1a19;
+  --surface-2: #222220;
+  --surface-3: #2c2c2a;
+  --hair: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10);
+  --text: #f0efec;
+  --text-2: #c3c2b7;
+  --muted: #898781;
+  --accent: #3987e5;
+  --accent-ink: #ffffff;
+  --up: #0ca30c;
+  --down: #e66767;
+  --warn: #fab219;
+  --crit: #d03b3b;
+  --radius: 6px;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+/* Named values of the two looks: Pro (Spaced) and Glass Desk. Loaded after app.css.
+   Look overrides apply when <html> carries data-style="pro" or "glass" (glass.js). */
+#command-stack { display: contents; }
+:root[data-style] {
+  /* chart colours, the same in both looks and in every PNG; glass.js reads them from here */
+  --chart-1: #5aa2ff; --chart-2: #ddd82d; --chart-3: #ea6294; --chart-4: #56ebe6;
+  --chart-5: #827729; --chart-6: #765cfa; --chart-7: #faaa8c; --chart-8: #a0aa00;
+  --chart-up: #3ecf8e; --chart-down: #ff6257; --chart-warn: #ffca76;
+  --heat-up: #18774c; --heat-mid: #2a2a2a; --heat-down: #b5382f;
+  /* type */
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --t-cap: 11px; --t-sm: 12px; --t-body: 13px; --t-title: 13px; --t-page: 17px;
+  /* space and frame */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sb-w: clamp(226px, 10vw, 248px); --sb: var(--sb-w); --bar-h: 46px;
+  --edge: 1px 0 #00000059, 3px 0 #0003, 6px 0 #00000024, 10px 0 #0000001a;     /* more columns lie under the pinned one */
+  --accent-ink: #061427; --warn: #ffca76; --crit: #ff6b6b; --up: #3ecf8e;
+}
+:root[data-style="pro"] {
+  --page: #101010; --rail: #161616; --surface-1: #1c1c1c; --head: #212121; --surface-2: #292929; --surface-3: #343434; --selected: #343434;
+  --hair: #303030; --divider: #303030; --border: #3a3a3a; --border-ctl: #707070; --axis: #606060;
+  --text: #f6f6f6; --text-2: #d8d8d8; --muted: #a2a2a2; --empty: #9d9d9d;
+  --accent: #5aa2ff; --link: #5aa2ff; --down: #ff6f65; --down-hi: #ff8a81;
+  --field: #101010; --stick: #1c1c1c; --stick-head: #242424; --solid: #1c1c1c; --note-warn: #3a2d0a; --note-info: #13253a;
+  --gutter: 8px; --radius: 6px; --r-pill: 6px; --r-sheet: 10px;
+  --lift: inset 0 1px #ffffff0a; --sheet: 0 20px 65px #000b, inset 0 1px #ffffff0d; --scrim: #000a;
+  --plot-ground: #1c1c1c; --plot-hover: #292929;
+}
+:root[data-style="glass"] {
+  --page: #13171a; --rail: #191e22; --surface-1: #191f24; --head: #21292f; --surface-2: #262e34; --surface-3: #353f47; --selected: #34414b;
+  --hair: rgba(210,226,238,.11); --divider: #d1e5f331; --border: #d2e8ff2e; --border-ctl: #8fa3b3; --axis: #7f909c;
+  --text: #f5f8fa; --text-2: #dbe3e9; --muted: #bbc6cf; --empty: #afbbc5;
+  --accent: #a5d9fa; --link: #74bdf5; --down: #ff8f86; --down-hi: #ffaaa3;
+  --field: #090f166b; --stick: #1a2733; --stick-head: #20303e; --solid: #191f24; --note-warn: #ffca7624; --note-info: #a5d9fa1f;
+  --gutter: 0px; --radius: 12px; --r-pill: 30px; --r-sheet: 16px;
+  --lift: inset 0 1px #ffffff18, 0 3px 9px #03081236; --sheet: 0 20px 65px #000b, inset 0 1px #ffffff0d; --scrim: #0008;
+  --plot-ground: #191f24; --plot-hover: #262e34;
+  /* tints of the one pane, for anything nested in it */
+  --tint-0: #e4f5ff08; --tint-1: #e4f5ff12; --tint-2: #dcefff12; --tint-3: #dcefff26; --tint-on: #dcefff2b; --well: #0a10178c;
+  --pill: linear-gradient(145deg, #dcf3ff38, #a5d4ff1c); --pill-edge: inset 0 1px #ffffff58, inset 0 -1px #daefff21, 0 1px 4px #0003;
+  --lit: linear-gradient(#d5f3fff5, #91d6fff2);
+  /* the sky: painted once per window, always the size of the window */
+  --sky: radial-gradient(ellipse 44vw 190px at 50vw 0, #3267a5 0, #2a588d99 46%, transparent 100%),
+    radial-gradient(ellipse 92vw 46vh at 34vw 0, #2b5686b0, #22405f66 48%, transparent 100%),
+    radial-gradient(ellipse 80vw 80vh at 76vw 80vh, #28547c57, #22486933 50%, transparent 100%),
+    linear-gradient(176deg, #1f2d39, #1a2935 46%, #1c344b);
+  /* overlays: sheets of thicker glass */
+  --sheet-fill: #17222ceb;
+  --shine: radial-gradient(ellipse at 12% -25%, #f0f9ff26, transparent 43%), linear-gradient(114deg, #ffffff14, #ffffff04 27%, transparent 58%, #b8dfff10);
+  --rim: inset 0 1px 0 #ffffff6e, inset 1px 0 #ffffff29, inset 0 -1px #d4eeff36, inset 0 -5px 12px #08112040, 0 1px 2px #02060d6b;
+}

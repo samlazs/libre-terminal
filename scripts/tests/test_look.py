@@ -1,5 +1,5 @@
 """The two looks (tokens.css, glass.css, glass.js): readable ink on every surface, chart colours that stay apart for
-colour-blind readers, every Python chart colour known to the page, and no rule that acts while no look is on."""
+colour-blind readers, every Python chart colour known to the page, and no look overrides in the standard style."""
 
 import ast
 import itertools
@@ -80,9 +80,15 @@ check(len(found) == 16, f"figures.py: 8 series, 6 ink and 2 direction colours re
 for colour in found:
     check(f'"{colour}"' in known, f"glass.js knows {colour}")
 
-# ---- no look on = nothing applies
+# The first block holds the standard palette. Only variables and the dark colour scheme belong there.
+base, overrides = tokens.split("}", 1)
+check(base.startswith(":root {") and all(re.fullmatch(r"(?:--[\w-]+: [^;{}]+|color-scheme: dark);", line.strip())
+      for line in base.splitlines()[1:]), "standard tokens only")
+check(":root {" not in (STATIC / "app.css").read_text(encoding="utf-8"), "one source of standard tokens")
+
+# ---- no look on = no overrides
 FREE = ("#command-stack", ".style-switch", ":root:not([data-style]) .style-switch")
-rules = re.sub(r"/\*.*?\*/", "", tokens + sheet, flags=re.S)
+rules = re.sub(r"/\*.*?\*/", "", overrides + sheet, flags=re.S)
 rules = re.sub(r"@media[^{]+\{", "", rules)
 for selectors in re.findall(r"([^{}]+)\{[^{}]*\}", rules):
     depth, part, parts = 0, "", []
