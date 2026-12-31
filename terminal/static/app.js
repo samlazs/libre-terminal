@@ -2286,7 +2286,11 @@
           b.up = true;
         }
       }));
-      if (T.keys.list()) await T.keys.load().catch(function () { /* the cards ask for themselves */ });      // lt-allow: which keys the new process took in
+      // which keys the new process took in; a service that has only just come up may answer that a moment later
+      for (var ask = 0; T.keys.list() && ask < 6 && (!ask || T.keys.waits().length); ask++) {
+        if (ask) await new Promise(function (r) { setTimeout(r, 700); });
+        await T.keys.load().catch(function () { /* the cards ask for themselves */ });      // lt-allow: the same question again, or the card's own
+      }
       restoreBtn();
       failedBackends.forEach(watchBackend);
       paintStatus();
