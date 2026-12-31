@@ -79,7 +79,7 @@ def _period_conflict(words, f):
     quarter = re.search(r"\bq([1-4])\b", words)
     if quarter:
         return not period.startswith(quarter[0].upper())
-    if re.search(r"\b(?:quarter(?:ly)?|qtr)\b", words):
+    if re.search(r"\b(?:(?<!\ba )(?<!\bone )quarter|quarterly|qtr)\b", words):  # "a quarter of sales" is a share, not a period
         return period.startswith("FY")
     if re.search(r"\b(?:ltm|ttm|last 12 months)\b", words):
         return not period.startswith("LTM")
@@ -168,7 +168,8 @@ def identity(item, f):
             item["negative"] = True
         if label in ("dividends", "buybacks") and f.get("sign") and re.search(r"\b(?:paid|spent|repurchased)\b", words):
             item["negative"] = True
-        if re.search(r"\b(?:net|operating) loss\b", words):
+        if re.search(r"\b(?:net|operating) loss\b", words) or (
+                label in ("net_income", "operating_income") and re.search(r"\blost(?:\s+\w+)?\s+\S{0,4}\s?@", words)):
             item["negative"] = True
     if item["negative"] and item["sign"] == "+":
         return "sign"

@@ -173,6 +173,13 @@ check(verify.verify_numbers("Revenue $391B[t1:1:revenue] CAD", [APPLE])["figures
       "a currency after the address cannot silently detach it")
 check(verify.verify_numbers("Revenue $391B[t1:1:revenue][t1:1:net_income]", [APPLE])["figures"][0]["state"] == "Unclear",
       "two cell addresses on one amount")
+profit = table("financials", "AAPL", period_ending="2026-09-26", fiscal_period="FY", fiscal_year=2026, currency="USD", net_income=121e9)
+for sentence, expected in (("Apple lost $121B[t1:1:net_income] in fiscal 2026.", "Conflict"), ("Apple lost about $121B[t1:1:net_income].", "Conflict"),
+                           ("Apple lost share, yet net income was $121B[t1:1:net_income].", "Named"),
+                           ("About a quarter became profit: $121B[t1:1:net_income].", "Named"),
+                           ("In the quarter net income was $121B[t1:1:net_income].", "Conflict")):
+    r = verify.verify_numbers(sentence, [profit])
+    check(r["figures"][0]["state"] == expected, sentence + str(r))
 intel = table("financials", "INTC", period_ending="2026-09-26", is_ltm=True, basis="4q", currency="USD",
               revenue=59.9e9, capex=-13.7e9, operating_cash_flow=17.5e9)
 text = ("Intel revenue over the last 12 months was $59.9B[t1:1:revenue]. "
