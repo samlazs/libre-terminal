@@ -24,15 +24,24 @@ TABS = [f"{d}/{t['id']}" for d in SHIPPED for t in SHIPPED[d]["tabs"] if d.start
 GUIDE = BUILT["guide"]
 OLD = json.loads((ROOT / "scripts/tests/fixtures/state_1.9.0.json").read_text(encoding="utf-8"))
 # which page each starting point opens with, a dashboard it must have and one it must not
-CARDS = {"new": ("d:markets/overview", "d:etfs", "d:credit"), "invest": ("d:eq-company/overview", "d:etfs", "d:options"), "trade": ("d:eq-screen/screener-movers", "d:news", "d:congress"),
-         "crypto": ("d:crypto/board", "d:markets", "d:eq-company"), "advise": ("d:markets/overview", "d:etfs", "d:crypto"), "analyse": ("d:eq-company/overview", "d:filings", "d:agri"),
-         "bonds": ("d:rates/global", "d:credit", "d:crypto"), "goods": ("d:commodities/board", "d:energy", "d:etfs"), "cross": ("d:markets/overview", "d:fx", "d:congress"),
+CARDS = {"new": ("d:markets/overview", "d:etfs", "d:credit"), "invest": ("d:markets/overview", "d:etfs", "d:options"), "trade": ("d:eq-screen/screener-movers", "d:news", "d:options"),
+         "options": ("d:options/chain", "d:eq-company", "d:etfs"), "crypto": ("d:crypto/board", "d:markets", "d:eq-company"), "goods": ("d:commodities/board", "d:energy", "d:etfs"),
+         "analyse": ("d:eq-company/overview", "d:filings", "d:agri"), "bonds": ("d:rates/global", "d:credit", "d:crypto"), "cross": ("d:markets/overview", "d:fx", "d:congress"),
          "study": ("d:macro-country/country-monitor", "d:explorers", "d:options")}
 
 srv, URL = serve()
 page = Page(URL + "#/markets/overview", 1440, 900)
-page.call("Emulation.setTimezoneOverride", timezoneId="America/New_York")
+AGENT = page.js("navigator.userAgent")
 turn = [0]
+
+
+def computer(language, zone):
+    """Where it stands and what its browser speaks, from the next page on."""
+    page.call("Emulation.setUserAgentOverride", userAgent=AGENT, acceptLanguage=language)
+    page.call("Emulation.setTimezoneOverride", timezoneId=zone)
+
+
+computer("en-US", "America/New_York")
 
 
 def ready(p=page):
@@ -157,17 +166,44 @@ try:
         check(sorted(side()) == sorted(names(keys)) and SHIPPED[has]["name"] in side() and SHIPPED[lacks]["name"] not in side(), f"{card}: the list on the left holds these dashboards: {side()}")
         check(tabs() == [t["name"] for t in SHIPPED[at.partition("/")[0]]["tabs"] if t["id"] in here], f"{card}: and the row of tabs these pages: {tabs()}")
         check(setup()["who"] == [card] and 4 <= len(side()) <= 21, f"{card}: kept")
-    for zone in ("Europe/Stockholm", "America/Toronto"):
-        page.call("Emulation.setTimezoneOverride", timezoneId=zone)
+    # ---- the markets follow the browser and the clock, and are asked of nobody
+    for language, zone, markets in (("en-US", "America/New_York", ["us"]), ("en-CA", "America/New_York", ["us", "canada"]), ("de-DE", "America/New_York", ["us", "euro"]), ("sv-SE", "Europe/Stockholm", ["us", "nordic"]),
+                                    ("en-US", "America/Toronto", ["us", "canada"]), ("fr", "America/Toronto", ["us", "canada"]), ("de", "Europe/Berlin", ["us", "euro"]), ("ja,en-JP", "Asia/Tokyo", ["us", "world"]), ("en", "UTC", ["us"])):
+        computer(language, zone)
+        begin()
+        page.click("[data-card=trade]")
+        page.until("!document.querySelector('.pg-go').disabled", "chosen")
+        lit = page.js("[...document.querySelectorAll('.pg-chips[aria-label=Markets] [aria-pressed=true]')].map(b => b.dataset.id)")
+        check(lit == markets == setup()["where"], f"{language} in {zone} starts with {markets}: {lit}")
         reached |= choice("trade") | choice("bonds") | choice("analyse")
+        if markets[-1] == "canada":
+            check({k for k in choice("invest") if "canada" in k} == {k for k in TABS if "canada" in k} and SHIPPED["d:eq-canada"]["name"] in side(), "with the Canadian pages from the start")
     check(sorted(set(TABS) - reached) == [], f"every page belongs to at least one starting point: {sorted(set(TABS) - reached)}")
-    check({k for k in choice("invest") if "canada" in k} == {k for k in TABS if "canada" in k}, "a computer in Toronto has the Canadian pages from the start")
-    page.call("Emulation.setTimezoneOverride", timezoneId="America/New_York")
+    computer("en-US", "America/New_York")
     jumps = [(f.name, *m) for f in sorted((ROOT / "terminal/static").glob("*.js")) for m in re.findall(r'dash: "(d:[a-z-]+)", tab: "([a-z-]+)"', f.read_text(encoding="utf-8"))]
     lost = [j for j in jumps if j[1] in SHIPPED and j[2] not in [t["id"] for t in SHIPPED[j[1]]["tabs"]]]
     check(len(jumps) > 3 and not lost, f"{len(jumps)} jumps name a tab there is: {lost}")
     firsts = page.js("T.pageRules.CARDS.concat(T.pageRules.TOPICS).map(c => c.first.join('/'))")
     check(not set(firsts) - set(TABS), f"and so does every first page: {set(firsts) - set(TABS)}")
+
+    # ---- only what is in force looks chosen, and everything can be answered without a card
+    lit = "[...document.querySelectorAll('#pages [aria-pressed=true]')].map(b => b.innerText.split(String.fromCharCode(10))[0])"
+    ground = "['.pg-all', '[data-card=new]'].map(q => getComputedStyle(document.querySelector(q)).backgroundColor)"
+    begin()
+    check(page.js(lit) == [] and len(set(page.js(ground))) == 1, f"nothing looks chosen before anything is: {page.js(lit)} {page.js(ground)}")
+    page.click("[data-card=options]")
+    page.until("!document.querySelector('.pg-go').disabled", "chosen")
+    check(page.js(lit) == ["Options trader", "Shares", "Options", "United States", "More"] and "Show everything" in text(".pg-all"), f"a card and what comes with it, and no other: {page.js(lit)}")
+    page.js("T.openDashboard('d:options', 'chain'); T.showEveryPage(); T.openPages(); 1")
+    check(page.js(lit) == ["Show everything"], f"everything, and nothing else: {page.js(lit)}")
+    begin()
+    page.click("[data-id=crypto]")
+    page.until("!document.querySelector('.pg-go').disabled", "a topic alone is an answer")
+    check("Crypto" in side() and "Company" not in side() and setup()["where"] == ["us"], f"and brings its pages: {side()}")
+    begin()
+    page.click("[data-much='1']")
+    page.until("!document.querySelector('.pg-go').disabled", "so is how much")
+    check({"Company", "Rates & Curves", "Crypto", "U.S. Economy"} <= set(side()) and len(choice()) < 40, f"the essentials of everything: {len(choice())}")
 
     # ---- each question has an effect of its own
     begin()
@@ -225,8 +261,7 @@ try:
     # ---- the keyboard alone
     begin()
     page.js("document.querySelector('.pg-cards .pg-card').focus(); 1")
-    page.press("ArrowDown")
-    page.press("ArrowRight")
+    page.press("ArrowDown", times=2)
     check(page.js("document.activeElement.dataset.card") == "crypto", "arrows go through the cards")
     page.press("Enter")
     page.until("!document.querySelector('.pg-go').disabled", "chosen by the keyboard")
@@ -437,10 +472,10 @@ try:
     now["v5"] = False
     begin()
     check(page.js("!!document.getElementById('pages')"), "the choice is there while the service starts")
-    page.click("[data-card=advise]")
+    page.click("[data-card=invest]")
     page.click(".pg-go")
     page.until("!!T.S.cur", "and leads on")
-    check(len(side()) == len(names(choice())) == 10, "with the pages chosen")
+    check(len(side()) == len(names(choice())) == len(names(choice("invest"))), "with the pages chosen")
     now["v5"] = True
     broken = [e["params"]["exceptionDetails"].get("exception", {}).get("description", "")[:300] for e in page.events if e["method"] == "Runtime.exceptionThrown"]
     check(not broken, f"nothing broke in the page on the way: {broken}")

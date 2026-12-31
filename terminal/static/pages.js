@@ -18,32 +18,38 @@
   var REGIONS = [{ id: "us", name: "United States" }, { id: "canada", name: "Canada" }, { id: "nordic", name: "Nordics" }, { id: "euro", name: "Euro area" }, { id: "world", name: "Other countries" }];
   var MUCH = [{ id: 1, name: "Essentials" }, { id: 2, name: "More" }, { id: 3, name: "All details" }];
   /** follow: what is ticked with the card. aside: of these, what this person only needs the simpler pages of. ways: how they work (WAYS in dsl.py).
-      where: markets besides the United States and the one this computer is in. first: the page the terminal opens with. */
+      where: markets besides the United States and one's own. first: the page the terminal opens with. */
   var CARDS = [
-    { id: "new", group: "For myself", name: "New to this", hint: "The basics, with a line on what each page is for", follow: ["shares", "funds"], ways: [], much: 1, first: ["d:markets", "overview"] },
-    { id: "invest", group: "For myself", name: "Long-term investor", hint: "Shares and funds to hold: value, dividends", follow: ["shares", "funds"], aside: ["funds"], ways: ["research", "income"], much: 2, first: ["d:eq-company", "overview"] },
-    { id: "trade", group: "For myself", name: "Active trader", hint: "Shares over days or weeks, by price and news", follow: ["shares"], ways: ["trade", "news"], much: 2, first: ["d:eq-screen", "screener-movers"] },
-    { id: "crypto", group: "For myself", name: "Crypto", hint: "Coins, funding rates and options on them", follow: ["crypto"], ways: ["trade"], much: 3, first: ["d:crypto", "board"] },
-    { id: "advise", group: "At work", name: "Financial adviser", hint: "Wealth management: funds, dividends, rates", follow: ["shares", "funds", "bonds", "economy"], aside: ["bonds", "economy"], ways: ["income", "picture"], much: 2, first: ["d:markets", "overview"] },
-    { id: "analyse", group: "At work", name: "Company analyst", hint: "Equity research, banking, corporate finance", follow: ["shares"], ways: ["research"], much: 3, first: ["d:eq-company", "overview"] },
-    { id: "bonds", group: "At work", name: "Fixed income or credit", hint: "Rates, spreads, auctions, treasury", follow: ["bonds", "economy"], aside: ["economy"], ways: ["research", "picture"], where: ["euro", "world"], much: 3, first: ["d:rates", "global"] },
-    { id: "goods", group: "At work", name: "Commodities or currencies", hint: "Energy, metals, crops, exchange rates", follow: ["fx", "commodities", "economy"], aside: ["economy"], ways: ["trade"], where: ["world"], much: 3, first: ["d:commodities", "board"] },
-    { id: "cross", group: "At work", name: "Portfolio, risk or sales", hint: "All markets side by side", follow: ["shares", "funds", "bonds", "fx", "commodities", "crypto", "options", "economy"], ways: ["picture"], where: ["euro", "world"], much: 2, first: ["d:markets", "overview"] },
-    { id: "study", group: "At work", name: "Economist or journalist", hint: "The economy, politics, raw data. Also for study", follow: ["bonds", "economy", "politics"], aside: ["bonds"], ways: ["research", "news", "picture", "data"], where: ["euro", "world"], much: 3, first: ["d:macro-country", "country-monitor"] }
+    { id: "new", group: "Investing and trading", name: "New to this", hint: "The basics, with a line on what each page is for", follow: ["shares", "funds"], ways: [], much: 1, first: ["d:markets", "overview"] },
+    { id: "invest", group: "Investing and trading", name: "Long-term investor or adviser", hint: "Funds, shares, dividends, wealth management", follow: ["shares", "funds", "bonds", "economy"], aside: ["bonds", "economy"], ways: ["research", "income"], much: 2, first: ["d:markets", "overview"] },
+    { id: "trade", group: "Investing and trading", name: "Share trader", hint: "Swing and day trading, by price and news", follow: ["shares"], ways: ["trade", "news"], much: 2, first: ["d:eq-screen", "screener-movers"] },
+    { id: "options", group: "Investing and trading", name: "Options trader", hint: "Chains, volatility and the shares behind them", follow: ["shares", "options"], ways: ["trade"], much: 2, first: ["d:options", "chain"] },
+    { id: "crypto", group: "Investing and trading", name: "Crypto", hint: "Coins, funding rates and options on them", follow: ["crypto"], ways: ["trade"], much: 3, first: ["d:crypto", "board"] },
+    { id: "goods", group: "Investing and trading", name: "Commodities or currencies", hint: "Energy, metals, crops, exchange rates", follow: ["fx", "commodities", "economy"], aside: ["economy"], ways: ["trade"], where: ["world"], much: 3, first: ["d:commodities", "board"] },
+    { id: "analyse", group: "Research, banking and risk", name: "Company analyst", hint: "Equity research, banking, corporate finance", follow: ["shares"], ways: ["research"], much: 3, first: ["d:eq-company", "overview"] },
+    { id: "bonds", group: "Research, banking and risk", name: "Fixed income or credit", hint: "Rates, spreads, auctions, treasury", follow: ["bonds", "economy"], aside: ["economy"], ways: ["research", "picture"], where: ["euro", "world"], much: 3, first: ["d:rates", "global"] },
+    { id: "cross", group: "Research, banking and risk", name: "Portfolio, risk or sales", hint: "All markets side by side", follow: ["shares", "funds", "bonds", "fx", "commodities", "crypto", "options", "economy"], aside: ["crypto"], ways: ["picture"], where: ["euro", "world"], much: 2, first: ["d:markets", "overview"] },
+    { id: "study", group: "Research, banking and risk", name: "Economist or journalist", hint: "The economy, politics, raw data. Also for study", follow: ["bonds", "economy", "politics"], aside: ["bonds"], ways: ["research", "news", "picture", "data"], where: ["euro", "world"], much: 3, first: ["d:macro-country", "country-monitor"] }
   ];
   var ids = function (list) { return list.map(function (x) { return x.id; }); };
   var card = function (id) { return CARDS.find(function (c) { return c.id === id; }); };
   var both = function (a, b) { return a.concat(b.filter(function (x) { return a.indexOf(x) < 0; })); };
 
-  /** The market this computer is in, by its clock: asked of nobody, sent nowhere. */
+  /** The markets a person starts with besides the United States: that of the region their browser speaks for (en-CA, de-DE), and that of the clock of the
+      computer, for the many who read English elsewhere. Asked of nobody, sent nowhere. */
   function home() {
-    var zone = "";
-    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return []; }      // lt-allow: no time zone, so no market is ticked for it
-    if (/^(America\/(Toronto|Montreal|Vancouver|Edmonton|Calgary|Winnipeg|Regina|Halifax|Moncton|St_Johns|Whitehorse|Yellowknife|Iqaluit|Glace_Bay|Goose_Bay|Thunder_Bay|Nipigon|Atikokan|Dawson|Dawson_Creek|Inuvik|Rankin_Inlet|Resolute|Swift_Current|Creston|Fort_Nelson|Rainy_River|Cambridge_Bay|Blanc-Sablon)|Canada\/.+)$/.test(zone)) return ["canada"];
-    if (/^(Europe\/(Stockholm|Copenhagen|Helsinki|Oslo|Mariehamn)|Atlantic\/(Reykjavik|Faroe))$/.test(zone)) return ["nordic"];
-    if (/^Europe\/(Berlin|Paris|Madrid|Rome|Amsterdam|Brussels|Vienna|Lisbon|Dublin|Athens|Luxembourg|Bratislava|Ljubljana|Tallinn|Riga|Vilnius|Malta|Zagreb|Sofia|Busingen|Monaco|Vatican|San_Marino|Andorra)$|^Asia\/Nicosia$/.test(zone)) return ["euro"];
-    return /^(America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Detroit|Anchorage|Boise|Juneau|Indiana\/.+|Indianapolis|Kentucky\/.+|Louisville|Menominee|Nome|North_Dakota\/.+|Adak|Sitka|Yakutat|Metlakatla|Puerto_Rico)|Pacific\/Honolulu|US\/.+|UTC|Etc\/.+|GMT)?$/.test(zone) ? [] : ["world"];
+    var market = function (land) { return /^CA$/.test(land) ? "canada" : /^(SE|DK|FI|NO|IS|FO|GL|AX)$/.test(land) ? "nordic" : /^(DE|FR|ES|IT|NL|BE|AT|PT|IE|GR|LU|SK|SI|EE|LV|LT|MT|HR|BG|CY|MC|SM|VA|AD)$/.test(land) ? "euro" : /^(US|PR)?$/.test(land) ? "" : "world"; };
+    var land = (navigator.languages || []).concat(navigator.language || "").map(function (l) { return (/^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})\b/i.exec(l) || ["", ""])[1].toUpperCase(); }).filter(Boolean)[0] || "", zone = "";
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { zone = ""; }      // lt-allow: no time zone, so the language alone says it
+    return both([market(land)], [market(ZONES.find(function (z) { return z[1].test(zone); })[0])]).filter(Boolean);
   }
+  var ZONES = [
+    ["CA", /^(America\/(Toronto|Montreal|Vancouver|Edmonton|Calgary|Winnipeg|Regina|Halifax|Moncton|St_Johns|Whitehorse|Yellowknife|Iqaluit|Glace_Bay|Goose_Bay|Thunder_Bay|Nipigon|Atikokan|Dawson|Dawson_Creek|Inuvik|Rankin_Inlet|Resolute|Swift_Current|Creston|Fort_Nelson|Rainy_River|Cambridge_Bay|Blanc-Sablon)|Canada\/.+)$/],
+    ["SE", /^(Europe\/(Stockholm|Copenhagen|Helsinki|Oslo|Mariehamn)|Atlantic\/(Reykjavik|Faroe))$/],
+    ["DE", /^Europe\/(Berlin|Paris|Madrid|Rome|Amsterdam|Brussels|Vienna|Lisbon|Dublin|Athens|Luxembourg|Bratislava|Ljubljana|Tallinn|Riga|Vilnius|Malta|Zagreb|Sofia|Busingen|Monaco|Vatican|San_Marino|Andorra)$|^Asia\/Nicosia$/],
+    ["US", /^(America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Detroit|Anchorage|Boise|Juneau|Indiana\/.+|Indianapolis|Kentucky\/.+|Louisville|Menominee|Nome|North_Dakota\/.+|Adak|Sitka|Yakutat|Metlakatla|Puerto_Rico)|Pacific\/Honolulu|US\/.+|UTC|Etc\/.+|GMT)?$/],
+    ["GB", /./]
+  ];
   /** The answers that come with these cards. */
   function filled(who) {
     var all = who.map(card).filter(Boolean), sum = function (k) { return all.reduce(function (a, c) { return both(a, c[k] || []); }, []); };
@@ -112,11 +118,11 @@
       return all.find(there) || shipped().filter(function (d) { return has(d, now); }).map(function (d) { return [d.id, tabsOf(d, now)[0].id]; })[0] || ["d:markets", "overview"];
     }
     function named(at) { var d = shipped().find(function (x) { return x.id === at[0]; }), t = d && d.tabs.find(function (x) { return x.id === at[1]; }); return d ? d.name + (t ? " › " + t.name : "") : ""; }
-    /** The order of the list on the left: where the terminal opens, the overview, what is followed most, the rest. Within a section the same. */
+    /** The order of the list on the left: where the terminal opens, the overview, the news for those who work by it, what is followed most, the rest. Within a section the same. */
     function rank(d, now) {
       var at = opens(now), who = now.who.map(card);
       if (d.id === at[0]) return 0;
-      if (d.section === "overview") return 1;
+      if (d.section === "overview" || d.id === "d:news" && who.some(function (c) { return c.ways.indexOf("news") >= 0; })) return 1;
       return Math.min.apply(null, tabsOf(d, now).map(function (t) {
         return Math.min.apply(null, ((guide(d.id) || {})[t.id] || { for: [] }).for.map(function (x) { return now.follow.indexOf(x[0]) < 0 ? 4 : who.some(function (c) { return (c.aside || []).indexOf(x[0]) >= 0; }) ? 3 : 2; }).concat(4));
       }).concat(4));
@@ -137,7 +143,7 @@
       if (!now.known.length) now.known = everyKey();
       if (!now.all) delete now.all;
       if (!Object.keys(now.before).length) delete now.before;
-      S.state.ui.setup = now;
+      (S.state.ui = S.state.ui || {}).setup = now;
       T.saveState();
       page.changed();
       paint();
@@ -162,11 +168,17 @@
       if (who.length === 1 && who[0] === id) return;                    // chosen already: what was adjusted stays
       keep(Object.assign({ all: false }, filled([id])));
     }
-    function swap(k, id) { var now = setup() || clean({}), list = now[k].indexOf(id) >= 0 ? now[k].filter(function (x) { return x !== id; }) : now[k].concat(id); keep(Object.assign({ all: false }, { [k]: list })); }
+    /** One answer changed. Without a card the others are open: the markets of filled(), and every topic unless it is a topic that was pressed. */
+    function swap(k, id) {
+      var now = setup(), blank = !now || now.all && !now.who.length && !now.follow.length, base = blank ? { all: false, follow: k === "follow" ? [] : ids(TOPICS), where: filled([]).where, much: 2 } : { all: false, [k]: now[k] };
+      if (k === "much") base.much = id;
+      else base[k] = base[k].indexOf(id) < 0 ? base[k].concat(id) : blank ? base[k] : base[k].filter(function (x) { return x !== id; });
+      keep(base);
+    }
     /** A thing to press that says whether it is on. Drawn once: only its state changes, so the keyboard stays where it is. */
     function toggle(attrs, kids, on, act) { var b = el("button", Object.assign({ type: "button", onclick: act }, attrs), kids); controls.push(function (now) { b.setAttribute("aria-pressed", String(!!now && !now.all && on(now))); }); return b; }
     function cards() {
-      return ["For myself", "At work"].map(function (g) {
+      return ["Investing and trading", "Research, banking and risk"].map(function (g) {
         return el("section", { role: "group", "aria-label": g }, [el("h2", null, g), el("div", { class: "pg-cards" }, CARDS.filter(function (c) { return c.group === g; }).map(function (c) {
           var also = el("button", { class: "icon-btn pg-also", type: "button", icon: "plus", title: "Add “" + c.name + "” to what you chose", "aria-label": "Also " + c.name, onclick: function () { box.querySelector(".pg-card").focus(); pick(c.id, true); } });
           controls.push(function (now) { also.hidden = !now || now.all || !now.who.length || now.who.indexOf(c.id) >= 0 || now.who.length > 1; });
@@ -238,7 +250,7 @@
       controls.push(function (now) { every.setAttribute("aria-pressed", String(!!now && now.all && !Object.keys(now.own).length)); });
       return el("div", { class: "pg-ask" }, [el("div", { class: "pg-head" }, [el("div", null, [el("h1", null, "What describes you best?"), says]), every])].concat(cards(), [
         el("h2", null, "What you follow"), chips("follow", TOPICS, "What you follow"), chips("where", REGIONS, "Markets"),
-        el("h2", null, "How much you want to see"), el("div", { class: "seg", role: "group", "aria-label": "How much you want to see" }, MUCH.map(function (m) { return toggle({ "data-much": m.id }, m.name, function (now) { return now.much === m.id; }, function () { keep({ all: false, much: m.id }); }); })),
+        el("h2", null, "How much you want to see"), el("div", { class: "seg", role: "group", "aria-label": "How much you want to see" }, MUCH.map(function (m) { return toggle({ "data-much": m.id }, m.name, function (now) { return now.much === m.id; }, function () { swap("much", m.id); }); })),
         el("div", { class: "pg-foot" }, [enter, again])]));
     }
     function arrows(e) {                                              // through the cards and the chips, like through any list
@@ -276,8 +288,7 @@
       row: function () {
         var now = setup(), n = count(now), out = [], fresh, link = function (label, act, title) { return el("button", { class: "link-btn", type: "button", title: title, onclick: act }, label); };
         if (!n.of || S.stateBroken) return out;
-        if (!now && page.worked() || offered) {                          // saved work from before there was a choice: said once, and never in the way
-          if (!now) S.state.ui.setup = clean({ all: true });          // goes along with the next thing that is saved
+        if (!now && (offered || page.worked() && !told())) {             // saved work from before there was a choice: said once, and never in the way
           offered = true;
           out.push(el("div", { class: "side-note" }, [el("span", null, "New: show only the pages you need."), link("Choose", function () { offered = false; page.show(); }), el("button", { class: "icon-btn", type: "button", icon: "close", title: "No, thanks", "aria-label": "No, thanks: keep every page", onclick: function () { offered = false; keep({ all: true }); } })]));
         }
@@ -299,6 +310,8 @@
       },
       seen: function (id, tab) { var now = setup(); if (now && !now.all && news(now).some(function (at) { return at[0] === id && at[1] === tab; })) keep({ known: now.known.concat(id + "/" + tab) }); }
     };
+    /** Was the choice offered in this browser before? From now on it was. Not in the saved state: reading a page saves nothing. */
+    function told() { try { var was = localStorage.getItem("lt.pages.offered"); localStorage.setItem("lt.pages.offered", "1"); return !!was; } catch (e) { return false; } }      // lt-allow: no storage, so it is offered again
     /** Pages that an update brought and the answers want. A page under a new name is not new. */
     function news(now) {
       if (!now.known.length || S.dashboardsShown === "earlier") return [];

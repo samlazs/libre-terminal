@@ -1264,8 +1264,7 @@ body.ai-resizing iframe, body.ai-resizing .plot, body.ai-resizing canvas { point
 .pg-card b { font-size: var(--t-title); font-weight: 600; }
 .pg-card span { color: var(--muted); }
 .pg-card:hover { background: var(--surface-2); }
-.pg-card.pg-all { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 18%, var(--surface-1)); }
-.pg-card.pg-all:hover { background: color-mix(in srgb, var(--accent) 28%, var(--surface-1)); }
+.pg-card.pg-all { border-color: var(--muted); }
 .pg-card.pg-all span { color: var(--text-2); }
 .pg-card[aria-pressed=true] b::after { content: "✓" / ""; float: right; color: var(--accent); }
 .pg-card[aria-pressed=true]:is(.pg-card) { border-color: var(--accent); background: var(--surface-3); }

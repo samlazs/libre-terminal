@@ -63,7 +63,7 @@ DASHBOARDS = [
           "Rates & Credit": P("bonds 1, economy 2", "Government yields, central bank rates and credit spreads at a glance."),
           "FX, Commodities & Crypto": P("fx 2, commodities 2, crypto 2", "Currencies, raw materials and coins at a glance."),
           "Risk & Geopolitics": P("all 2 picture, commodities 3, fx 3, politics 2", "How nervous markets are, and which political risks are rising."),
-          "News & Calendar": P("all 3 news", "The latest headlines beside today's economic releases."),
+          "News & Calendar": P("all 2 news", "The latest headlines beside today's economic releases."),
       }),
 
     # layout review 1.1: a "what's coming" view for every user, not only equities (id kept: saved state is keyed by it)

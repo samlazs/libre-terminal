@@ -173,7 +173,7 @@ test_page_place 7 7 7 browser
 test_page_return 8 8 8 browser
 test_page_stays 5 5 5 browser
 test_page_turns 9 9 9 browser
-test_pages 126 126 126 browser
+test_pages 142 142 142 browser
 test_patch_registry 33 33 33
 test_peer_ratios 19 19 19
 test_peer_selection 123 123 123
