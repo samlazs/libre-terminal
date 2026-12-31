@@ -741,7 +741,7 @@ def _sec_search(args: dict, port: int | None) -> dict:
 
 
 # ------------------------------------------------------------------ the tool list
-PRESETS = ("us_equity", "us_sectors", "us_factors", "us_industries", "megacaps", "global_indices", "global_markets", "major_etfs", "fx",
+PRESETS = ("glance", "us_equity", "us_sectors", "us_factors", "us_industries", "megacaps", "global_indices", "global_markets", "major_etfs", "fx",
            "futures", "futures_brief", "commodities", "agriculture", "energy", "defense", "shipping", "risk_monitor", "crypto",
            "fixed_income", "themes", "ai_complex", "datacenter_power", "private_markets", "banks", "us_rates", "nordics", "volatility")
 _COUNTRY = {"us": "united_states", "usa": "united_states", "ea": "euro_area", "eu": "euro_area", "de": "germany", "gb": "united_kingdom",
@@ -829,9 +829,9 @@ OUTSIDE = {
                 "offset": _OFF, "max_chars": _CHARS}, ["symbol"]),
     "market_board": ("Market board", "Last price, changes and 52-week range (delayed). Changes as fractions, but for yields (^TNX) the price is in percent and "
                      "its changes in basis points. range52: 0 (low) to 100 (high). Each price in its own currency.",
-                     {"preset": _str("Default us_equity.", enum=list(PRESETS)), "symbols": _str("Your own tickers instead: SPY,^TNX.")}, []),
+                     {"preset": _str("Default us_equity.", enum=list(PRESETS)), "symbols": _str("Or your own tickers: SPY,^TNX.")}, []),
     "global_yields": ("Government bond yields", "Yields by country and maturity in percent, each with its date. slope_2s10s and the changes (*_chg*) in basis points.",
-                      {"countries": _str("Comma-separated: US, DE, JP or germany (default all).")}, []),
+                      {"countries": _str("US,DE,JP or germany (default all).")}, []),
     "policy_path": ("Policy rate path", "The central bank rate that overnight swaps imply after each coming meeting: rate in percent, step, cum_bp, chg_* and vs_policy "
                     "in basis points, priced in percent of a 25 bp move. USD: the effective fed funds rate, not the target range.",
                     {"currency": _str("Default USD.", enum=["USD", "EUR", "GBP", "JPY", "CAD", "AUD"])}, []),
