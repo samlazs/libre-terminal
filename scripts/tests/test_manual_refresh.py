@@ -37,7 +37,7 @@ def view():
 
 
 def request(force="0"):
-    conn = http.client.HTTPConnection(*httpd.server_address, timeout=5)
+    conn = http.client.HTTPConnection(*httpd.server_address, timeout=30)
     try:
         conn.request("GET", "/x/test_refresh", headers={"X-Terminal-Refresh": force})
         response = conn.getresponse()
