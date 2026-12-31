@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+from unittest.mock import patch
 
 from _common import REAL_LOCAL, ROOT, check, done, make_tmp_dir
 
@@ -88,9 +89,14 @@ check("equity/fundamental/filings" in bd.SKIP, "equity/fundamental/filings reach
 check(bd.REQUIRED_PARAMS.get("sec/filing_viewer_app") == ["document_url"], "sec/filing_viewer_app requires document_url")
 
 # ---- full build replay: coverage accounting, unique and stable ids, renamed tabs, build without V4
-def replay(defs):
-    bd.load = lambda: defs
-    with contextlib.redirect_stdout(io.StringIO()):
+def replay(defs, *, keyless=False):
+    # Check the authored order independently of the keys saved on the developer's computer.
+    keys = set() if keyless else set(bd.KEYS.values())
+    with (
+        patch.object(bd, "load", lambda: defs),
+        patch.object(bd, "credentials", lambda: keys),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
         return bd.build()
 
 
@@ -169,15 +175,18 @@ else:
           and "index.sp500_multiples" in out["concepts"],
           "Indices > Valuation keeps x_sp500_multiples primary in V5+V4 build with legacy multpl in source picker")
     # keyless computer (V5-only default): cards that need a key sit behind the keyless ones across landing tabs and rows
-    real_creds = bd.credentials
-    bd.credentials = lambda: set()
-    try:
-        keyless = replay(defs)
-        keyless_nov4 = replay(dict(defs, v4={}))
-    finally:
-        bd.credentials = real_creds
+    keyless = replay(defs, keyless=True)
+    keyless_nov4 = replay(dict(defs, v4={}), keyless=True)
+
+    def us_rates(build):
+        return next(t["items"] for d in build["dashboards"] if d["id"] == "d:rates" for t in d["tabs"] if t["id"] == "united-states")
+
+    check(any(i["widgetId"] == "fixedincome_government_tips_yields_fred_obb" for i in us_rates(out)),
+          "the FRED TIPS table stays available with a key")
     check(bd.macro_key_provider("crude_stocks_seasonal") == "eia" and bd.macro_key_provider("crack_spreads") is None, "EIA-only curated charts need the EIA key")
     for label, build_out in (("V5+V4", keyless), ("V5-only", keyless_nov4)):
+        presets = [i["params"].get("preset") for i in us_rates(build_out) if i["widgetId"] == "x_macro"]
+        check(presets.count("real_yields") == presets.count("breakevens") == 1, f"{label}: keyless US rates pairs real yields with breakevens once")
         en = next(t for d in build_out["dashboards"] if d["id"] == "d:energy" for t in d["tabs"] if t["id"] == "overview")
         en_free = [i for i in en["items"] if not i.get("needsKey")]
         en_keyed = [i for i in en["items"] if i.get("needsKey")]
@@ -340,7 +349,10 @@ else:
           "the cards that read U.S. filings only say so: the page folds them for a listing elsewhere")
     check({"yfinance_ownership_major_yfinance_obb", "equity_ownership_share_statistics_yfinance_obb", "sec_beneficial_ownership_sec_obb", "yfinance_ownership_insider_purchases_yfinance_obb",
            "yfinance_ownership_insider_roster_yfinance_obb", "sec_pay_versus_performance_sec_obb"} <= {c["w"] for c in _own[-1]["choices"]}, "the sources' own tables are in the last card's library")
-    for _t in next(d for d in dashes if d["id"] == "d:eq-company")["tabs"]:                # no half-empty row between cards at any width
+    # No half-empty row between cards, including when the key-gated cards move down.
+    _company_tabs = (d["tabs"] for build in (out, keyless, no_v4, keyless_nov4)
+                     for d in build["dashboards"] if d["id"] == "d:eq-company")
+    for _t in (t for tabs in _company_tabs for t in tabs):
         _rows = {}
         for it in _t["items"]:
             for _y in range(it["y"], it["y"] + it["h"]):
