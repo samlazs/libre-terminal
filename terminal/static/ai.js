@@ -99,14 +99,15 @@
     var cuts = [];
     uv.ranges.forEach(function (r) {
       var a = Math.max(r[0], abs), b = Math.min(r[1], abs + str.length);
-      if (b > a) cuts.push([a - abs, b - abs]);
+      if (b > a) cuts.push([a - abs, b - abs, r[2]]);
     });
     cuts.sort(function (x, y) { return x[0] - y[0]; });
     var pos = 0;
     cuts.forEach(function (c) {
       if (c[0] < pos) return;
       emitRaw(parent, str.slice(pos, c[0]), uv);
-      parent.appendChild(flag(str.slice(c[0], c[1]), uv));
+      var part = str.slice(c[0], c[1]);
+      parent.appendChild(uv.mark ? uv.mark(c[2], part) : flag(part, uv));
       pos = c[1];
     });
     emitRaw(parent, str.slice(pos), uv);
@@ -151,6 +152,11 @@
           if (!img && m[9]) node.title = "Link not shown: not on the source allowlist";
           emitText(node, label, off, uv);
         }
+      }
+      if (node && node.tagName === "A" && node.querySelector(".ai-figure")) {
+        while (node.firstChild) parent.appendChild(node.firstChild);
+        node.textContent = " ↗";
+        node.setAttribute("aria-label", "Open source");
       }
       if (node) parent.appendChild(node);
       last = end;
@@ -257,9 +263,11 @@
    */
   function renderMarkdownSafe(text, verification, allowedUrls) {
     text = String(text == null ? "" : text);
-    var uv = unverifiedOf(text, verification);
+    var proof = verification && Array.isArray(verification.figures) && T.aiEvidence(text, verification.figures, safeUrl, copyToClipboard);
+    var uv = proof || unverifiedOf(text, verification);
     var root = document.createElement("div");
     root.className = "ai-md";
+    root.evidence = proof;
     var lines = text.split("\n"), offs = [], o = 0;
     lines.forEach(function (l) { offs.push(o); o += l.length + 1; });
     function lineAt(k) { return lines[k].replace(/\r$/, ""); }
@@ -349,7 +357,7 @@
     }
     if (uv.count > 0) {
       root.insertBefore(el("div", { class: "ai-verify-note", title: "These numbers were not found in any tool answer of this turn: check them before relying on them" },
-        uv.count + " unverified figure" + (uv.count === 1 ? "" : "s") + " flagged — not traced to tool data"), root.firstChild);
+        uv.count + " old figure flag" + (uv.count === 1 ? "" : "s") + " · No row evidence saved."), root.firstChild);
     }
     return root;
   }
@@ -555,7 +563,7 @@
           var bot = m.role === "assistant";
           return { role: m.role, text: String(m.text), context_label: m.context_label ? String(m.context_label) : "",
             tools: bot ? traceChips(m.tools) : [],
-            final: bot ? { text: String(m.text), verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
+            final: bot ? { text: String(m.text), stopped: m.outcome === "stopped", verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
               sources: Array.isArray(m.sources) ? m.sources : [] } : null,
             notices: bot && Array.isArray(m.notices) ? m.notices.map(String) : [] };
         });
@@ -856,6 +864,7 @@
   }
   /** A saved assistant message's verification ({checked, verified_n, unverified: [raw, ...]}) in the live shape. */
   function savedVerification(m) {
+    if (Array.isArray(m.evidence)) return { figures: m.evidence };
     var v = m.verification && typeof m.verification === "object" ? m.verification : null;
     var list = v && Array.isArray(v.unverified) ? v.unverified : Array.isArray(m.unverified) ? m.unverified : [];
     if (!v && !list.length) return null;
@@ -1055,12 +1064,11 @@
     return box.childNodes.length ? box : null;
   }
   function verifyPill(v) {
-    if (!v) return null;
+    if (!v) return el("span", { class: "muted small" }, "No figure evidence saved.");
     var n = Array.isArray(v.unverified) ? v.unverified.length : 0;
     var ok = typeof v.verified_n === "number" ? v.verified_n : Array.isArray(v.verified) ? v.verified.length : 0, checked = +v.checked || 0;
-    if (n) return el("span", { class: "ai-pill warn", title: "Figures not found in any tool answer of the turn" + (checked ? " (" + ok + " of " + checked + " traced)" : "") }, n + " unverified");
-    return el("span", { class: "ai-pill ok", title: (checked || ok) + " figures checked against tool answers" },
-      ok ? ok + " figure" + (ok === 1 ? "" : "s") + " traced" : checked ? "Figures traced" : "No figures");
+    return el("span", { class: "ai-pill" + (n ? " warn" : ""), title: "Old check recorded " + ok + " of " + checked + " figures" },
+      "No figure evidence saved." + (n ? " Old flags: " + n : ""));
   }
   var STARTER_PROMPTS = [
     "Summarize today's markets & yields",
@@ -1144,8 +1152,9 @@
     if (m.final) {
       var answerText = m.final.text != null ? m.final.text : m.text;
       copyText = String(answerText || "");
-      box.appendChild(renderMarkdownSafe(answerText, m.final.verification, m.final.allowed_urls));
-      foot = el("div", { class: "ai-msg-foot" }, [verifyPill(m.final.verification)]);
+      var answer = renderMarkdownSafe(answerText, m.final.verification, m.final.allowed_urls);
+      box.appendChild(answer);
+      foot = el("div", { class: "ai-msg-foot" }, [answer.evidence ? answer.evidence.summary : verifyPill(m.final.verification)]);
       var src = sourcePills(m.final.sources);
       if (src) foot.appendChild(src);
       if (m.final.links_removed) foot.appendChild(el("span", { class: "muted small" }, m.final.links_removed + " link" + (m.final.links_removed === 1 ? "" : "s") + " removed"));
@@ -1166,7 +1175,7 @@
       var acts = [];
       if (copyText) {
         var copyBtn = el("button", { class: "ai-act-btn ai-copy-btn", type: "button", title: "Copy answer" }, "Copy");
-        copyBtn.addEventListener("click", function () { copyToClipboard(copyText, copyBtn, "Answer"); });
+        copyBtn.addEventListener("click", function () { copyToClipboard(answer && answer.evidence ? answer.evidence.cited() : copyText, copyBtn, "Answer"); });
         acts.push(copyBtn);
       }
       if ((m.error || m.cancelled) && hooks && hooks.onRetry) {
@@ -1563,8 +1572,9 @@
   }
   function renderBrief(it, onRemove) {
     var node = el("div", { class: "ai-block ai-brief" });
-    node.appendChild(blockHead("Analyst Brief", it, [verifyPill(it.verification)], onRemove));
-    node.appendChild(el("div", { class: "ai-block-body" }, renderMarkdownSafe(it.markdown, it.verification, it.allowed_urls)));
+    var md = renderMarkdownSafe(it.markdown, it.verification, it.allowed_urls);
+    node.appendChild(blockHead("Analyst Brief", it, [md.evidence ? null : verifyPill(it.verification)], onRemove));
+    node.appendChild(el("div", { class: "ai-block-body" }, [md, md.evidence && md.evidence.summary]));
     return { node: node, destroy: noop };
   }
   /** A strip of 1-6 KPI tiles: label, value in its declared format, optional signed delta and caption. */

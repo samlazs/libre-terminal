@@ -13,6 +13,7 @@ test_ai_cards 23 23 23
 test_ai_datasets 173 173 173
 test_ai_engine 354 354 354
 test_ai_eval 171 171 171
+test_ai_panel 30 30 30 browser
 test_ai_security 250 250 250
 test_ai_tools 226 200 200
 test_ai_workspaces_data 43 43 43
