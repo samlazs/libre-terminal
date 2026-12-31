@@ -758,6 +758,7 @@
   function paintSidebar() {
     var box = $("dash-list"), q = $("dash-filter").value.trim().toLowerCase();
     box.textContent = "";
+    if (desks) desks.sidebar(box, q);
     function row(dash) {
       var modified = dash.source === "app" && S.state.dashboards[dash.id];
       var here = !!S.cur && S.cur.id === dash.id;
@@ -795,6 +796,7 @@
 
   // ---------- dashboards ----------
   function findDashboard(id) {
+    if (desks && desks.isId(id)) return desks.find(id);
     var t = templates().filter(function (x) { return x.id === id; })[0];
     var saved = S.state.dashboards[id];
     // Copies made only because a ticker or country was typed (older versions did that) would hide
@@ -873,6 +875,7 @@
       var named = g.value && T.selection.entity(g.paramName) && (refs[g.name] && g.paramName !== "bill_id" ? refs[g.name].id : T.idLabel(g.paramName, g.value));
       if (named && (!g.startUrl || g.paramName === "bill_id")) label += " · " + named;
     });
+    if (onDesk()) label = S.cur.name;
     S.cards.forEach(function (c) {
       if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams(), place: bare ? null : c.place && c.place() });
       else if (held && held.has(c.item.uid)) live.set(c.item.uid, held.get(c.item.uid));      // still waiting for its service
@@ -914,17 +917,18 @@
   }
   /** The dashboard or the tab of this place, as it is now. */
   function placeOf(f) {
-    var d = shipped(f.dash) || S.state.dashboards[f.dash] ? onlyShow(function () { return findDashboard(f.dash); }) : null, tab = d && d.tabs.find(function (t) { return t.id === f.tab; });
+    var d = shipped(f.dash) || S.state.dashboards[f.dash] || desks && desks.has(f.dash) ? onlyShow(function () { return findDashboard(f.dash); }) : null, tab = d && d.tabs.find(function (t) { return t.id === f.tab; });
     return { d: d, tab: tab, card: tab && f.solo ? tab.items.find(function (it) { return it.uid === f.solo; }) : tab };
   }
   /** Is this page still to come: its service or the set of dashboards is being prepared? */
   function toCome(id) {
+    if (desks && desks.isId(id)) return desks.wait(id);
     return String(id).indexOf("app:") === 0 ? S.backends.some(function (b) { return b.url && !b.up; }) : String(id).indexOf("d:") === 0 && S.dashboardsShown !== "built";
   }
   /** Say what is not there, in the place of the page. o: {title, text, dash, tab, unknown, own, frame, address}. */
   function showGone(o) {
     var id = o.unknown || o.frame && o.frame.dash, acts = [], d = o.dash && shipped(o.dash), tab = d && d.tabs.find(function (t) { return t.id === o.tab; });
-    if (o.waits = !!id && !shipped(id) && !S.state.dashboards[id] && toCome(id)) { o.title = "Not there yet"; o.text = "This page needs a part of the terminal that is still starting. It opens by itself."; }
+    if (o.waits = !!id && !shipped(id) && !S.state.dashboards[id] && toCome(id)) { o.title = "Not there yet"; o.text = desks && desks.isId(id) ? "The desk opens in a moment." : "This page needs a part of the terminal that is still starting. It opens by itself."; }
     else if (o.hidden) acts.push(["Put it back", function () { putBack(o.dash, o.tab); }]);
     if (d && !o.hidden) acts.push(["Open " + d.name + (tab ? " › " + tab.name : ""), function () { openDashboard(d.id, tab ? tab.id : null); }]);
     if (o.hidden) acts.push(["Open " + d.name, function () { openDashboard(d.id); }]);
@@ -972,6 +976,20 @@
     open: function (id, tab) { openDashboard(id, tab); }, show: function () { showPages(); }, worked: function () { return !untouched(); },
     changed: function () { paintSidebar(); paintTabs(); }, putBack: function (id, tab) { putBack(id, tab, true); }
   }) : null;
+  /** Pages that an answer builds (desks.js). The preview on the web has none. */
+  var desks = T.deskPages ? T.deskPages({
+    S: S, tab: curTab, show: function (item) { showItem(item); }, redraw: function (item) { routeItem(item); applyPrefs(item); replaceCard(item); }, openDashboard: function (id) { return openDashboard(id); }, beside: beside,
+    paintSidebar: function () { paintSidebar(); }, paintGroups: function () { paintGroups(); },
+    paint: function () { paintTitle(); paintSidebar(); paintTabs(); paintGroups(); paintEmpty(); checkAll(); if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange(); },
+    relayout: function () { S.grid.layout(false); checkAll(); }, offer: function (text, label, act) { T.offer(text, label, act, T.byKeyboard); }, leave: function () { S.cur = null; openDefault(); },
+    gone: function (key) { showGone({ dashless: true, title: "This desk is gone", text: "It was deleted in another window.", address: "#/desk/" + key }); },
+    again: function () {
+      var v = S.view;
+      if (!v || !v.waits || !v.frame || !desks.isId(v.frame.dash)) return;
+      if (desks.has(v.frame.dash)) routes.again(); else showGone({ frame: v.frame, title: "This desk is gone", text: "It was deleted since, or it belongs to another terminal.", address: v.address });
+    }
+  }) : null;
+  function onDesk() { return !!S.cur && S.cur.source === "desk"; }
   document.addEventListener("saved-work", function () { if (pages) pages.again(); });      // another window chose
   function onPages() { return !!S.view && S.view.kind === "pages"; }
   /** The tabs of a dashboard that are among the reader's pages, all of them when none is. */
@@ -995,7 +1013,7 @@
   /** What the terminal opens with: "last" (where the reader left off) or one page {dash, tab}. */
   T.opening = function () {
     if (T.DEMO || S.stateBroken) return null;
-    var now = S.state.ui.open, kept = plainObj(now) ? now : null, here = S.cur && { dash: S.cur.id, tab: S.tabId }, all = [{ label: "Where I left off", value: "last" }];
+    var now = S.state.ui.open, kept = plainObj(now) ? now : null, here = S.cur && !onDesk() && { dash: S.cur.id, tab: S.tabId }, all = [{ label: "Where I left off", value: "last" }];
     [kept, here].forEach(function (at) {
       var p = at && placeOf(at), v = at && JSON.stringify({ dash: at.dash, tab: at.tab });
       if (at && !all.some(function (o) { return o.value === v; })) all.push({ label: p.tab ? "Always " + p.d.name + " › " + p.tab.name : "A page that was removed since", value: v });
@@ -1015,6 +1033,7 @@
     shows: function (f) { return f.pages ? !!pages : !!placeOf(f).card; },
     show: function (f, quiet) {
       if (f.pages) return showPages(f);
+      if (desks && desks.isId(f.dash) && !desks.has(f.dash)) return showGone({ frame: f, title: "This desk is gone", text: "It was deleted since, or it belongs to another terminal.", address: f.address || T.address.write(f, shipped) });
       var go = function () { return openDashboard(f.dash, f.tab, quiet, f.groups, f, f.refs); }, p = f.asked && placeOf(f);
       if (p && !p.card) return showGone(p.tab ? { title: "You removed this card", text: "It is on " + p.d.name + " › " + p.tab.name + " as shipped, but not on yours.", dash: f.dash, tab: f.tab, address: f.address }
         : { title: "You removed this page", text: "It belongs to " + p.d.name + " as shipped, but you took it off yours.", hidden: true, dash: f.dash, tab: f.tab, address: f.address });
@@ -1030,7 +1049,7 @@
     title: function (address) {
       var d = S.cur && address !== "#/own" && shipped(S.cur.id), tab = d && d.tabs.find(function (t) { return t.id === S.tabId; }), card = tab && S.solo && tab.items.find(function (it) { return it.uid === S.solo; });
       var who = tab && T.addressHistory() && S.cur.groups.map(function (g) { return g.value && address.indexOf(g.name + "=") > 0 && T.selection.entity(g.paramName) ? T.idLabel(g.paramName, String(g.value)) : ""; }).filter(Boolean)[0];
-      if (onPages()) return document.title = "My pages · " + T.product;
+      if (onPages() || onDesk()) return document.title = (onDesk() ? S.cur.name : "My pages") + " · " + T.product;
       document.title = [who, card && T.names.item(card), tab && tab.name, d && d.name, T.product].filter(Boolean).join(" · ");
     },
     /** Where the keyboard goes on after a jump: what it was on, if that is still there, else the open tab. */
@@ -1055,7 +1074,7 @@
   /** Another dashboard or tab beside this one: Ctrl and a click, or the middle button. True when the click asked for that. */
   function beside(e, id, tabId) {
     if (!apart(e)) return false;
-    var d = onlyShow(function () { return findDashboard(id); });
+    var d = desks && desks.isId(id) ? { name: "" } : onlyShow(function () { return findDashboard(id); });
     if (d) showIn({ dash: id, tab: tabId || listed(d)[0].id, label: d.name, groups: Object.assign({}, routes.chosen(id)), live: new Map(), starts: [], scroll: 0 }, null);
     return true;
   }
@@ -1172,7 +1191,7 @@
   function paintTabs() {
     var nav = $("tabs"); nav.textContent = "";
     paintLine();
-    if (!S.cur) return;
+    if (!S.cur || onDesk()) return;
     var on = pages ? pages.tabsOf(S.cur) : S.cur.tabs, off = S.cur.tabs.filter(function (t) { return on.indexOf(t) < 0 && t.id !== S.tabId; });
     S.cur.tabs.forEach(function (t) {
       if (off.indexOf(t) >= 0) return;
@@ -1211,7 +1230,7 @@
   }
   /** Above the cards: what this page is for, and that it is not in the list. */
   function paintLine() {
-    var box = $("page-line"), tab = curTab(), says = pages && box && !S.solo && tab ? pages.line(S.cur, tab) : null;
+    var box = $("page-line"), tab = curTab(), says = box && !S.solo && tab ? desks && desks.line() || pages && pages.line(S.cur, tab) : null;
     if (!box) return;
     box.textContent = "";
     box.classList.toggle("hidden", !says);
@@ -1379,6 +1398,7 @@
     var box = $("groups"); box.textContent = "";
     routes.mark();
     var tab = curTab(); if (!tab) return;
+    if (onDesk()) return desks.bar(box);
     function used(g) { return tab.items.some(function (it) { return (it.groups || []).indexOf(g.name) >= 0; }); }
     S.cur.groups.forEach(function (g) {
       var show = used(g) || S.cur.groups.some(function (o) { return o.syncFrom === g.name && used(o); });
@@ -1710,7 +1730,9 @@
   }
   function makeCard(item, initialLive, initialPlace) {
     var b = S.byId[item.backend], def = resolveDef(item.backend, item.widgetId);
+    if (item.block && desks) return desks.block(item, remove);
     function remove() {
+      if (onDesk()) return desks.remove(item);
       var card = S.cards.find(function (c) { return c.item === item; }), head = card && card.node && card.node.querySelector(".w-title");
       desk.remove("the card " + T.quote(head && head.textContent.trim() || T.names.item(item)), item, function () {
         var tab = curTab();
@@ -1780,7 +1802,7 @@
     var dash = S.cur;
     T.loadAI().then(function (ai) {
       if (seq !== aiSeq || S.cur !== dash) return;
-      S.aiView = ai.renderSavedBlocks(box, dash.aiBlocks, dash.aiWorkspace);
+      S.aiView = T.aiBlocks.renderSavedBlocks(box, dash.aiBlocks, dash.aiWorkspace);
     }, function () { if (seq === aiSeq) { box.textContent = ""; box.appendChild(el("div", { class: "muted small" }, "The saved analyst blocks could not be shown (ai.js did not load).")); } });
   }
   /** A card whose data covers other markets than the ticker's (item.mk: U.S. filings for SAP.DE) is folded away, with one line that says so and
@@ -1819,13 +1841,13 @@
     return true;
   };
   /** Let each card decide whether it is close enough to the viewport to load. */
-  T.uncovered = checkAll;                      // the Agent Workspace opened over the page, or closed
   function checkAll() { S.cards.forEach(function (c) { c.check(); }); }
   function paintEmpty() {
     var e = $("empty"), tab = curTab();
     var isEmpty = !onPages() && (!tab || !tab.items.length || S.solo && !S.cards.length) && !hasAIBlocks();
     e.classList.toggle("hidden", !isEmpty);
-    if (!isEmpty) return;
+    e.classList.toggle("desk-empty", isEmpty && onDesk());
+    if (!isEmpty || onDesk() && desks.empty(e)) return;
     e.textContent = "";
     if (S.view) {
       e.append(el("h2", { role: "status" }, S.view.title), el("div", null, S.view.text));
@@ -1895,6 +1917,7 @@
     return true;
   };
   function moreMenu() {
+    if (onDesk()) return T.menu($("btn-more"), desks.menu());
     var d = S.cur, items = [{ label: "New dashboard…", onClick: newDashboard }];
     if (desk.last()) items.push({ label: T.stateWords.undo + desk.last(), onClick: desk.undo });
     var destination = T.research.active().id;
@@ -1979,6 +2002,7 @@
   });
   function renameDashboard() {
     var d = S.cur;
+    if (onDesk()) return desks.rename();
     if (!d || d.source !== "user") return;
     ask("Rename dashboard", d.name, "Rename").then(function (v) { if (v && S.cur !== d) return T.toast(T.stateWords.away); if (v) { S.cur.name = v; $("dash-title").textContent = v; touch(); } });
   }
@@ -2002,6 +2026,7 @@
   function addWidget(entry) {
     if (!S.cur) return;
     var tab = curTab(), d = entry.d;
+    if (onDesk()) return desks.add(d.widgetId, entry.b.id, { w: Math.min(40, (d.gridData && d.gridData.w) || 20), h: Math.min(30, (d.gridData && d.gridData.h) || 14) });
     var item = { uid: "w" + T.newStateId(), widgetId: d.widgetId, backend: entry.b.id, x: 0, y: S.grid.bottom(), w: Math.min(40, (d.gridData && d.gridData.w) || 20), h: Math.min(30, (d.gridData && d.gridData.h) || 14), params: {}, groups: [] };
     S.cur.groups.forEach(function (g) {
       if (item.groups.some(function (n) { return S.cur.groups.some(function (o) { return o.name === n && o.paramName === g.paramName; }); })) return;
@@ -2084,16 +2109,6 @@
   // read-only helpers for the Analyst Workspace (ai.js), which never reaches into this file's closures
   T.resolveDef = resolveDef;
   T.backendDown = backendDown;
-  /** A dashboard exported from a workspace: saved only when the user clicks "Save as Dashboard", then opened. */
-  T.saveExportedDashboard = function (id, dash) {
-    if (!dash || String(id).indexOf("user:") !== 0) return false;
-    if (S.state.dashboards[id]) id = "user:" + T.newStateId();
-    dash = Object.assign({}, dash, { id: id, source: "user" });
-    S.state.dashboards[id] = dash;
-    paintSidebar();
-    T.saveState();
-    return openDashboard(id);
-  };
   /** Live cards on the active tab for card-level AI chat tagging. No keys, no writes. */
   var CTX_SECRET = /key|token|secret|pass(word)?|auth|watchlist|reviewed|checkpoint|portfolio|private|notes/i;
   function cleanCtxParams(src) {
@@ -2110,7 +2125,7 @@
     return ep.indexOf("/x/") === 0 ? ep.slice(3).split("?")[0].replace(/^\/|\/$/g, "") : "";
   }
   function liveCardSpecs(withNode) {
-    return S.cards.map(function (c) {
+    return S.cards.filter(function (c) { return !c.item.block; }).map(function (c) {
       var it = c.item || {}, def = c.def || resolveDef(it.backend, it.widgetId);
       var src = c.effParams ? c.effParams() : it.params || {};
       // Research preferences and custom samples stay local. Only the Company ticker is shared.
@@ -2172,23 +2187,21 @@
   /** ai.js on demand (memoized): the drawer, workspace, saved blocks and Settings modal live there. */
   var aiLoad = null;
   T.loadAI = function () {
-    if (T.ai) return Promise.resolve(T.ai);
+    if (T.ai && T.aiBlocks) return Promise.resolve(T.ai);
     if (aiLoad) return aiLoad;
-    aiLoad = new Promise(function (resolve, reject) {
-      var s = document.createElement("script"), panel = document.createElement("script");
-      var version = T.version ? "?v=" + encodeURIComponent(T.version) : "";
-      panel.src = "/static/ai_evidence.js" + version;
-      panel.onerror = function () { aiLoad = null; panel.remove(); reject(new Error("Figure evidence could not be loaded")); };
-      s.src = "/static/ai.js" + version;
-      s.onload = function () { if (T.ai) resolve(T.ai); else { aiLoad = null; reject(new Error("ai.js loaded without T.ai")); } };
-      s.onerror = function () { aiLoad = null; s.remove(); reject(new Error("ai.js could not be loaded")); };
-      panel.onload = function () { document.head.appendChild(s); };
-      document.head.appendChild(panel);
-    });
+    var version = T.version ? "?v=" + encodeURIComponent(T.version) : "", files = ["ai_evidence.js", "ai.js", "ai_blocks.js"];
+    aiLoad = Promise.all(files.map(function (name) {               // fetched together, run in this order
+      return new Promise(function (resolve, reject) {
+        var s = document.createElement("script");
+        s.src = "/static/" + name + version; s.async = false; s.onload = resolve;
+        s.onerror = function () { s.remove(); reject(new Error(name + " could not be loaded")); };
+        document.head.appendChild(s);
+      });
+    })).then(function () { if (T.ai && T.aiBlocks) return T.ai; throw new Error("The AI part loaded incompletely"); }).catch(function (e) { aiLoad = null; throw e; });
     return aiLoad;
   };
   function withAI(fn) {
-    T.loadAI().then(fn, function () { T.toast("The Agent Workspace could not be loaded. Restart the terminal and try again."); });
+    T.loadAI().then(fn, function () { T.toast("The AI panel could not be loaded. Restart the terminal and try again."); });
   }
   T.previewInitial = function (search) {
     if (!new URLSearchParams(search).has("goto")) return T.openInitialView(search);
@@ -2384,7 +2397,7 @@
   }
 
   async function boot() {
-    S.grid = T.grid($("canvas"), $("canvas-wrap"), { away: awayCard, onChange: function () { touch(); checkAll(); } });
+    S.grid = T.grid($("canvas"), $("canvas-wrap"), { away: awayCard, onChange: function (moved) { touch(moved); checkAll(); } });
     var lazy = T.debounce(checkAll, 80);
     $("canvas-wrap").addEventListener("scroll", lazy, { passive: true });
     window.addEventListener("resize", lazy);
@@ -2410,11 +2423,8 @@
     $("btn-help").addEventListener("click", function () { openSettings("help"); });
     var tell = $("side-report"); if (tell) tell.addEventListener("click", function () { T.report(); });
     var aiBtn = $("btn-ai"), keysBtn = $("btn-keys");          // not in the static demo page
-    var wsHumanBtn = $("btn-ws-human"), wsAiBtn = $("btn-ws-ai");
     if (aiBtn) aiBtn.addEventListener("click", function () { withAI(function (ai) { ai.toggleDrawer(); }); });
     if (keysBtn) keysBtn.addEventListener("click", function () { openSettings("keys"); });
-    if (wsAiBtn) wsAiBtn.addEventListener("click", function () { withAI(function (ai) { ai.openWorkspace(); }); });
-    if (wsHumanBtn) wsHumanBtn.addEventListener("click", function () { if (T.ai) T.ai.closeWorkspace(); });
     // one table: what stands in the list (Settings › Help) is what the keys do
     T.shortcut("Anywhere", ["/", "mod+g"], "Search: companies, pages, cards, actions", function () { $("goto").focus(); $("goto").select(); });
     T.shortcut("Anywhere", "mod+k", "Add a widget", function () { openLibrary(); });
@@ -2565,6 +2575,7 @@
     safely(function () { paintSidebar(); if (!routes.begin(window.location.search)) T.previewInitial(window.location.search); pollWarmStatus(); });
     T.newerDashboards = sets.look;
     sets.look();
+    if (desks && $("btn-ai")) desks.load();
     watchReturn();
   }
   T.bootReady = boot();

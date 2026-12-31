@@ -346,7 +346,9 @@ case("150 random layouts: no overlap, in bounds, deterministic", bad == 0, bad)
 
 # 25 the export keeps only real cards and data-bound blocks
 exp = workspaces.to_user_dashboard(ws)
-case("export: 4 real cards and 4 data-bound blocks", len(exp["dashboard"]["tabs"][0]["items"]) == 4 and len(exp["dashboard"]["aiBlocks"]) == 4
+kept = exp["dashboard"]["tabs"][0]["items"]
+case("export: 4 real cards and 4 data-bound blocks", len(kept) == 8 and sum("block" in i for i in kept) == 4 and not exp["left"]
+     and [(i["x"], i["y"], i["w"], i["h"]) for i in kept] == [(i["x"], i["y"], i["w"], i["h"]) for i in ws["items"]]
      and server.validate_state({"v": 1, "dashboards": {exp["id"]: exp["dashboard"]}}) is None)
 case("state.json never written", not local_paths.STATE_FILE.exists())
 
@@ -513,7 +515,8 @@ _, r2, err = run("workspace_add_kpi_strip", tiles=[{"label": "Period", "tool_cal
 case("a text tile with format text", not err)
 run("workspace_remove_card", card_id=r2["item_id"])
 exp2 = workspaces.to_user_dashboard(workspaces.get(WS2["id"]))
-case("export carries the KPI strip as an aiBlock", any(blk["kind"] == "kpi" and blk["tiles"][0]["value"] == 395760.0 for blk in exp2["dashboard"]["aiBlocks"])
+kept2 = [i["block"] for i in exp2["dashboard"]["tabs"][0]["items"] if "block" in i]
+case("export carries the KPI strip as a card", any(blk["kind"] == "kpi" and blk["tiles"][0]["value"] == 395760.0 for blk in kept2)
      and server.validate_state({"v": 1, "dashboards": {exp2["id"]: exp2["dashboard"]}}) is None)
 
 # 32 workspace_get: exact grid slots; workspace_update_card moves any kind without overlap

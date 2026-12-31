@@ -103,7 +103,7 @@
     }
     function hideGhost() { if (ghost) { ghost.remove(); ghost = null; } }
     function all() { return items.map(function (e) { return e.item; }); }
-    function commit(moved) { compact(all(), moved); place(); if (opts.onChange) opts.onChange(); }
+    function commit(moved) { compact(all(), moved); place(); if (opts.onChange) opts.onChange(moved); }
 
     function bindDrag(entry, handle) {
       handle.addEventListener("pointerdown", function (ev) {

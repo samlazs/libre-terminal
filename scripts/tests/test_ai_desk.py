@@ -137,16 +137,16 @@ check(item(workspaces.get(wid3), "b1")["markdown"] == "Shorter." and not item(wo
 # ---- data read again, without an AI
 before = workspaces.get(wid)
 sig = desk.data_sig(item(before, "g1"))
-workspaces.store_refresh(wid, "g1", None)
+check(workspaces.store_refresh(wid, ["g1"], None)[1] == {}, "a block is read again")
 check(desk.data_sig(item(workspaces.get(wid), "g1")) == sig, "the same data keeps its word: a text beside it is not out of date")
 now.update(rows=now["rows"] + [{"year": "2026-12-31", "revenue": 999.0, "cost": 1.0}], as_of="2026-12-31")
-ws = workspaces.store_refresh(wid, "g1", None)
+ws, _ = workspaces.store_refresh(wid, ["g1"], None)
 check(item(ws, "g1")["as_of"] == "2026-12-31" and any(r["revenue"] == 999.0 for r in item(ws, "g1")["rows"]) and desk.data_sig(item(ws, "g1")) != sig, "new data is kept on the desk, with its date")
 check(next(i for i in workspaces.public(ws)["items"] if i["id"] == "g1")["sig"] != item(ws, "b1")["basis"]["g1"]["sig"], "and the text beside it was written from other data")
 check(bare(workspaces.undo(wid)).count("999.0") == 0, "undo brings back the data as it was saved")
 good, M.query = M.query, lambda *a, **k: (_ for _ in ()).throw(M.QueryError(503, "unavailable", "no"))
 still = bare(workspaces.get(wid))
-refused(lambda: workspaces.store_refresh(wid, "g1", None), "input", "a source that does not answer is said")
+check("unavailable" in workspaces.store_refresh(wid, ["g1"], None)[1]["g1"], "a source that does not answer is said")
 check(bare(workspaces.get(wid)) == still, "and the block keeps what it had")
 M.query = good
 

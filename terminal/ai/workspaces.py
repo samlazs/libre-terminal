@@ -221,11 +221,24 @@ def _step_view(steps: list):
     return {k: steps[-1].get(k) for k in ("id", "by", "turn", "added", "changed", "moved", "removed")} if steps else None
 
 
+def _can_refresh(it: dict) -> bool:
+    """Its rows are one answer of the terminal as it came, so the same question can be asked again."""
+    return bool(it.get("kind") in ("table", "chart") and (it.get("binding") or {}).get("tool")
+                and not any(it.get(k) for k in ("recipe", "join_calls", "extra_series", "ref_lines")))
+
+
+def _shown(it: dict) -> dict:
+    out = {k: v for k, v in it.items() if not k.startswith("_")}
+    if it.get("kind") not in ("brief", "card"):
+        out.update(sig=desk.data_sig(it), can_refresh=_can_refresh(it))
+    return out
+
+
 def public(ws: dict) -> dict:
     """The workspace as the page sees it: the last step instead of the history, and a short word for each block's data."""
     out = {k: v for k, v in ws.items() if k not in ("undo", "redo") and not k.startswith("_")}
-    out["items"] = [dict({k: v for k, v in it.items() if not k.startswith("_")},
-                         **({} if it.get("kind") == "brief" else {"sig": desk.data_sig(it)})) for it in ws.get("items", [])]
+    out["items"] = [_shown(it) for it in ws.get("items", [])]
+    out["writing"] = (ws.get("_open") or {}).get("turn") in _live
     out["undo_step"], out["redo_step"] = _step_view(ws.get("undo") or []), _step_view(ws.get("redo") or [])
     out["can_undo"], out["can_redo"] = bool(ws.get("undo")), bool(ws.get("redo"))
     out["cards"] = sum(1 for it in ws.get("items", []) if it.get("kind") == "card")
@@ -642,6 +655,7 @@ def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = 
                 if not isinstance(changes["params"], dict):
                     raise WorkspaceError("params must be an object.")
                 spec["params"].update(changes["params"])
+                spec["params"] = {k: v for k, v in spec["params"].items() if v is not None}
             if changes.get("title") is not None:
                 spec["title"] = changes["title"]
             new = validate_card(spec, catalog)
@@ -1527,18 +1541,35 @@ def update(ws_id: str, body: dict) -> dict:
     return ws
 
 
-def store_refresh(ws_id: str, item_id: str, port: int | None) -> dict:
-    """Read a block's data again and keep it (one step to undo). The block stays as it was when that is not possible."""
-    item = _find(get(ws_id), item_id)
-    fresh = refresh_item(item, port)
+def edit_block_text(block: dict, markdown) -> dict:
+    """The person's words in a text kept on a dashboard; the page stores the answer."""
+    block = dict(block)
+    _edit_text(block, {"markdown": markdown})
+    return block
+
+
+def store_refresh(ws_id: str, item_ids, port: int | None) -> tuple:
+    """Read blocks again and keep them, all as one step to undo. A block that cannot be read stays as it was: (desk, {id: why})."""
+    ids = [item_ids] if isinstance(item_ids, str) else list(dict.fromkeys(item_ids)) if isinstance(item_ids, list) else []
+    if not ids or len(ids) > MAX_ITEMS or not all(isinstance(i, str) for i in ids):
+        raise WorkspaceError("Send the blocks to read again.")
+    ws = get(ws_id)
+    asked, fresh, failed = {i: _find(ws, i) for i in ids}, {}, {}
+    for i, item in asked.items():
+        try:
+            fresh[i] = refresh_item(item, port)
+        except (WorkspaceError, ValueError) as e:
+            failed[i] = str(e)
 
     def fn(ws):
-        it = _find(ws, item_id)
-        if desk.data_sig(it) != desk.data_sig(item):
-            raise WorkspaceError("This block was changed meanwhile. Refresh it again.", "conflict")
-        keep_refresh(it, fresh)
-        _fit_snapshot({"items": [i for i in ws["items"] if i is not it]}, it, lambda cap: it.update(rows=_stride(fresh["rows"], cap)))
-    return _mutate(ws_id, fn, hand=True, same=(item_id,))[0]
+        for i, new in fresh.items():
+            it = next((x for x in ws["items"] if x["id"] == i), None)
+            if it is None or desk.data_sig(it) != desk.data_sig(asked[i]):
+                failed[i] = "This block was changed meanwhile. Refresh it again."
+                continue
+            keep_refresh(it, new)
+            _fit_snapshot({"items": [x for x in ws["items"] if x is not it]}, it, lambda cap, it=it, new=new: it.update(rows=_stride(new["rows"], cap)))
+    return _mutate(ws_id, fn, hand=True, same=tuple(fresh))[0] if fresh else ws, failed
 
 
 def keep_refresh(it: dict, fresh: dict) -> dict:
@@ -1559,24 +1590,36 @@ def _slug(title: str) -> str:
     return s or "workspace"
 
 
+MAX_DASHBOARD_BYTES = 256 * 1024
+_ON_PAGE = ("turn", "_auto", "_recipient")
+
+
 def to_user_dashboard(ws: dict) -> dict:
-    """{"id": "user:<slug>", "dashboard": {...}} with only the validated cards as tab items and the brief, charts,
-    tables and KPI strips (all data-bound) as aiBlocks. The page saves it through its own state save; nothing is written here."""
-    cat = widget_catalog()
-    items, blocks = [], []
-    for it in pack_layout(ws.get("items") or []):
+    """The desk as an ordinary dashboard: every block a card of its one tab, at the place it has on the desk. The page saves
+    it through its own state save; nothing is written here. left: live cards this version no longer offers. thinned:
+    blocks saved with fewer points, so that one dashboard cannot fill the saved work."""
+    cat, items, left, thinned = widget_catalog(), [], [], []
+    for it in ws.get("items") or []:
+        item = {"uid": f"ai-{it['id']}", "groups": [], **{k: it[k] for k in desk.PLACE}}
         if it.get("kind") == "card":
             try:
                 ok = validate_card({k: it.get(k) for k in ("widgetId", "backend", "params", "title", "w", "h")}, cat)
             except WorkspaceError:
+                left.append(it.get("title") or it.get("widgetId") or "a card")
                 continue
-            items.append({"uid": f"ai-{it['id']}", "widgetId": ok["widgetId"], "backend": ok["backend"], "params": ok["params"],
-                          "title": ok["title"], "x": it["x"], "y": it["y"], "w": it["w"], "h": it["h"], "groups": []})
-        elif it.get("kind") in ("brief", "chart", "table", "kpi"):
-            blocks.append({k: v for k, v in it.items() if k != "placed"})
-    slug = _slug(ws.get("title") or "")
-    did = f"user:{slug}-{str(ws.get('id', ''))[-6:]}"
-    dash = {"id": did, "name": ws.get("title") or "AI workspace", "description": "", "source": "user",
-            "tabs": [{"id": "main", "name": "Workspace", "items": items}], "groups": [], "aiBlocks": blocks,
-            "aiWorkspace": ws.get("id")}
-    return {"id": did, "dashboard": dash}
+            items.append({**item, **{k: ok[k] for k in ("widgetId", "backend", "params", "title")}})
+        else:
+            block = {k: v for k, v in _shown(it).items() if k not in _ON_PAGE and k not in desk.PLACE}
+            items.append({**item, "widgetId": "ai_block", "backend": "ai", "params": {}, "title": it.get("title"), "block": block})
+    while len(json.dumps(items)) > MAX_DASHBOARD_BYTES:
+        big = max((i["block"] for i in items if len(i.get("block", {}).get("rows") or []) > 24), key=lambda b: len(json.dumps(b["rows"])), default=None)
+        if big is None:
+            break
+        big.setdefault("points", len(big["rows"]))
+        big.update(rows=_stride(big["rows"], max(24, len(big["rows"]) // 2)), downsampled=True)
+        if big.get("title") not in thinned:
+            thinned.append(big.get("title"))
+    did = f"user:{_slug(ws.get('title') or '')}-{str(ws.get('id', ''))[-6:]}"
+    dash = {"id": did, "name": ws.get("title") or "Desk", "description": "", "source": "user", "groups": [],
+            "tabs": [{"id": "main", "name": "Main", "items": items}], "aiWorkspace": ws.get("id")}
+    return {"id": did, "dashboard": dash, "left": left, "thinned": thinned}

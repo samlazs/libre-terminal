@@ -1999,9 +1999,9 @@
       if (h && hint !== undefined) h.textContent = hint || "";
     }
     var onScreen = false, far = false;
-    /** Is something else over the whole page: the Agent Workspace, or another card that is maximized? */
+    /** Is another card over the whole page, maximized? */
     function covered() {
-      var over = document.querySelector(".ai-ws") || document.querySelector(".w.max");
+      var over = document.querySelector(".w.max");
       return !!over && over !== node && !over.contains(node);
     }
     /** Would the user see a change on this card now? */

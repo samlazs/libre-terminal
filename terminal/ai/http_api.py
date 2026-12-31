@@ -214,6 +214,11 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                 return _fail(400, "bad_request", "Send {block}.")
             fresh = workspaces.keep_refresh(dict(block), workspaces.refresh_item(block, port))
             return _ok({"block": {**fresh, "sig": workspaces.desk.data_sig(fresh)}})
+        if path == "/api/ai/block-text" and method == "POST":         # a text kept on a dashboard, changed by the person
+            block = req.get("block")
+            if not isinstance(block, dict):
+                return _fail(400, "bad_request", "Send {block, markdown}.")
+            return _ok({"block": workspaces.edit_block_text(block, req.get("markdown"))})
         m = _WS_ROUTE.match(path)
         if m:
             ws_id, action = m.group(1), m.group(2)
@@ -221,7 +226,8 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                 return _ok({"workspace": workspaces.public(workspaces.get(ws_id))})
             if action and method == "POST":
                 if action == "refresh":
-                    ws = workspaces.store_refresh(ws_id, req.get("item_id"), port)
+                    ws, failed = workspaces.store_refresh(ws_id, req.get("items"), port)
+                    return _ok({"ok": True, "workspace": workspaces.public(ws), "failed": failed})
                 elif action == "update":
                     ws = workspaces.update(ws_id, req)
                 elif action == "undo":

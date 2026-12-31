@@ -347,7 +347,8 @@ window.T.layoutWorkspace = function (page, layouts) {
   T.saveState = writer.mark;
 
   /** The user changed the layout or a widget: built-in dashboards save per-card overrides, others keep a full copy. */
-  function touch() {
+  function touch(moved) {
+    if (S.cur && S.cur.source === "desk") return T.desks.changed(moved);
     if (S.cur) {
       if (S.cur.id.indexOf("d:") === 0) {
         var tpl = S.generated.filter(function (x) { return x.id === S.cur.id; })[0];
@@ -396,7 +397,7 @@ window.T.layoutWorkspace = function (page, layouts) {
   var LAST_KEY = "terminal.last";
   function scopeLastKey(token) { LAST_KEY += "." + token.split(".")[0]; }
   function remember() {
-    if (S.previewing) return;
+    if (S.previewing || S.cur && S.cur.source === "desk") return;
     var v = S.cur ? { id: S.cur.id, tab: S.tabId } : null;
     try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch (e) { }  // lt-allow: private mode: S.lastSeen keeps it in memory
     S.lastSeen = v;
