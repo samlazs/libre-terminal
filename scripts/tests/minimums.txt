@@ -16,6 +16,7 @@ test_ai_cards 23 23 23
 test_ai_citations 146 146 146
 test_ai_context 11 11 11
 test_ai_datasets 173 173 173
+test_ai_desk 49 49 49
 test_ai_dispatch 29 29 29
 test_ai_engine 354 354 354
 test_ai_eval 171 171 171
@@ -100,6 +101,7 @@ test_day_close 94 94 94
 test_deals_activism 29 29 29
 test_degraded 31 31 31
 test_demo 132 132 132 browser static desktop mobile
+test_desk_pages 25 25 25 browser
 test_earnings 183 183 183
 test_earnings_calendar 93 93 93
 test_ecb_series 24 24 24

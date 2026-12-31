@@ -509,7 +509,7 @@
     var out = (ws.chat || []).filter(function (m) { return m && (m.role === "user" && m.text || m.role === "assistant" && (m.text || m.outcome)); }).map(function (m) {
       var bot = m.role === "assistant", bare = bot && !m.text;
       return { role: m.role, text: String(m.text || ""), context_label: [m.context_label, m.about && "About: " + m.about].filter(Boolean).join(" · "), tools: bot ? traceChips(m.tools) : [], changes: m.changes || null,
-        error: bare && m.outcome === "failed" ? String(m.error || "The AI could not answer.") : "", cancelled: bare && m.outcome === "cancelled",
+        error: bare && m.outcome === "failed" ? String(m.error || "The AI could not answer.") : "", cancelled: bare && m.outcome === "cancelled", lost: bare && m.outcome === "lost",
         final: bot && !bare ? { text: String(m.text), stopped: m.stopped || m.outcome === "stopped", denied_count: m.denied_count, verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
           sources: Array.isArray(m.sources) ? m.sources : [] } : null,
         notices: bot && Array.isArray(m.notices) ? m.notices.map(String) : [] };
@@ -555,10 +555,11 @@
   }
   /** An existing draft with nothing sent or typed yet, to reuse for "New desk". */
   function emptyDraft() { return Object.keys(A.drafts).filter(function (k) { return !draftHasContent(k); })[0] || null; }
-  /** On open: the last desk only when none is in view. */
+  /** On open, when none is in view: the conversation that was changed last, as before; "+" starts another. */
   function autoSelect() {
     if (activeKey()) return Promise.resolve(null);
-    return activate(null);
+    var last = T.desks.list().slice().sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); })[0];
+    return activate(last ? last.id : null);
   }
   function forgetDesk(key) {
     reviews.delete(key);
@@ -701,6 +702,7 @@
     return t;
   }
   function isCardTagged(uid) {
+    if (T.desks.on()) { var aim = targetFor(T.desks.key()); return !!aim && aim.uid === uid; }
     return A.ctxMode === "cards" && A.ctxCards.indexOf(uid) >= 0;
   }
   function toggleCardContext(uid) {
@@ -724,7 +726,8 @@
     if (A.target && A.target.key !== desk) A.target = null;
     if (desk && !A.drawer && !A.hold && window.innerWidth >= 1200 && lsGet(CLOSED_KEY) !== "1" && (!isDraftKey(desk) || msgsFor(desk).length)) { A.hold = true; setTimeout(function () { A.hold = false; if (T.desks.key() === desk) openDrawer(true); }, 0); }
     syncCardClasses(info);
-    if (A.drawer && A.drawer.paintCtx) A.drawer.paintCtx();
+    if (A.drawer && A.drawer.on !== desk) { A.drawer.on = desk; A.drawer.panel.paint(); }       // on a desk it shows other things than beside a dashboard
+    else if (A.drawer) A.drawer.paintCtx();
   }
   function cardParamHint(params) {
     if (!params || typeof params !== "object") return "";
@@ -1203,7 +1206,7 @@
   /** While a turn runs: a pulsing dot and what the agent is doing right now. */
   function liveStatus(m) {
     var active = m.tools.filter(function (t) { return t.status === "running" || t.status === "pending"; }).pop();
-    var label = m.stopping ? "Stopping…" : m.elsewhere ? "An answer is being written in another window" : active ? toolLine(active) : m.text ? "Writing…" : m.tools.length ? "Reading tool answers…" : "Working…";
+    var label = m.stopping ? "Stopping…" : m.elsewhere ? "An answer is still being written" : active ? toolLine(active) : m.text ? "Writing…" : m.tools.length ? "Reading tool answers…" : "Working…";
     return el("div", { class: "ai-live-status" }, [el("i", { class: "ai-stream-dot" }), el("span", { class: "ai-live-label" }, label)]);
   }
   function toolChips(m) {

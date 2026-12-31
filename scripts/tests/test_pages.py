@@ -84,7 +84,7 @@ def setup():
 
 def side(p=page):
     """The dashboards in the list on the left."""
-    return p.js("[...document.querySelectorAll('#dash-list .dash-item .nm')].map(n => n.textContent)")
+    return p.js("[...document.querySelectorAll('#dash-list .dash-item:not(.desk-item, .desk-first) .nm')].map(n => n.textContent)")
 
 
 def tabs(p=page):
@@ -253,7 +253,7 @@ try:
     page.until("!!T.S.cur", "in with everything")
     check(len(side()) == 28 and setup()["all"] is True and page.js("T.S.cur.id") == "d:markets", "Show everything opens the terminal with every page")
     begin()
-    page.click("#dash-list .dash-item")
+    page.click("#dash-list .dash-item:not(.desk-item, .desk-first)")
     page.until("!!T.S.cur", "a dashboard from the list")
     check(len(side()) == 28 and setup()["all"] is True, "who goes past the question has everything")
     page.js("T.openPages(); 1")

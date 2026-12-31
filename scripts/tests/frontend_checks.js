@@ -5411,7 +5411,7 @@ window.__fcPromise = (async function (T) {
       ok(asked.length === n + 1, "the hourly refresh does not cut into a load the user waits for");
       window.fetch = slow; free();
       ok(await until(function () { return /Bye/.test(card.node.textContent); }), "which ends as usual");
-      var plain = ctx.setPref;                         // in the Agent Workspace a preference draws the card again at once
+      var plain = ctx.setPref;                         // beside a desk a preference draws the card again at once
       ctx.setPref = function (item, k, v) { plain(item, k, v); card.rerender(); };
       report.value = "2026-04-30"; answer = archive; card.refresh(true);
       ok(await until(function () { return it.call === null; }) && card.node.querySelectorAll(".tr").length === 1, "one reader in the card");
@@ -5494,13 +5494,12 @@ window.__fcPromise = (async function (T) {
     } finally { window.fetch = saved; T.closePop(); card.destroy(); stage.remove(); }
   })();
 
-  // ---- Agent Workspace: lazy ai.js, DOM-only markdown, drawer and 3-pane workspace that never edit the layout,
-  // Save as Dashboard as the one explicit save, Settings with masked keys. Every /api/ai and /api/keys call is answered here.
+  // ---- AI: lazy ai.js, DOM-only markdown, the panel and desks that never edit the saved layout,
+  // Save as dashboard as the one explicit save, Settings with masked keys. Every /api/ai and /api/keys call is answered here.
   await (async function () {
     ok(!T.ai && !document.querySelector('script[src*="/static/ai.js"]'), "cold start: ai.js is not loaded and has no script tag");
     var aiBtn = document.getElementById("btn-ai"), keysBtn = document.getElementById("btn-keys");
-    var wsHumanBtn = document.getElementById("btn-ws-human"), wsAiBtn = document.getElementById("btn-ws-ai");
-    ok(aiBtn && keysBtn && wsHumanBtn && wsAiBtn && wsAiBtn.textContent === "Agent Workspace" && aiBtn.getAttribute("aria-expanded") === "false" && typeof T.loadAI === "function" && typeof T.getScreenContext === "function" && typeof T.getContextTargets === "function", "top bar: Human/Agent Workspace switcher, AI Chat and Keys buttons, lazy loader");
+    ok(aiBtn && keysBtn && T.desks && aiBtn.getAttribute("aria-expanded") === "false" && typeof T.loadAI === "function" && typeof T.getScreenContext === "function" && typeof T.getContextTargets === "function", "top bar: AI Chat and Keys buttons, lazy loader; desks are part of the page");
     function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 0); }); }
     async function until(fn, ms) { for (var w = 0; w < (ms || 2000) / 20; w++) { if (fn()) return true; await tick(20); } return !!fn(); }
     var origFetch = window.fetch, calls = [], posts = {}, statePuts = 0, keepCur = T.S.cur && T.S.cur.id, keepTab = T.S.tabId, keepConfirm = T.confirm;
@@ -5531,7 +5530,7 @@ window.__fcPromise = (async function (T) {
           { id: "haiku", name: "Haiku 9", hint: "", efforts: [], "default": false }] },
       { id: "tool-b", label: "Tool B", available: false, state: "signed_out", version: "0.180.0", where: "the copy inside the desktop app", command: "tool-b", note: "", models: [],
         next: { text: "Sign in with your own account.", command: "tool-b login", action: "signin" } }];
-    var EXPORT_ID = "user:apple-check-ab12";
+    var EXPORT_ID = "user:apple-check-ab12", SAVED_ID = null;
     var finalText = "Revenue rose to $416.2B, margin 99.9%. See [docs](https://evil.example/q).";
     var fAt = finalText.indexOf("99.9%");
     var chatTurn = 0, holdConfig = null;
@@ -5590,8 +5589,9 @@ window.__fcPromise = (async function (T) {
         return json({ ok: true, workspace: wsCopy() });
       }
       if (su === "/api/ai/workspaces/ws1/to_dashboard") return json({ ok: true, id: EXPORT_ID, dashboard: { id: EXPORT_ID, name: "Apple check", description: "", source: "user",
-        tabs: [{ id: "main", name: "Workspace", items: [{ uid: "ai-c1", widgetId: "x_snapshot", backend: "x", params: { symbol: "AAPL" }, title: "Snapshot", x: 0, y: 0, w: 20, h: 12, groups: [] }] }],
-        groups: [], aiBlocks: [brief, chart, table], aiWorkspace: "ws1" } });
+        tabs: [{ id: "main", name: "Workspace", items: [{ uid: "ai-c1", widgetId: "x_snapshot", backend: "x", params: { symbol: "AAPL" }, title: "Snapshot", x: 0, y: 0, w: 20, h: 12, groups: [] }]
+          .concat([brief, chart].map(function (b) { return { uid: "ai-" + b.id, widgetId: "ai_block", backend: "ai", title: b.title || "Summary", params: {}, groups: [], block: b, x: b.x, y: b.y + 12, w: b.w, h: b.h }; })) }],
+        groups: [], aiWorkspace: "ws1" }, left: [], thinned: [] });
       if (su === "/api/ai/workspaces/ws-dcf1") return json({ workspace: { id: "ws-dcf1", v: 1, title: "AAPL DCF", created: 3, updated: 4, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
       if (su === "/api/ai/workspaces/ws-dcf2") return json({ workspace: { id: "ws-dcf2", v: 1, title: "MSFT DCF", created: 5, updated: 6, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
       if (su === "/api/ai/context-preview") return json({ preview_id: "projected", destination: { provider: "local:ollama" },
@@ -5640,7 +5640,7 @@ window.__fcPromise = (async function (T) {
       ok(document.querySelectorAll('script[src*="/static/ai.js"]').length === 1 && aiBtn.getAttribute("aria-expanded") === "true", "one script tag after the click; button marked open");
       var drawer = document.getElementById("ai-drawer");
       ok(drawer.parentElement === document.getElementById("app") && !!drawer.querySelector(".ai-grip-dock"), "drawer: mounted inside #app (push layout, not overlay) with resize grip");
-      ok(await until(function () { return /4 items · 1 \/ 8 live cards/.test(drawer.querySelector(".ai-preview").textContent); }), "drawer: workspace preview counts items and live cards");
+      ok(await until(function () { return /Open the desk \(4\)/.test(drawer.querySelector(".ai-preview").textContent); }), "drawer: a way to the desk it writes to, with its number of blocks");
 
       // DOM-only markdown: hostile input stays text, links only on the allowlist, unverified figures flagged
       var hostile = "<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n[x](javascript:alert(1))\n![exfil](https://evil.example/a.png)\n[link](https://evil.example/q)\n"
@@ -5658,10 +5658,11 @@ window.__fcPromise = (async function (T) {
       var evs = [], sp = T.ai._test.sseParser(function (n, d) { evs.push(n + "=" + d); });
       sp.push("event: a\nda"); sp.push("ta: {\"x\":1}\n\n: ping\n\nevent: b\r"); sp.push("\ndata: 1\r\ndata: 2\r\n\r\n"); sp.end();
       ok(evs.join("|") === "a={\"x\":1}|b=1\n2", "SSE parser: split chunks, CRLF, comments and multi-line data");
-      T.ai._test.state().ws = { id: "ws-reload", chat: [
+      function kept(w) { T.desks.take(Object.assign({ rev: 1, title: "Kept", updated: 1 }, w), false, true); }
+      kept({ id: "ws-reload", chat: [
         { role: "user", text: "Check revenue", context_label: "Card: Financials" },
         { role: "assistant", text: "Revenue was $999bn.", unverified: ["$999bn"] }
-      ], items: [] };
+      ], items: [] });
       T.ai._test.state().wsId = "ws-reload"; delete T.ai._test.state().chats["ws-reload"];
       T.ai._test.state().panels.forEach(function (p) { p.paintChat(); });
       ok(drawer.querySelector(".ai-msg.bot .ai-unverified") && drawer.querySelector(".ai-msg.bot .ai-unverified").textContent === "$999bn",
@@ -5755,12 +5756,12 @@ window.__fcPromise = (async function (T) {
         ok(T.ai._test.messageNode({ role: "assistant", text: "x", tools: [], final: { text: "x", verification: { checked: 3, verified_n: 3, unverified: [] } } }).querySelector(".ai-pill").title === "Old check recorded 3 of 3 figures",
           "verification pill counts verified_n");
         // a saved chat: tools, sources, allowed_urls and verification ({checked, verified_n, unverified: [raw]}) come back
-        A0.ws = { id: "ws-hyd", chat: [
+        kept({ id: "ws-hyd", chat: [
           { role: "user", text: "Margins?" },
           { role: "assistant", text: "Gross margin was 46.2% and revenue $1.0B per https://www.sec.gov/a.", tools: [{ id: "t9", name: "mcp__libre-terminal__company_financials", detail: "AAPL · income", ms: 900, error: false },
             { id: "t10", name: "calc", detail: "2 calcs", ms: 300, error: true }], sources: [{ name: "SEC", detail: "10-K" }], allowed_urls: ["https://www.sec.gov/a"],
             unverified: ["$1.0B"], verification: { checked: 3, verified_n: 2, unverified: ["$1.0B"] } }
-        ], items: [] };
+        ], items: [] });
         A0.wsId = "ws-hyd"; delete A0.chats["ws-hyd"];
         A0.panels.forEach(function (p) { p.paintChat(); });
         var hyd = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
@@ -5774,7 +5775,7 @@ window.__fcPromise = (async function (T) {
       delete T.ai._test.state().chats["ws-hyd"]; delete T.ai._test.state().chats["ws-reload"];
 
       // canvas blocks: KPI strip, formatted and sortable table, upgraded charts (renderItem and saved blocks)
-      var F = T.ai._test.fmtValue;
+      var F = T.aiBlocks._test.fmtValue;
       ok(F(3440, "bn_usd") === "$3,440.0B" && F(391035, "mn_usd") === "$391,035M" && F(391035000000, "usd_compact") === "$391.0B" && F(3.44e12, "usd_compact") === "$3.44T"
         && F(450.2e6, "usd_compact") === "$450.2M" && F(12400, "usd_compact") === "$12.4K" && F(-1234.5, "usd") === "-$1,234.50" && F(15.3, "percent") === "15.3%"
         && F(0.153, "fraction_pct") === "15.3%" && F(-25, "bp") === "-25 bp" && F(24.5, "multiple") === "24.5x" && F(5.2, "delta_pct") === "+5.2%" && F(-25, "delta_bp") === "-25 bp"
@@ -5785,23 +5786,23 @@ window.__fcPromise = (async function (T) {
         { label: "Gross margin", value: 0.25, format: "fraction_pct", delta: -0.012, delta_format: "delta_fraction_pct" },
         { label: "Dividend", value: null, note: "Not reported in the bound answer." }],
         sources: [{ name: "SEC" }], as_of: "2025-09-27", x: 0, y: 0, w: 40, h: 4 };
-      var kr = T.ai._test.renderItem(KPI, null, null);
+      var kr = T.aiBlocks._test.bodyOf(KPI);
       var kvals = [].map.call(kr.node.querySelectorAll(".ai-kpi-value"), function (e) { return e.textContent; }).join("|");
-      ok(kr.node.classList.contains("ai-kpi") && kvals === "$3,440.0B|$391.0B|25.0%|—" && kr.node.querySelector(".ai-kpi-delta.pos").textContent === "+5.2%"
-        && kr.node.querySelector(".ai-kpi-delta.neg").textContent === "-1.2%" && /FY2024/.test(kr.node.textContent) && /Not reported/.test(kr.node.textContent)
-        && /Source: SEC · as of 2025-09-27/.test(kr.node.querySelector(".ai-foot").textContent), "kpi strip: declared formats, signed colored deltas, missing value as —, source footer");
+      ok(kr.node.classList.contains("ai-kpi-strip") && kvals === "$3,440.0B|$391.0B|25.0%|—" && kr.node.querySelector(".ai-kpi-delta.pos").textContent === "+5.2%"
+        && kr.node.querySelector(".ai-kpi-delta.neg").textContent === "-1.2%" && /FY2024/.test(kr.node.textContent) && /Not reported/.test(kr.node.textContent),
+        "kpi strip: declared formats, signed colored deltas, missing value as —");
       var KCUR = { id: "k2", kind: "kpi", title: "Mixed", currency: "USD", tiles: [
         { label: "SAP price", value: 12.5, format: "currency", currency: "EUR", delta: 1.5, delta_format: "currency", delta_currency: "GBP" },
         { label: "Siemens price", value: 3, format: "currency", currency: "EUR", delta: -2, delta_format: "currency" },
         { label: "Fallback", value: 7, format: "currency", delta: 1, delta_format: "currency" }], sources: [], x: 0, y: 0, w: 40, h: 4 };
-      var kcr = T.ai._test.renderItem(KCUR, null, null);
+      var kcr = T.aiBlocks._test.bodyOf(KCUR);
       var kcv = [].map.call(kcr.node.querySelectorAll(".ai-kpi-value"), function (e) { return e.textContent; }).join("|");
       var kcd = [].map.call(kcr.node.querySelectorAll(".ai-kpi-delta"), function (e) { return e.textContent; }).join("|");
       ok(kcv === "€12.50|€3.00|$7.00" && kcd === "+£1.50|-€2.00|+$1.00", "kpi strip: per-tile currency and delta_currency win over the strip currency (" + kcv + " / " + kcd + ")");
       var TB = { id: "t2", kind: "table", title: "Peers", columns: ["ticker", "pe", "chg"], column_labels: { pe: "P/E" }, column_formats: { pe: "multiple", chg: "delta_pct" },
         rows: [{ ticker: "MSFT", pe: 35.1, chg: 1.2 }, { ticker: "AAPL", pe: 31.5, chg: -0.8 }, { ticker: "GOOGL", pe: 22.4, chg: 0.5 }, { ticker: "Peer median", pe: 31.5, chg: 0.5, _pin: true }],
         sort_by: "pe", sort_dir: "desc", sources: [{ name: "SEC" }], as_of: "2025-09-27" };
-      var trr = T.ai._test.renderItem(TB, null, null), tths = trr.node.querySelectorAll("th");
+      var trr = T.aiBlocks._test.bodyOf(TB), tths = trr.node.querySelectorAll("th");
       function firstCol() { return [].map.call(trr.node.querySelectorAll("tbody tr"), function (r) { return r.firstChild.textContent; }).join(","); }
       ok(tths.length === 3 && tths[1].querySelector(".ai-th-label").textContent === "P/E" && tths[1].classList.contains("sorted") && /▼/.test(tths[1].textContent)
         && trr.node.querySelector("tbody td:nth-child(2)").textContent === "35.1x" && trr.node.querySelector("td.pos").textContent === "+1.2%" && trr.node.querySelector("td.neg").textContent === "-0.8%"
@@ -5810,7 +5811,7 @@ window.__fcPromise = (async function (T) {
       ok(firstCol() === "GOOGL,AAPL,MSFT,Peer median" && /▲/.test(tths[1].textContent), "table: a header click sorts; the pinned peer row stays last");
       tths[0].click();
       ok(firstCol() === "AAPL,GOOGL,MSFT,Peer median" && !/[▲▼]/.test(tths[1].textContent), "table: text column sort keeps the pinned row at the bottom");
-      var CS = T.ai._test.chartSpec;
+      var CS = T.aiBlocks._test.chartSpec;
       var combo = CS({ kind: "chart", chart_type: "combo", x_field: "year", y_fields: ["revenue"], y2_fields: ["margin"],
         rows: [{ year: "2023", revenue: 383, margin: 0.44 }, { year: "2024", revenue: 391, margin: 0.46 }], y_format: "bn_usd", y2_format: "fraction_pct", y_label: "Revenue <i>", y2_label: "Margin",
         extra_series: [{ label: "Peer <b>avg</b>", axis: "y2", series_type: "line", points: [["2023", 0.4], ["2024", 0.41]] }],
@@ -5828,11 +5829,22 @@ window.__fcPromise = (async function (T) {
       var scat = CS({ chart_type: "scatter", x_field: "pe", y_fields: ["growth"], label_field: "ticker", size_field: "cap", rows: [{ pe: 30, growth: 5, ticker: "AAPL", cap: 3400 }, { pe: 25, growth: 9, ticker: "<b>X</b>", cap: 100 }] });
       ok(scat.data[0].mode === "markers+text" && scat.data[0].text.join() === "AAPL,bX/b" && Array.isArray(scat.data[0].marker.size) && scat.data[0].marker.size[0] > scat.data[0].marker.size[1] && scat.layout.hovermode === "closest",
         "chart: scatter with point labels and bubble sizes");
+      var fiscal = CS({ chart_type: "bar", x_field: "d", y_fields: ["v"], rows: [{ d: "2023-12-30", v: 1 }, { d: "2024-12-28", v: 2 }] }).layout.xaxis;
+      ok(fiscal.ticktext.join() === "Dec 2023,Dec 2024" && fiscal.tickvals.join() === "2023-12-30,2024-12-28", "chart: bars of periods are named by the month the period ends in");
+      ok(!CS({ chart_type: "line", x_field: "d", y_fields: ["v"], rows: [{ d: "2023-12-30", v: 1 }, { d: "2024-12-28", v: 2 }] }).layout.xaxis.tickvals
+        && !CS({ chart_type: "bar", x_field: "d", y_fields: ["v"], rows: [{ d: "2024-12-27", v: 1 }, { d: "2024-12-28", v: 2 }] }).layout.xaxis.tickvals, "chart: lines and bars of days keep the usual axis");
+      // a text says which of the blocks it was written from show something else now
+      var sText = { uid: "ai-b9", block: { kind: "brief", basis: { g9: { sig: "a", title: "Sales" }, c9: { params: { symbol: "AAPL", n: 5 }, title: "Snapshot" } } } }, sChart = { uid: "ai-g9", block: { kind: "chart", sig: "a" } },
+        sCard = { uid: "ai-c9", widgetId: "x_snapshot", backend: "x", params: { n: "5", symbol: "AAPL", extra: "" }, groups: [] };
+      ok(!T.deskStale(sText, [sText, sChart, sCard]).length, "basis: the same figures and settings, written another way, are not a change");
+      sChart.block.sig = "b"; ok(T.deskStale(sText, [sText, sChart, sCard]).map(function (x) { return x.title + x.gone; }).join() === "Salesfalse", "basis: a chart with other data is named");
+      sCard.params.symbol = "MSFT"; ok(T.deskStale(sText, [sText, sCard]).map(function (x) { return x.title + x.gone; }).join() === "Salestrue,Snapshotfalse", "basis: a removed chart and a card on another company are named");
+      ok(!T.deskStale({ uid: "ai-b1", block: { kind: "brief" } }, []).length, "basis: a text of 1.9 claims nothing");
       var sbox = document.createElement("div");
-      var sview = T.ai.renderSavedBlocks(sbox, [KPI, TB, chart], null);
-      ok(sbox.querySelector(".ai-grid.saved .ai-kpi .ai-kpi-value").textContent === "$3,440.0B" && sbox.querySelector(".ai-table th.sorted") && sbox.querySelector(".ai-chart"), "saved blocks: KPI strip, table and chart render from a saved dashboard");
+      var sview = T.aiBlocks.renderSavedBlocks(sbox, [KPI, TB, chart], null);
+      ok(sbox.querySelector(".ai-grid.saved .ai-kpi .ai-kpi-value").textContent === "$3,440.0B" && sbox.querySelector(".ai-table th.sorted") && sbox.querySelector(".ai-chart") && /Source: SEC · as of 2025-09-27/.test(sbox.querySelector(".ai-kpi .ai-foot").textContent), "saved blocks: KPI strip, table and chart render from a saved dashboard");
       sview.destroy();
-      await T.ai.openWorkspace("ws1").then(function () { T.ai.closeWorkspace(); });
+      T.ai._test.state().wsId = "ws1"; T.ai._test.state().panels.forEach(function (p) { p.paint(); });
 
       // card-level context tagging: default off, card-header tag button, direct card click in pick mode, structured context payload
       ok(document.body.classList.contains("ai-drawer-open"), "drawer open sets body.ai-drawer-open");
@@ -5863,7 +5875,7 @@ window.__fcPromise = (async function (T) {
       drawer.querySelector(".ai-compose .btn.primary").click();
       ok(await until(function () { return document.querySelector(".ai-share .primary"); }) && !posts["/api/ai/chat"], "first send waits for review");
       document.querySelector(".ai-share .primary").click();
-      ok(await until(function () { return !T.ai._test.state().turn && /5 items/.test(drawer.querySelector(".ai-preview").textContent); }, 4000), "chat: the turn completes and the workspace update arrives live");
+      ok(await until(function () { return !T.ai._test.state().turn && /Open the desk \(5\)/.test(drawer.querySelector(".ai-preview").textContent); }, 4000), "chat: the turn completes and the desk's new block arrives live");
       var sent = JSON.parse(posts["/api/ai/chat"] || "{}");
       ok(sent.preview_id === "projected" && sent.workspace_id === "ws1" && sent.message === "How is Apple doing?" && sent.context && sent.context.mode === "cards" && sent.context.cards.length === 1 && sent.context.cards[0].uid === firstCard.uid,
         "chat: sends clean message and structured card context separately");
@@ -5888,71 +5900,61 @@ window.__fcPromise = (async function (T) {
         "ACP + bridge 4-event sequence produces exactly 1 done chip (no duplicate)");
       ok(bot2 && /“old” is not available any more/.test((bot2.querySelector(".ai-model-note") || {}).textContent || ""), "a model that was replaced is said above the answer");
 
-      // full workspace: four item kinds, real card mounted in isolation
-      await T.ai.openWorkspace("ws1");
-      var wsNode = document.getElementById("ai-ws");
-      ok(await until(function () { return wsNode && wsNode.querySelectorAll(".ai-grid .ai-block").length === 5; }), "workspace: every item rendered on the grid");
-      ok(wsNode.querySelector(".ai-brief .ai-unverified") && wsNode.querySelector(".ai-brief a[href='https://www.sec.gov/edgar']"), "workspace: brief with unverified figure and allowlisted source link");
-      ok(wsNode.querySelector(".ai-card .w .w-title") && T.resolveDef("x", "x_snapshot"), "workspace: the live card mounts the real terminal widget");
-      ok(wsNode.querySelector(".ai-table td.num.neg") && /Source: SEC · as of 2025-09-27 · USD/.test(wsNode.querySelector(".ai-table .ai-foot").textContent), "workspace: table with right-aligned numbers and a source footer");
-      var plot = wsNode.querySelector(".ai-chart .ai-plot");
-      ok(plot && (!window.Plotly || (plot.data && plot.data[0].type === "bar")) && wsNode.querySelector(".ai-chart .ai-block-title").textContent === "Revenue <b>bold</b>", "workspace: data-bound bar chart; title as text");
-      ok(/5 \/ 16 items · 1 \/ 8 live cards/.test(wsNode.querySelector(".ai-count").textContent), "workspace: item and live-card counter");
-      var tableX = wsNode.querySelector(".ai-table .ai-block-head .icon-btn");
-      tableX.click();
-      ok(await until(function () { return !wsNode.querySelector(".ai-table"); }), "workspace: removing an item goes through the workspace update");
-      ok(JSON.parse(posts["/api/ai/workspaces/ws1/update"]).remove[0] === "t1", "workspace: remove sends the item id");
-      ok(!wsNode.querySelector(".ai-ws-bar select"), "Agent Workspace: top bar has no duplicate dropdown next to title");
-      ok([].some.call(wsNode.querySelectorAll(".ai-ws-bar .ws-tab.on"), function (b) { return b.textContent === "Agent Workspace"; }), "Agent Workspace: active mode tab is labelled Agent Workspace");
-      ok(wsNode.querySelector(".ai-ws-main.mode-split") && wsNode.querySelector(".ai-sb .ai-desk[data-key='ws1']"), "Agent Workspace: 3-pane split mode with Open desk in sidebar");
-      var wsTitle = wsNode.querySelector(".ai-ws-title");
-      wsTitle.value = "AAPL Valuation";
-      wsTitle.dispatchEvent(new Event("change", { bubbles: true }));
-      ok(await until(function () { return posts["/api/ai/workspaces/ws1/update"] && JSON.parse(posts["/api/ai/workspaces/ws1/update"]).title === "AAPL Valuation"; }), "Agent Workspace: inline title edit saves via update");
-      // Settle & Reopen flow + localStorage persistence
-      wsNode.querySelector(".ai-settle-btn").click();
-      ok(await until(function () { return T.ai._test.state().settled.indexOf("ws1") >= 0 && !T.ai._test.state().wsId && !!wsNode.querySelector(".ai-ws-main.mode-empty"); }), "Agent Workspace: Settle moves active desk to Settled and opens a fresh empty desk");
-      ok(wsNode.querySelectorAll(".ai-starter").length === 1 && wsNode.querySelector(".ai-ws-canvas").classList.contains("hidden"), "Agent Workspace: empty desk shows one centered landing starter (no duplicate canvas starter)");
-      wsNode.querySelector(".ai-sb-sec.settled .ai-sb-sec-head.toggle").click();
-      ok(!!wsNode.querySelector(".ai-sb-sec.settled .ai-desk[data-key='ws1']"), "Agent Workspace: Settled section expands to list settled desks");
-      wsNode.querySelector(".ai-sb-sec.settled .ai-desk[data-key='ws1'] .ai-desk-act").click();
-      ok(T.ai._test.state().settled.indexOf("ws1") < 0 && !!wsNode.querySelector(".ai-sb-sec.open .ai-desk[data-key='ws1']"), "Agent Workspace: Reopen moves desk back to Open");
-      // Concurrent drafts + background SSE isolation + 429 draft retention
-      wsNode.querySelector(".ai-sb-new").click();
+      // the desk as a page of the terminal: four kinds of block, the live card is the real one
+      var away = [T.S.cur.id, T.S.tabId], main = document.getElementById("canvas");
+      function blockNode(uid) { var c = T.S.cards.find(function (x) { return x.item.uid === uid; }); return c && c.node; }
+      function head(words) { return [].filter.call(document.querySelectorAll("#topbar button"), function (b) { return b.textContent === words || b.getAttribute("aria-label") === words; })[0]; }
+      await T.desks.open("ws1");
+      ok(await until(function () { return T.S.cards.length === 5 && blockNode("ai-b1").querySelector(".ai-md") && blockNode("ai-g1").querySelector(".ai-plot"); }), "desk: every block is a card of the page");
+      ok(blockNode("ai-b1").querySelector(".ai-unverified") && blockNode("ai-b1").querySelector("a[href='https://www.sec.gov/edgar']"), "desk: a text with its unverified figure and allowlisted source link");
+      ok(blockNode("ai-c1").querySelector(".w-title") && T.resolveDef("x", "x_snapshot"), "desk: a live card is the terminal's own card");
+      ok(blockNode("ai-t1").querySelector("td.num.neg") && /SEC.*data as of 2025-09-27.*USD/.test(blockNode("ai-t1").querySelector(".w-foot").textContent), "desk: table with right-aligned numbers and its source, date and currency");
+      var plot = blockNode("ai-g1").querySelector(".ai-plot");
+      ok(plot && (!window.Plotly || (plot.data && plot.data[0].type === "bar")) && blockNode("ai-g1").querySelector(".w-title").textContent === "Revenue <b>bold</b>", "desk: data-bound bar chart; title as text");
+      ok(/^#\/desk\/ws1/.test(location.hash) && document.querySelector(".desk-item[data-desk='ws1']").getAttribute("aria-current") === "page", "desk: its own address and place in the list");
+      ok(blockNode("ai-b1").querySelector(".w-ai-change") && blockNode("ai-c1").querySelector(".w-ai-tag"), "desk: every block can be named in a question");
+      T.desks.remove(T.S.cur.tabs[0].items.find(function (it) { return it.uid === "ai-t1"; }));
+      ok(await until(function () { return !blockNode("ai-t1"); }), "desk: removing a block goes through the server");
+      ok(JSON.parse(posts["/api/ai/workspaces/ws1/update"]).remove[0] === "t1", "desk: remove sends the block's id");
+      // several questions at once: each has its page, one that ends in the background does not take over
+      T.desks.open(null);
+      ok(await until(function () { return location.hash === "#/desk/new" && main.parentNode.querySelector(".ai-starter.landing"); }), "a new desk asks for a question");
+      ok(document.querySelectorAll(".ai-starter").length === 1 && !document.getElementById("ai-drawer"), "an empty desk has one question box");
       T.ai._test.send("dcf-1", false);
       ok(await until(function () { return document.querySelector(".ai-share .primary"); }), "changed selection gets a new review");
       document.querySelector(".ai-share .primary").click();
-      ok(await until(function () { return T.ai._test.state().wsId === "ws-dcf1" && !!wsNode.querySelector(".ai-ws-main.mode-chat"); }), "Agent Workspace: first draft promotes to ws-dcf1 in centered chat-only mode");
-      wsNode.querySelector(".ai-sb-new").click();
+      ok(await until(function () { return T.desks.key() === "ws-dcf1"; }), "the first question gets its page");
+      await T.desks.open(null);
       T.ai._test.send("dcf-2", false);
-      ok(await until(function () { return T.ai._test.state().wsId === "ws-dcf2" && !T.ai._test.state().turns["ws-dcf2"]; }), "Agent Workspace: second draft promotes to ws-dcf2 and completes independently");
+      ok(await until(function () { return T.desks.key() === "ws-dcf2" && !T.ai._test.state().turns["ws-dcf2"]; }), "the second one gets another and is answered on its own");
       if (window._finishDcf1) window._finishDcf1();
-      ok(await until(function () { return !T.ai._test.state().turns["ws-dcf1"] && !!T.ai._test.state().unread["ws-dcf1"]; }), "Agent Workspace: background turn finishing marks ws-dcf1 unread");
-      ok(T.ai._test.state().wsId === "ws-dcf2", "Agent Workspace: background SSE completion does not hijack active desk");
-      wsNode.querySelector(".ai-sb-new").click();
+      ok(await until(function () { return !T.ai._test.state().turns["ws-dcf1"] && !!T.ai._test.state().unread["ws-dcf1"]; }), "an answer that ends in the background is marked as new");
+      ok(T.desks.key() === "ws-dcf2" && document.querySelector(".desk-item[data-desk='ws-dcf1'] .desk-dot.unread"), "and does not change the page");
+      await T.desks.open(null);
       var draftBefore429 = T.ai._test.state()._draftKey;
       T.ai._test.send("trigger-429", false);
-      ok(await until(function () { return !T.ai._test.state().turns[draftBefore429] && !!wsNode.querySelector(".ai-error"); }), "Agent Workspace: 429 before turn keeps draft and shows error");
-      ok(T.ai._test.state()._draftKey === draftBefore429 && !T.ai._test.state().wsId, "Agent Workspace: 429 draft stays a draft");
-      await T.ai.openWorkspace("ws1");
-      ok(!wsNode.querySelector(".ai-ws-bar .btn[title^='Undo']").disabled, "workspace: undo enabled after a change");
-      [].filter.call(wsNode.querySelectorAll(".ai-ws-bar .ws-tab"), function (b) { return b.textContent === "Human Workspace"; })[0].click();
-      ok(!document.getElementById("ai-ws") && wsHumanBtn.classList.contains("on") && !wsAiBtn.classList.contains("on"), "workspace: Human Workspace tab closes the Agent Workspace overlay");
+      ok(await until(function () { return !T.ai._test.state().turns[draftBefore429] && !!document.querySelector(".ai-error"); }), "a question that is refused says why");
+      ok(T.ai._test.state()._draftKey === draftBefore429 && !T.ai._test.state().wsId && T.desks.key() === draftBefore429, "and stays where it was asked");
+      T.openDashboard(away[0], away[1]);
       await tick(800);
-      ok(statePuts === 0 && JSON.stringify(T.S.state) === before && T.S.cards.length === cardsBefore, "drawer, chat and workspace leave the saved layout untouched (" + statePuts + " PUT /api/state)");
+      ok(JSON.stringify(T.S.state.dashboards) === JSON.stringify(JSON.parse(before).dashboards) && T.S.cards.length === cardsBefore, "the panel, answers and desks leave the saved layout untouched");
 
-      // Save as Dashboard: the one explicit save
-      await T.ai.openWorkspace("ws1");
-      var saveBtn = [].filter.call(document.querySelectorAll("#ai-ws .ai-ws-bar .btn"), function (b) { return b.textContent === "Save as Dashboard"; })[0];
-      saveBtn.click();
-      ok(await until(function () { return T.S.cur && T.S.cur.id === EXPORT_ID; }), "Save as Dashboard opens the exported dashboard");
-      var saved = T.S.state.dashboards[EXPORT_ID];
-      ok(saved && saved.source === "user" && saved.aiBlocks.length === 3 && saved.aiWorkspace === "ws1" && !document.getElementById("ai-ws"), "the exported dashboard is saved with its aiBlocks");
+      // Save as dashboard: the one explicit save
+      await T.desks.open("ws1");
+      var putsBefore = statePuts;
+      ok(await until(function () { return head("Save as dashboard"); }), "a desk with blocks can be saved");
+      head("Save as dashboard").click();
+      function made() { return Object.keys(T.S.state.dashboards).map(function (k) { return T.S.state.dashboards[k]; }).find(function (d) { return d.aiWorkspace === "ws1"; }); }
+      ok(await until(function () { return made(); }) && made().source === "user" && made().tabs[0].items.length === 3, "Save as dashboard makes one with the same blocks");
+      SAVED_ID = made().id;
+      ok(await until(function () { return statePuts > putsBefore; }), "Save as dashboard writes the layout");
+      // a dashboard of 1.9 keeps its blocks above the cards
+      T.S.state.dashboards[EXPORT_ID] = { id: EXPORT_ID, name: "Apple check", description: "", source: "user", groups: [], aiBlocks: [brief, chart, table], aiWorkspace: "ws1",
+        tabs: [{ id: "main", name: "Workspace", items: [{ uid: "ai-c1", widgetId: "x_snapshot", backend: "x", params: { symbol: "AAPL" }, title: "Snapshot", x: 0, y: 0, w: 20, h: 12, groups: [] }] }] };
+      T.openDashboard(EXPORT_ID, "main");
       var box = document.getElementById("ai-blocks");
       ok(await until(function () { return box && !box.classList.contains("hidden") && box.querySelector(".ai-brief .ai-unverified") && box.querySelector(".ai-chart") && box.querySelector(".ai-table"); }), "#ai-blocks shows the saved brief, chart and table");
-      ok(box.querySelector(".ai-saved-head .btn") && document.getElementById("empty").classList.contains("hidden"), "saved blocks: source workspace button; the tab is not empty");
-      await tick(800);
-      ok(statePuts >= 1, "Save as Dashboard writes the layout");
+      ok(box.querySelector(".ai-saved-head .btn") && document.getElementById("empty").classList.contains("hidden"), "saved blocks: a button to their desk; the tab is not empty");
 
       // Settings: masked keys, never pre-filled, restart banner, AI connection modes
       T.settings.open("keys");
@@ -6057,7 +6059,8 @@ window.__fcPromise = (async function (T) {
     } finally {
       window.fetch = origFetch; T.confirm = keepConfirm;
       if (T.ai) T.ai._test.reset();
-      delete T.S.state.dashboards[EXPORT_ID];
+      [].forEach.call(document.querySelectorAll(".toast"), function (t) { t.remove(); });     // Tab goes to what they offer, also from a dialog
+      delete T.S.state.dashboards[EXPORT_ID]; delete T.S.state.dashboards[SAVED_ID];
       delete T.S.state.dashboards[TEST_CARD_DASH];
       if (!(keepCur && T.openDashboard(keepCur, keepTab))) {       // the page was on a check's temporary dashboard: an empty one of the same kind
         T.S.state.dashboards["user:ai-cleanup"] = { id: "user:ai-cleanup", name: "Cleanup", description: "", source: "user", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };

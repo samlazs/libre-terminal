@@ -86,6 +86,7 @@ class Turn:
         self.token = secrets.token_urlsafe(32)
         redact.register_secret(self.token)
         self.cancel = threading.Event()
+        self.lost = False         # the page went away (closed, reloaded), nobody pressed Stop
         self.ended = threading.Event()
         self.started = time.time()
         self.procs: list = []
@@ -244,11 +245,13 @@ def _close(turn: Turn) -> None:
         acp_client.kill_tree(p)
 
 
-def cancel_turn(turn_id: str) -> bool:
+def cancel_turn(turn_id: str, lost: bool = False) -> bool:
     with _lock:
         t = _turns.get(turn_id) if isinstance(turn_id, str) else None
     if t is None:
         return False
+    if not t.cancel.is_set():
+        t.lost = lost
     t.cancel.set()
     _close(t)
     audit("turn_cancel", turn=turn_id)
@@ -667,6 +670,7 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
     def fail(kind: str, message: str, state: str = "failed") -> None:
         """An answer that did not come: said now, and kept in the conversation, with what it had already built."""
         changes = settle()
+        state = "lost" if state == "cancelled" and turn.lost else state
         if binding:
             try:
                 workspaces.add_chat(turn.workspace_id, "assistant", "", {

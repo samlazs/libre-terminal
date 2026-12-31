@@ -95,7 +95,7 @@ class ChatStream:
             yield f"event: {event}\ndata: {dumps(data)}\n\n".encode("utf-8")
 
     def cancel(self) -> None:
-        service.cancel_turn(self.turn_id)
+        service.cancel_turn(self.turn_id, lost=True)
 
 
 def _json_body(body: bytes, headers):

@@ -159,6 +159,7 @@
       handle.addEventListener("pointerdown", function (ev) {
         if (ev.button !== 0 || folded || flowCols()) return;
         ev.preventDefault(); ev.stopPropagation();
+        if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();      // as a press anywhere else does: Ctrl+Z is for the page again
         var sx = ev.clientX, sy = ev.clientY, o = rect(entry.item), target = null, done = false;
         entry.node.classList.add("dragging");
         document.body.classList.add("grid-dragging");
