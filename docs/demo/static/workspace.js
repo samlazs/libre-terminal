@@ -250,7 +250,10 @@
       return !!(row.params && Object.keys(row.params).length || row.chart);
     }
     return {
-      takeIn: takeIn, groupValue: groupValue, offer: offer, undo: undo,
+      takeIn: takeIn, groupValue: groupValue,
+      /** Before a page shows another value in a picker than its dashboard was read with: what the dashboard itself holds. */
+      docHeld: function (g) { if (!docValue.has(g)) docValue.set(g, g.value); },
+      offer: offer, undo: undo,
       /** After a restore or an import. all: the work was put back to a copy, so older deletions are no longer on offer. */
       forget: function (all) { if (all) done = []; else prune(); hide(); },
       last: function () { prune(); return done.length ? done[done.length - 1].what : ""; },
@@ -316,7 +319,7 @@ window.T.layoutWorkspace = function (page, layouts) {
     },
     definitions: function () { return Promise.all(S.backends.filter(function (b) { return b.up; }).map(page.loadBackend)); },
     migrate: migrateSaved, cardPrefs: function (st) { return hasUidPrefs(st); }, takeIn: function (st) { desk.takeIn(st, true); },
-    reopen: function () { var f = S.cur && currentFrame(); if (!f || !openDashboard(f.dash, f.tab, true, f.groups, f, f.refs)) openDefault(); }
+    reopen: function () { if (S.view) return page.again(); var f = S.cur && currentFrame(); if (!f || !openDashboard(f.dash, f.tab, true, f.groups, f, f.refs)) openDefault(); }
   });
   function adoptState(st, how) {
     sets.prepare(st);
@@ -729,7 +732,7 @@ window.T.layoutWorkspace = function (page, layouts) {
   }
   T.importPlan = importPlan;
   var restore = T.restoreWork({ S: S, writer: writer, dialog: dialog, keys: LAYOUT_KEYS, serialize: function () { return T.serializeState(); },
-    pick: function (doc) { return pickSections(doc, LAYOUT_KEYS); }, migrate: migrateCandidate, settled: function (all) { desk.forget(all); } });
+    pick: function (doc) { return pickSections(doc, LAYOUT_KEYS); }, migrate: migrateCandidate, settled: function (all) { desk.forget(all); if (all) page.forgetPicks(); } });
   T.previewWork = function (data) { return restore.preview(data, "restore"); };
   function importLayouts(restorePrivate) {
     if (S.stateBroken) { T.toast("Your saved layout could not be read: nothing can be imported in this window.", true); return; }

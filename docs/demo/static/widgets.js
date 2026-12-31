@@ -563,6 +563,8 @@
       rz } = cardFrame;
 
     var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, gridMemo = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
+    var came = ctx.initialPlace || null;                       // where the reader was in this card when they left it: used once, for the first figures
+    if (came) { filterVal = came.filter || ""; wlFilter = !!came.wl; gridMemo = came.grid || {}; reading = came.reading || {}; }
     var shown = null, content = null, heldTimer = null;   // the choice whose answer is on screen, else null: only that answer outlives a refresh that fails
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
     var lastFileSig = null;          // the other parameters the current document pick was made for
@@ -1019,7 +1021,7 @@
 
     // ---------- body states ----------
     // A news card's list, filters and stories: static/news.js.
-    var news = newsBar ? T.newsCard({ item: item, def: def, bar: newsBar, eff: eff, pref: pref, place: ctx.initialPlace, reload: function () { invalidate(); paintTitle(); refresh(false); } }) : null;
+    var news = newsBar ? T.newsCard({ item: item, def: def, bar: newsBar, eff: eff, pref: pref, place: came && came.news, reload: function () { invalidate(); paintTitle(); refresh(false); } }) : null;
     function newsListOn() { return !!news && news.asksList(); }
     if (newsListOn()) paintTitle();
     /** The data service starts or restarts (why: the terminal's own words for it): the same words in every card that waits for it. */
@@ -1027,6 +1029,8 @@
       message("load", "The data service is " + (T.starting() || (/restarting/.test(why) ? "restarting" : "starting")) + ".", "This card fills by itself as soon as it is ready.");
       body.querySelector(".msg").classList.add("wait");
     }
+    /** Stop a page inside a card. Replaced, not opened: each one opened is a step in the browser's own history. */
+    function emptyFrame(f) { try { f.contentWindow.location.replace("about:blank"); } catch (e) { /* it is gone already */ } }   // lt-allow: nothing left to stop
     function clearBody() {
       if (news) news.clear();
       if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; }
@@ -1036,7 +1040,7 @@
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
       if (plotNode && window.Plotly) { try { window.Plotly.purge(plotNode); } catch (e) { /* ignore */ } }
       plotNode = null; tv = null; reader = null; shown = null;
-      Array.prototype.forEach.call(body.querySelectorAll("iframe"), function (f) { try { f.src = "about:blank"; } catch (e) { /* ignore */ } });
+      Array.prototype.forEach.call(body.querySelectorAll("iframe"), emptyFrame);
       blobUrls.forEach(function (u) { URL.revokeObjectURL(u); }); blobUrls = [];
       body.textContent = "";
     }
@@ -1354,20 +1358,23 @@
       });
     }
     /** Where the reader is in the card: scrolled how far, on which element, sorted and zoomed how. Call the result after drawing. */
-    function readerPlace() {
+    function readerPlace() { var now = placeNow(); return function () { placeBack(now); }; }
+    function placeNow() {
       function path(n) { var p = []; for (; n !== body; n = n.parentNode) p.unshift([].indexOf.call(n.parentNode.children, n)); return p; }
-      function follow(p) { return p.reduce(function (n, i) { return n && n.children[i]; }, body); }
       var spots = [], at = document.activeElement, table = tv && tv.view && tv.view(), chart = T.chartView(plotNode);
       if (body.scrollTop) spots.push([[], body.scrollTop, 0]);
       [].forEach.call(body.querySelectorAll("div,pre,section"), function (n) { if (n.scrollTop || n.scrollLeft) spots.push([path(n), n.scrollTop, n.scrollLeft]); });
       var focus = at && at !== body && body.contains(at) ? { path: path(at), tag: at.tagName } : null;
-      return function () {
-        if (table && tv && tv.setView) tv.setView(table);
-        if (chart && plotNode) T.setChartView(plotNode, chart);
-        spots.forEach(function (s) { var n = follow(s[0]); if (n) { n.scrollTop = s[1]; n.scrollLeft = s[2]; } });
-        var f = focus && follow(focus.path);
-        if (f && f.tagName === focus.tag && !body.contains(document.activeElement)) f.focus({ preventScroll: true });
-      };
+      return { spots: spots, focus: focus, table: table, chart: chart };
+    }
+    /** back: the reader comes back to this page, so the row they left from is marked. */
+    function placeBack(was, back) {
+      function follow(p) { return p.reduce(function (n, i) { return n && n.children[i]; }, body); }
+      var row = was.table && tv && tv.setView ? tv.setView(was.table, back) : null, now = document.activeElement;
+      if (was.chart && plotNode) T.setChartView(plotNode, was.chart);
+      was.spots.forEach(function (s) { var n = follow(s[0]); if (n && !(row && n.contains(row))) { n.scrollTop = s[1]; n.scrollLeft = s[2]; } });
+      var f = row || was.focus && follow(was.focus.path);
+      if (f && (row || f.tagName === was.focus.tag) && !body.contains(now) && (!back || !now || now === document.body || now === T.parked)) f.focus({ preventScroll: true });
     }
     function figureOf(d) {
       var fig = def.type === "chart" && item.view !== "table" ? pick(d, pick(def, "data.dataKey") || "") : null;
@@ -1381,6 +1388,7 @@
         if (plotNode.removeAllListeners) plotNode.removeAllListeners("plotly_click");
       } else {
         if (stay === true) back = readerPlace();
+        else if (came) { var left = came; came = null; if (left.at) back = function () { placeBack(left.at, true); }; }
         clearBody();
       }
       var d = lastJson;
@@ -1687,7 +1695,7 @@
               if (frameHardTimer) { clearTimeout(frameHardTimer); frameHardTimer = null; }
               window.removeEventListener("message", onChartMsg);
               if (chartMsgHandler === onChartMsg) chartMsgHandler = null;
-              try { fr2.src = "about:blank"; } catch (e) { /* ignore */ }
+              emptyFrame(fr2);
             }, { once: true });
           }
           fr2.addEventListener("load", function () {
@@ -2071,7 +2079,11 @@
       },
       clearLive: clearLive,
       liveParams: function () { return Object.assign({}, live); },
-      place: function () { return news ? news.place() : null; },          // where the reader is in the stories, for Back
+      /** Where the reader is in this card, for Back: the list, sort, row, zoom, scroll and the words of its own filter. Plain data. */
+      place: function () {
+        if (came) return came;                             // nothing was drawn yet: where they were before still holds
+        return JSON.parse(JSON.stringify({ news: news ? news.place() : null, filter: filterVal, wl: wlFilter, grid: gridMemo, reading: reading, max: node.classList.contains("max"), at: tv || plotNode || reader || body.scrollTop || lastJson ? placeNow() : null }));
+      },
       effParams: function () { return eff(); },    // the parameters the next request sends (checks read them)
       hasParam: function (name) {
         return def.params.some(function (p) {

@@ -1262,6 +1262,14 @@
       if (to) to.focus();                                    // the browser brings it into view, and the next rows come with the scroll
     });
 
+    /** What a row is about, to find it among newer ones: its symbol or names and dates, never its figures. */
+    function rowKey(r) {
+      if (r._section || r._node) return "";
+      if (r.__f) return String(r.__f);
+      var by = baseCols.filter(function (c) { return c.type !== "number" && r[c.field] != null && typeof r[c.field] !== "object"; }).slice(0, 6);
+      return (symField ? r[symField] + "|" : "") + by.map(function (c) { return r[c.field]; }).join("|");
+    }
+
     function render() {
       compute();
       thead.textContent = ""; tbody.textContent = ""; rendered = 0;
@@ -1343,15 +1351,28 @@
       setFilter: function (q) { state.filter = q || ""; render(); },
       /** What the reader did to this table and where they are in it, for a table of newer rows that takes its place (setView). */
       view: function () {
-        return { field: state.sortField, dir: state.sortDir, then: state.then, out: excl.map(peerName), drawn: rendered, top: wrap.scrollTop, left: wrap.scrollLeft };
+        var td = document.activeElement, i = td && td.parentNode && td.parentNode.parentNode === tbody && !tbody.querySelector(".wl-empty") ? [].indexOf.call(tbody.children, td.parentNode) : -1, r = i >= 0 && view.rows[i];
+        return { field: state.sortField, dir: state.sortDir, then: state.then, out: excl.map(peerName), flip: state.transposed, drawn: rendered, top: wrap.scrollTop, left: wrap.scrollLeft,
+          at: r && { row: rowKey(r), i: i, cell: td.cellIndex, y: td.getBoundingClientRect().top - wrap.getBoundingClientRect().top } || null };
       },
-      setView: function (v) {
+      /** mark: the reader comes back from another page. The row they left from is shown where it was, and the keyboard goes on there; returns its cell. */
+      setView: function (v, mark) {
+        if (mark && canTranspose && v.flip != null) state.transposed = v.flip;
         if (!v.field || baseCols.some(function (c) { return c.field === v.field; })) { state.sortField = v.field; state.sortDir = v.dir; state.then = v.then; }
         excl = peerRows.filter(function (r) { return v.out.indexOf(peerName(r)) >= 0; });
         if (excl.length) recomputeStats();
         render();
         while (rendered < v.drawn && rendered < view.rows.length) appendChunk();
         wrap.scrollTop = v.top; wrap.scrollLeft = v.left;
+        if (!mark || !v.at) return null;
+        var i = view.rows[v.at.i] && rowKey(view.rows[v.at.i]) === v.at.row ? v.at.i : view.rows.findIndex(function (r) { return rowKey(r) === v.at.row; });
+        while (i >= rendered && rendered < view.rows.length) appendChunk();
+        var tr = i >= 0 && tbody.children[i], td = tr && (tr.cells[v.at.cell] || tr.cells[0]);
+        if (!td) return null;
+        wrap.scrollTop += td.getBoundingClientRect().top - wrap.getBoundingClientRect().top - v.at.y;
+        tr.classList.add("came");
+        td.addEventListener("blur", function () { if (document.hasFocus()) tr.classList.remove("came"); });
+        return td;
       },
       redraw: function () { var y = wrap.scrollTop, x = wrap.scrollLeft; render(); wrap.scrollTop = y; wrap.scrollLeft = x; },
       filteredRows: filtered,

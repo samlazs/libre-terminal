@@ -191,6 +191,7 @@ test_release_assets 45 45 45
 test_request_body 37 37 37 browser
 test_returns 38 38 38
 test_revisions 55 55 55
+test_routes 45 45 45 browser
 test_risk 90 90 90
 test_saved_layout 42 42 42 browser
 test_search 470 470 470 browser

@@ -6,7 +6,7 @@ window.T.gotoCommands = function (page) {
     templates, resolveDef, STATUS, curTab, setGroup, openDefault,
     showCard, confirmBox, makeCard, paintGroups, paintEmpty, swapChoice,
     $, mergeDashboard, touch, openLibrary, importLayouts, exportLayouts, newDashboard,
-    restartServices, stopTerminal, openSettings, visited } = page;
+    restartServices, stopTerminal, openSettings, visited, step, mark } = page;
 
   /**
    * Company jump buttons (HANDOFF P3-4): Options, Filings, Bonds, News for the company in Symbol, each opening its
@@ -232,7 +232,9 @@ window.T.gotoCommands = function (page) {
       if (tab !== "bank-lookup" || S.cur.id !== "d:banking") openDashboard("d:banking", "bank-lookup");
       var cards = S.cards.filter(function (c) { return c.def && T.bankReport(c.def.widgetId) && c.hasParam("rssd_id"); });
       if (!cards.length) return T.toast("No insured-bank reports on this tab.");
+      if (cards.some(function (c) { return String(c.effParams().rssd_id || "") !== bank.rssd_id; })) step();
       cards.forEach(function (c) { c.setParamValue("rssd_id", bank.rssd_id); });
+      mark();
       T.toast("FDIC-insured bank " + bank.name + " · CERT " + cert + " · RSSD " + bank.rssd_id +
         (bank.holding_name ? " · Holding company " + bank.holding_name + " · RSSD " + bank.parent_rssd_id : ""));
     } catch (e) { if (request === certRequest) T.toast("No verified active bank for CERT " + cert); }

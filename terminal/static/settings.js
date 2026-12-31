@@ -64,6 +64,11 @@
     into.append(head("Search"));
     var known = el("div"); into.append(known);
     T.sec.ready().then(function () { if (T.sec.index) known.append(row("Companies and tickers", T.search.about(T.sec.index.companies), [])); });
+    if (!T.DEMO && T.setAddressHistory) {
+      into.append(head("Address of a page"));
+      var tick = el("input", { type: "checkbox", id: "set-addr", "aria-label": "Company or country in the address", checked: T.addressHistory(), onchange: function () { T.setAddressHistory(tick.checked); } });
+      into.append(row("Company or country in the address", "On, a copied address opens what you see, and the browser's history lists it. Off, it names the page only. Your own dashboards, lists and notes are never in it.", [el("label", { class: "set-tick", for: "set-addr" }, [tick, "Show"])]));
+    }
     into.append(head("Saved work"));
     into.append(row("Layouts", "Your dashboards, tabs and cards, without lists and notes: a file you can give away.", [button("Export", page.export), button("Import…", function () { page.import(false); })]));
     into.append(row("Private backup", "Lists, peers, recent searches, notes. Not encrypted: keep it to yourself.", [button("Download…", page.backup), button("Restore…", function () { page.import(true); })]));

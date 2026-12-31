@@ -27,13 +27,36 @@ class Page:
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.sock, self.buf, self.last, self.events = None, b"", 0, []
         port = Path(self.profile) / "DevToolsActivePort"
-        end, target = time.monotonic() + 40, None
-        while target is None and time.monotonic() < end:
+        end, first = time.monotonic() + 40, None
+        while first is None and time.monotonic() < end:
             with contextlib.suppress(OSError, IndexError, ValueError):
-                with urllib.request.urlopen(f"http://127.0.0.1:{int(port.read_text().split()[0])}/json/list", timeout=3) as r:
-                    target = next((t["webSocketDebuggerUrl"] for t in json.load(r) if t["type"] == "page"), None)
+                self.port = int(port.read_text().split()[0])
+                first = next(iter(self.windows()), None)
             time.sleep(0.05)
-        assert target, "the browser opened its debugging port"
+        assert first, "the browser opened its debugging port"
+        self._join(first["webSocketDebuggerUrl"])
+        self.size(width, height)
+        self.call("Page.navigate", url=url)
+
+    def windows(self):
+        """The pages this browser has open now, newest first."""
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=3) as r:
+            return [t for t in json.load(r) if t["type"] == "page"]
+
+    def second(self, known, seconds=20):
+        """The window that opened since windows() gave `known`, with keys and a pointer of its own. It ends with this one."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            new = next((t for t in self.windows() if t["id"] not in {k["id"] for k in known}), None)
+            if new:
+                other = object.__new__(Page)
+                other.profile, other.proc, other.port, other.sock, other.buf, other.last, other.events = self.profile, None, self.port, None, b"", 0, []
+                other._join(new["webSocketDebuggerUrl"])
+                return other
+            time.sleep(0.05)
+        raise AssertionError("never: a second window")
+
+    def _join(self, target):
         host, path = target.split("://", 1)[1].split("/", 1)
         self.sock = socket.create_connection((host.split(":")[0], int(host.split(":")[1])), timeout=60)
         self.sock.sendall((f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
@@ -43,8 +66,6 @@ class Page:
         self.buf = self.buf.split(b"\r\n\r\n", 1)[1]
         for domain in ("Page", "Runtime", "Network"):
             self.call(domain + ".enable")
-        self.size(width, height)
-        self.call("Page.navigate", url=url)
 
     def _read(self, n):
         while len(self.buf) < n:
@@ -92,7 +113,12 @@ class Page:
     def until(self, code, what, seconds=20):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            got = self.js(code)
+            try:
+                got = self.js(code)
+            except AssertionError as e:                       # one page goes, the next one comes
+                if "navigated or closed" not in str(e) and "Cannot find context" not in str(e):
+                    raise
+                got = None
             if got:
                 return got
             time.sleep(0.02)
@@ -129,6 +155,8 @@ class Page:
     def close(self):
         if self.sock:
             self.sock.close()
+        if not self.proc:
+            return
         self.proc.kill()
         with contextlib.suppress(subprocess.TimeoutExpired):
             self.proc.wait(20)

@@ -91,6 +91,8 @@ a:hover { text-decoration: underline; }
 #canvas-wrap { flex: 1; overflow: auto; scrollbar-gutter: stable; position: relative; min-height: 0; }      /* the gutter is kept: a scrollbar that came while the cards loaded left them wider than the page */
 #canvas { position: relative; margin: 6px; }
 .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); text-align: center; padding: 20px; }
+.empty-acts .btn { color: var(--text); }
+.empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
 .empty h2 { color: var(--text); margin: 0; font-size: var(--t-page); font-weight: 600; }
 
 /* ---------- buttons / inputs ---------- */
@@ -123,6 +125,11 @@ input[type=date] { color-scheme: dark; }
 .w.dragging { opacity: .85; z-index: 50; box-shadow: var(--pop-shade); transition: none; }
 .w.max { position: fixed !important; inset: 8px !important; width: auto !important; height: auto !important; z-index: 200; box-shadow: 0 0 0 100vmax var(--scrim); }
 .w.max .w-resize { display: none; }
+/* one card with a window to itself */
+body.solo #canvas { position: absolute; inset: 0; height: auto !important; }
+body.solo #canvas > .w { position: absolute !important; inset: 6px !important; width: auto !important; height: auto !important; transform: none !important; }
+body.solo :is(.w-resize, #sidebar, #tabs, #btn-expand, #ws-switch, .tb-sep, #session-back, #goto, .tb-set) { display: none !important; }
+body.solo .dash-title { max-width: none; } body.solo #topbar .groups { order: 0; flex: none; }
 body.grid-dragging { user-select: none; }
 body.grid-dragging iframe { pointer-events: none !important; }
 .ghost { position: absolute; border: 1px dashed var(--accent); border-radius: var(--radius); background: var(--wash); pointer-events: none; z-index: 40; }
@@ -199,6 +206,8 @@ input.w-filter { width: 110px; padding: 2px 6px; font-size: var(--t-sm); }
 .comp-pop { flex: none; padding: 3px 10px; border-top: 1px solid var(--hair); color: var(--text-2); font-size: var(--t-sm); line-height: 1.4; }
 .comp-pop:empty { display: none; }
 .tv tr:hover td { background: var(--surface-2); }
+.tv tr.came td { background: var(--wash); }                                  /* the row one comes back to */
+.tv tr.came td.pin { background: linear-gradient(var(--wash), var(--wash)), var(--surface-1); }
 .tv td.pos { color: var(--up); }
 .tv td.neg { color: var(--down); }
 .tv td.strong { font-weight: 600; color: var(--text); }

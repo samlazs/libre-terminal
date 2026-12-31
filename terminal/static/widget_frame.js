@@ -366,7 +366,9 @@
     sub.addEventListener("click", function (e) { e.stopPropagation(); openSources(); });
     var tools = el("div", { class: "w-tools" });
     var head = el("div", { class: "w-head" }, [title, sub, tools]);
-    function toggleMax() { node.classList.toggle("max"); drawTools(); ctx.relayout(); }
+    var alone = T.S && T.S.solo === item.uid;                  // this card has a window for itself
+    if (ctx.initialPlace && ctx.initialPlace.max && !alone) node.classList.add("max");
+    function toggleMax() { if (alone) return; node.classList.toggle("max"); drawTools(); ctx.relayout(); }
     head.addEventListener("dblclick", function (e) {
       if (e.target && e.target.closest && e.target.closest("button,input,select,a,.dd,.w-sub")) return;
       toggleMax();
@@ -625,10 +627,12 @@
       reloadBtn.classList.add("w-reload");                                      // turns while it is asked (.asking)
       tools.appendChild(reloadBtn);
       var big = node.classList.contains("max");
-      if (card.narrowNow) more.push({ label: big ? "Restore" : "Maximize (Esc to restore)", onClick: toggleMax });
+      if (alone) { /* it has the whole window */ }
+      else if (card.narrowNow) more.push({ label: big ? "Restore" : "Maximize (Esc to restore)", onClick: toggleMax });
       else tools.appendChild(tool(big ? "Restore" : "Maximize", big ? "Restore (double-click header, Esc)" : "Maximize (double-click header)", toggleMax, false, big ? "restore" : "expand"));
       if (facts) more.push("sep", { label: "Report a wrong number…", onClick: function () { T.report(facts()); } });
-      more.push("sep", { label: "Remove from dashboard", danger: true, onClick: function () { ctx.onRemove(); } });
+      if (!alone && T.popOut && item.uid) more.push("sep", { label: "Open in a new window", onClick: function () { T.popOut(item.uid); } });
+      if (!alone) more.push("sep", { label: "Remove from dashboard", danger: true, onClick: function () { ctx.onRemove(); } });
       var moreBtn = tool("More", "More: columns, flip, plot, settings, remove", function () {
         var field = pdef("cusip") && cur("cusip") ? "cusip" : "symbol";
         var group = ctx.groupOf(item, field);

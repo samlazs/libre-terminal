@@ -8,7 +8,7 @@
   T.product = "Libre Terminal";
   T.version = "";
   function paintProduct() {
-    document.title = T.product;
+    if (!S.cur) document.title = T.product;
     $("brand-name").textContent = T.product;
     if (T.version) $("brand-name").title = "v" + T.version;
   }
@@ -63,13 +63,14 @@
     S, paintStatus, notice, $, el, findDashboard,
     curTab, openDashboard, openTab, openDefault, paintTitle, paintTabs,
     paintGroups, paintSidebar, paintFold, paintEmpty, checkAll, showItem,
-    routeItem, replaceCard, currentFrame, dialog, loadBackend
+    routeItem, replaceCard, currentFrame, dialog, loadBackend, again: function () { routes.again(); }, forgetPicks: function () { routes.forget(); }
   }, layouts);
-  T.addressHistory = function () { return !S.stateBroken && S.state.ui.addr === true; };
+  T.addressHistory = function () { return !S.stateBroken && !!(S.state.ui && S.state.ui.addr === true); };
   T.setAddressHistory = function (on) {
     if (typeof on !== "boolean" || S.stateBroken || S.state.ui.addr === on) return;
     S.state.ui.addr = on;
     T.saveState();
+    routes.mark();
   };
   /** Chart PNG exports carry a small "Libre Terminal" footer unless turned off: a look preference (state.ui), never a layout edit. */
   T.pngAttribution = function () { return !(S.state.ui && S.state.ui.pngAttribution === false); };
@@ -169,6 +170,7 @@
   var arrivedTimer = null;
   function applyBackendArrival(b) {
     paintSidebar();
+    if (S.view) return routes.again();
     if (!S.cur) return openDefault();
     var ss = S.state.srcsel && S.state.srcsel[S.cur.id];
     var replaced = false;
@@ -182,8 +184,10 @@
         replaceCard(c.item);
         replaced = true;
       } else if (c.missing && c.backend === b.id) {
+        var had = held && held.get(uid);                       // the row pick and the place it was opened with
         routeItem(c.item, false);
-        replaceCard(c.item);
+        if (had && had.widgetId !== c.item.widgetId) had = null;
+        replaceCard(c.item, had && had.params, had && had.place);
         replaced = true;
       } else if (c.item && routeItem(c.item, false)) {
         replaceCard(c.item);
@@ -702,8 +706,8 @@
       if (S.cards[i].item !== item) continue;
       S.cards[i].destroy();
       var card = makeCard(item, live, place);
+      if (S.solo) S.cards[i].node.replaceWith(card.node); else S.grid.replace(item, card.node, card.head, card.resize);
       S.cards[i] = card;
-      S.grid.replace(item, card.node, card.head, card.resize);
       card.check();
       return card;
     }
@@ -758,7 +762,7 @@
     function row(dash) {
       var modified = dash.source === "app" && S.state.dashboards[dash.id];
       var here = !!S.cur && S.cur.id === dash.id;
-      box.appendChild(el("button", { class: "dash-item" + (here ? " active" : ""), type: "button", "aria-current": here ? "page" : null, title: dash.description || dash.name, onclick: function () { openDashboard(dash.id); } },
+      box.appendChild(el("button", { class: "dash-item" + (here ? " active" : ""), type: "button", "aria-current": here ? "page" : null, title: dash.description || dash.name, onclick: function (e) { if (!beside(e, dash.id)) openDashboard(dash.id); }, onauxclick: function (e) { beside(e, dash.id); } },
         [el("span", { class: "nm" }, dash.name), modified ? el("span", { class: "dot", title: "You customised this dashboard" }) : null]));
     }
     function match(d) { return !q || d.name.toLowerCase().indexOf(q) >= 0 || (d.description || "").toLowerCase().indexOf(q) >= 0; }
@@ -847,11 +851,11 @@
   T.memberOf = memberOf; T.alternatives = alternatives; T.applySource = applySource; T.routeItem = routeItem; T.pickSource = pickSource; T.findDashboard = findDashboard;
   // Only navigation state belongs in a ReturnFrame. Reopen the current layout,
   // including any edits made since the jump, and restore transient row picks.
-  var returns = [], syncing = new Map(), groupRefs = new WeakMap(), started = new WeakMap();       // started: what a picker opened on, not a pick
+  var held = null, syncing = new Map(), groupRefs = new WeakMap(), started = new WeakMap();       // started: what a picker opened on, not a pick
   function groupRef(g) {
     return groupRefs.get(g) || T.entities.resolve(g.paramName, g.value);
   }
-  function currentFrame() {
+  function currentFrame(bare) {                   // bare: without where the reader is in each card
     var tab = curTab();
     if (!tab) return;
     var groups = Object.create(null), refs = Object.create(null), starts = [], live = new Map(), label = S.cur.name + " › " + tab.name;
@@ -863,9 +867,10 @@
       if (named && (!g.startUrl || g.paramName === "bill_id")) label += " · " + named;
     });
     S.cards.forEach(function (c) {
-      if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams(), place: c.place && c.place() });
+      if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams(), place: bare ? null : c.place && c.place() });
+      else if (held && held.has(c.item.uid)) live.set(c.item.uid, held.get(c.item.uid));      // still waiting for its service
     });
-    return { dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts, scroll: $("canvas-wrap").scrollTop };
+    return { dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts, scroll: $("canvas-wrap").scrollTop, solo: S.solo || undefined };
   }
   // The pages left in this window, latest first: only here, never saved
   var seen = [];
@@ -882,28 +887,115 @@
     return seen.filter(function (f) { return !(now && f.dash === now.dash && f.tab === now.tab && Object.keys(f.groups).every(function (g) { return String(f.groups[g]) === String(now.groups[g]); }))
       && userDashboards().concat(templates()).some(function (d) { return d.id === f.dash && d.tabs.some(function (t) { return t.id === f.tab; }); }); });
   }
-  function pushOrigin() {
-    var frame = currentFrame();
-    if (!frame) return;
-    returns.push(frame);
-    if (returns.length > 32) returns.shift();
-    paintBack();
-  }
-  function paintBack() {
-    var b = $("session-back"), last = returns[returns.length - 1];
+  /** The way back, in the bar: the same step as the browser's own Back. */
+  function paintBack(last) {
+    var b = $("session-back");
     b.classList.toggle("hidden", !last);
     b.textContent = "";
-    b.title = last ? "Back to " + last.label : "";
+    b.title = last ? "Back to " + last.label + " (Alt+Left)" : "";
     if (last) { b.append(el("span", { class: "tb-lbl" }, "Back to "), el("span", { class: "nm" }, last.label)); T.setIcon(b, "back"); }
     if (T.fitTopbar) T.fitTopbar();
-    b.onclick = function () {
-      var frame;
-      while ((frame = returns.pop())) {
-        if (openDashboard(frame.dash, frame.tab, false, frame.groups, frame, frame.refs)) break;
-      }
-      paintBack();
-    };
+    b.onclick = function (e) { if (e.detail) b.blur(); routes.back(); };       // by the pointer: the keyboard goes back to the row too; by a key it stays, to go on back
   }
+  function shipped(id) { return templates().find(function (d) { return d.id === id; }) || null; }
+  /** Without saving anything of it: the reader did not ask for this place here (a link, a reload, a window opened from another one). */
+  function onlyShow(act) {
+    var original = S.state;
+    S.state = cloneVal(original); S.previewing = true;
+    try { return act(); } finally { S.state = original; S.previewing = false; }
+  }
+  /** The dashboard or the tab of this place, as it is now. */
+  function placeOf(f) {
+    var d = shipped(f.dash) || S.state.dashboards[f.dash] ? onlyShow(function () { return findDashboard(f.dash); }) : null, tab = d && d.tabs.find(function (t) { return t.id === f.tab; });
+    return { d: d, tab: tab, card: tab && f.solo ? tab.items.find(function (it) { return it.uid === f.solo; }) : tab };
+  }
+  /** Is this page still to come: its service or the set of dashboards is being prepared? */
+  function toCome(id) {
+    return String(id).indexOf("app:") === 0 ? S.backends.some(function (b) { return b.url && !b.up; }) : String(id).indexOf("d:") === 0 && S.dashboardsShown !== "built";
+  }
+  /** Say what is not there, in the place of the page. o: {title, text, dash, tab, unknown, own, frame, address}. */
+  function showGone(o) {
+    var id = o.unknown || o.frame && o.frame.dash, acts = [], d = o.dash && shipped(o.dash), tab = d && d.tabs.find(function (t) { return t.id === o.tab; });
+    if (o.waits = !!id && !shipped(id) && !S.state.dashboards[id] && toCome(id)) { o.title = "Not there yet"; o.text = "This page needs a part of the terminal that is still starting. It opens by itself."; }
+    else if (o.hidden) acts.push(["Put it back", function () { putBack(o.dash, o.tab); }]);
+    if (d && !o.hidden) acts.push(["Open " + d.name + (tab ? " › " + tab.name : ""), function () { openDashboard(d.id, tab ? tab.id : null); }]);
+    if (o.hidden) acts.push(["Open " + d.name, function () { openDashboard(d.id); }]);
+    if (!acts.length && !o.waits) acts.push(["Open " + (shipped(HOME) || {}).name, function () { openDashboard(HOME); }]);
+    leave();
+    S.view = Object.assign(o, { kind: "gone", acts: acts });
+    paintView();
+  }
+  function goneText(f) {
+    var p = placeOf(f), name = String(f.label || "").split(" · ")[0];
+    return p.tab && !p.card ? "The card is no longer on " + p.d.name + " › " + p.tab.name + "." : (name || "The page") + " was removed since.";
+  }
+  /** A tab the reader took off a shipped dashboard, there again. */
+  function putBack(id, tabId) {
+    var saved = S.state.dashboards[id];
+    if (saved) {
+      saved.hiddenTabs = (saved.hiddenTabs || []).filter(function (t) { return t !== tabId; });
+      T.saveState();
+    }
+    openDashboard(id, tabId);
+  }
+  /** Take the page off the screen: something that is no dashboard comes. */
+  function leave() {
+    if (S.cur) leaving();
+    syncing.forEach(function (ctl) { ctl.abort(); });
+    syncing.clear();
+    S.cards.forEach(function (c) { c.destroy(); });
+    S.cards = []; S.cur = S.tabId = S.solo = held = null;
+    S.grid.clear();
+  }
+  function paintView() {
+    document.body.classList.toggle("solo", !!S.solo);
+    paintTitle(); paintSidebar(); paintTabs(); paintGroups(); paintFold(); paintAIBlocks(); paintEmpty();
+    if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange();
+  }
+  var routes = T.routes({
+    S: S, shipped: shipped, addressed: T.addressHistory, frame: currentFrame, paintBack: paintBack, gone: showGone, goneText: goneText,
+    shows: function (f) { return !!placeOf(f).card; },
+    show: function (f, quiet) {
+      var go = function () { return openDashboard(f.dash, f.tab, quiet, f.groups, f, f.refs); }, p = f.asked && placeOf(f);
+      if (p && !p.card) return showGone(p.tab ? { title: "You removed this card", text: "It is on " + p.d.name + " › " + p.tab.name + " as shipped, but not on yours.", dash: f.dash, tab: f.tab, address: f.address }
+        : { title: "You removed this page", text: "It belongs to " + p.d.name + " as shipped, but you took it off yours.", hidden: true, dash: f.dash, tab: f.tab, address: f.address });
+      return quiet ? onlyShow(go) : go();
+    },
+    start: function () { openDefault(true); },
+    passed: function (f) { T.toast((f.label || "That page").split(" · ")[0] + " was removed since. This is the page beside it.", true, 6000); },
+    /** The name of the browser's tab: the page, and what was chosen on it when the address says so too. */
+    title: function (address) {
+      var d = S.cur && address !== "#/own" && shipped(S.cur.id), tab = d && d.tabs.find(function (t) { return t.id === S.tabId; }), card = tab && S.solo && tab.items.find(function (it) { return it.uid === S.solo; });
+      var who = tab && T.addressHistory() && S.cur.groups.map(function (g) { return g.value && address.indexOf(g.name + "=") > 0 && T.selection.entity(g.paramName) ? T.idLabel(g.paramName, String(g.value)) : ""; }).filter(Boolean)[0];
+      document.title = [who, card && T.names.item(card), tab && tab.name, d && d.name, T.product].filter(Boolean).join(" · ");
+    },
+    /** Where the keyboard goes on after a jump: what it was on, if that is still there, else the open tab. */
+    focus: function () {
+      var at = document.activeElement;
+      if (at && at !== document.body && at.isConnected) return;
+      var to = document.querySelector("#tabs .tab.active .tab-go, #empty button") || $("canvas-wrap");
+      if (to && !document.querySelector(".modal-bg")) { T.parked = to; to.focus({ preventScroll: true }); }      // parked: a card that finds its old row may take it from there
+    }
+  });
+  /** The page, or one card of it (uid), in a second window that goes its own way from here. tab: as a tab beside this one. */
+  T.popOut = function (uid, tab) {
+    var f = currentFrame(), card = uid && S.cards.find(function (c) { return c.item.uid === uid; }), box = card && card.node.getBoundingClientRect();
+    if (!f || uid && !card) return;
+    if (uid) { f.solo = uid; f.scroll = 0; }
+    showIn(f, tab ? null : card ? [Math.max(560, Math.round(box.width) + 16), Math.max(420, Math.round(box.height) + 90)] : [window.outerWidth || 1280, window.outerHeight || 800]);
+  };
+  function showIn(f, size) {
+    if (!routes.open(f, size)) T.toast("The browser did not open a new window. Allow pop-ups for this address, then try again.", true, 8000);
+  }
+  /** Another dashboard or tab beside this one: Ctrl and a click, or the middle button. True when the click asked for that. */
+  function beside(e, id, tabId) {
+    if (!(e.ctrlKey || e.metaKey || e.button === 1)) return false;
+    var d = onlyShow(function () { return findDashboard(id); });
+    if (d) showIn({ dash: id, tab: tabId || d.tabs[0].id, label: d.name, groups: Object.assign({}, routes.chosen(id)), live: new Map(), starts: [], scroll: 0 }, null);
+    return true;
+  }
+  T.where = routes;
+  function pushOrigin() { routes.step(); }
   function openDashboard(id, tabId, preserveLast, picks, returning, refs) {
     var d = findDashboard(id);
     if (!d) return false;
@@ -912,19 +1004,26 @@
     var target = d.tabs.find(function (t) { return t.id === tabId; });
     if (returning && !target) return false;
     tabId = (target || d.tabs[0]).id;
+    var mine = routes.chosen(id);                  // this window's own choices, whatever another window has saved since
+    if (mine) d.groups.forEach(function (g) {
+      desk.docHeld(g);
+      if (hasOwn(mine, g.name) && (g.syncFrom || g.resetWith || !blank(mine[g.name]))) g.value = mine[g.name];
+    });
     var changes = T.selection.changes(d.groups, picks || {});
     if (!returning && S.cur && (S.cur.id !== id || S.tabId !== tabId ||
         Array.from(changes.keys()).some(function (g) { return T.selection.entity(g.paramName); }))) pushOrigin();
     if (S.cur) leaving();
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
-    S.cur = d;
-    changes.forEach(function (value, g) { g.value = value; started.delete(g); if (!returning || returning.starts.indexOf(g.name) < 0) rememberGroup(g); });
+    S.cur = d; S.tabId = tabId; S.view = null; S.solo = returning && returning.solo || null; held = returning && returning.live || null;
+    changes.forEach(function (value, g) { desk.docHeld(g); g.value = value; started.delete(g); if (!returning || returning.starts.indexOf(g.name) < 0) rememberGroup(g); });
     if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); forgetGroup(g); } });
     d.groups.forEach(function (g) {
       if (refs && Object.prototype.hasOwnProperty.call(refs, g.name)) groupRefs.set(g, refs[g.name]);
       else if (changes.has(g)) groupRefs.delete(g);
     });
+    if (!returning && picks && Object.keys(picks).length) keepPicks();      // asked for by name: saved, also when this window shows it already
+    routes.chose(d, started);
     paintTitle();
     paintSidebar();
     openTab(tabId, preserveLast, true, returning && returning.live, returning && returning.scroll);
@@ -934,12 +1033,36 @@
     startGroups();
     return true;
   }
+  /** From one card with a window to itself to its page, with the card in sight as it was. */
+  function wholePage() {
+    var f = currentFrame(), uid = S.solo;
+    pushOrigin();
+    f.solo = null;
+    openDashboard(f.dash, f.tab, true, f.groups, f, f.refs);
+    var card = S.cards.find(function (c) { return c.item.uid === uid; });
+    if (card) card.node.scrollIntoView({ block: "nearest" });
+  }
+  function blank(v) { return v == null || v === "" || Array.isArray(v) && !v.length; }
+  /** What this window shows and the saved work does not have (a link, the other window's choice) is saved with the reader's next choice here,
+   *  all of it: half of a pair, a report without its company, would open something nobody chose. */
+  function keepPicks() {
+    S.cur.groups.forEach(function (g) {
+      var kept = desk.groupValue(S.cur.id, g), none = blank(g.value);
+      if (none ? (g.syncFrom || g.resetWith) && !blank(kept) : started.get(g) !== g.value && String(kept) !== String(g.value)) rememberGroup(g);
+    });
+  }
   function paintTitle() {
-    var d = S.cur, sec = S.sections.filter(function (s) { return s.id === d.section; })[0], title = $("dash-title");
+    var d = S.cur, sec = d && S.sections.filter(function (s) { return s.id === d.section; })[0], title = $("dash-title");
     title.textContent = "";
+    if (!d) { title.title = ""; return; }
     if (sec && d.source !== "user") title.appendChild(el("span", { class: "crumb" }, sec.name + " › "));
     title.appendChild(document.createTextNode(d.name));
     title.title = d.description || d.name;
+    if (S.solo) {                                   // one card has this window: where it is from, and the way there
+      var tab = curTab() || d.tabs[0];
+      title.textContent = "";
+      title.append(el("button", { class: "btn", type: "button", id: "whole-page", title: "Show the whole page in this window", onclick: wholePage }, [T.icon("back"), el("span", null, d.name + " › " + tab.name)]));
+    }
   }
   function openDefault(preserveLast) {
     var last = lastSeen();
@@ -985,7 +1108,8 @@
         el("button", { class: "tab-go", type: "button", "aria-current": here ? "page" : null }, t.name));
       // only the open tab has the cross: it keeps its own place there, and no tab is lost by a slip of the hand on the way
       if (here && S.cur.tabs.length > 1) tab.appendChild(el("button", { class: "icon-btn x", type: "button", icon: "close", title: "Delete tab", "aria-label": "Delete tab " + t.name, onclick: function () { deleteTab(t); } }));
-      tab.addEventListener("click", function (e) { if (!e.target.closest(".x")) openTab(t.id); });
+      tab.addEventListener("click", function (e) { if (!e.target.closest(".x") && !beside(e, S.cur.id, t.id)) openTab(t.id); });
+      tab.addEventListener("auxclick", function (e) { if (!e.target.closest(".x")) beside(e, S.cur.id, t.id); });
       tab.addEventListener("dblclick", function (e) { if (!e.target.closest(".x")) renameTab(t); });
       tab.addEventListener("contextmenu", function (e) { e.preventDefault(); T.menu(tab, tabItems(t)); });
       nav.appendChild(tab);
@@ -1003,11 +1127,18 @@
         nav.scrollLeft += e.deltaY; e.preventDefault();
       }, { passive: false });
       nav.addEventListener("scroll", function () { tabArrows(nav); });
-      new ResizeObserver(function () { tabArrows(nav); }).observe(nav);       // the window, the sidebar or a drawer: whatever changes its room
+      new ResizeObserver(function () { showTab(nav); tabArrows(nav); }).observe(nav);       // the window, the sidebar or a drawer: whatever changes its room
     }
-    var active = nav.querySelector(".tab.active");
-    if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    showTab(nav);
     tabArrows(nav);
+  }
+  /** The open tab is in sight, clear of the arrows, also after the window or a drawer changed its room. */
+  function showTab(nav) {
+    var tab = nav.querySelector(".tab.active");
+    if (!tab || nav.scrollWidth <= nav.clientWidth) return;
+    var box = nav.getBoundingClientRect(), r = tab.getBoundingClientRect(), edge = Math.min(40, Math.max(0, (box.width - r.width) / 2));
+    if (r.left < box.left + edge) nav.scrollLeft += r.left - box.left - edge;
+    else if (r.right > box.right - edge) nav.scrollLeft += r.right - box.right + edge;
   }
   function tabArrows(nav) {
     nav.classList.toggle("more-l", nav.scrollLeft > 2);
@@ -1106,13 +1237,17 @@
       return;
     }
     if (g.name === "Bank") cancelCert();
+    changes.forEach(function (_, o) { desk.docHeld(o); });
+    var paired = changes.size && S.cur.groups.every(function (o) { return o.name !== g.syncFrom || String(desk.groupValue(S.cur.id, o)) === String(o.value); });
     if (!automatic && T.selection.entity(g.paramName)) pushOrigin();
     keepParents();
     syncing.forEach(function (ctl, child) {
       if (changes.has(child) || child.syncFrom === g.name) { ctl.abort(); syncing.delete(child); }
     });
-    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); if (automatic === "start") started.set(o, value); else { started.delete(o); rememberGroup(o); } });
+    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); if (automatic === "start") started.set(o, value); else { started.delete(o); if (!automatic || paired) rememberGroup(o); } });
     if (ref) groupRefs.set(g, ref);
+    if (!automatic) keepPicks();
+    routes.chose(S.cur, started);
     if (S.cur && S.cur.id.indexOf("d:") !== 0 && S.state.dashboards[S.cur.id]) S.state.dashboards[S.cur.id] = S.cur;
     paintGroups();
     syncDependentGroups(g);
@@ -1157,6 +1292,7 @@
   }
   function paintGroups() {
     var box = $("groups"); box.textContent = "";
+    routes.mark();
     var tab = curTab(); if (!tab) return;
     function used(g) { return tab.items.some(function (it) { return (it.groups || []).indexOf(g.name) >= 0; }); }
     S.cur.groups.forEach(function (g) {
@@ -1256,7 +1392,7 @@
     templates, resolveDef, STATUS, curTab, setGroup, openDefault,
     showCard, confirmBox, makeCard, paintGroups, paintEmpty, swapChoice,
     $, mergeDashboard, touch, openLibrary, importLayouts, exportLayouts, newDashboard,
-    restartServices, stopTerminal, openSettings, visited
+    restartServices, stopTerminal, openSettings, visited, step: pushOrigin, mark: function () { routes.mark(); }
   });
 
   /** What a pick is called on the screen: the bill's number, or the name in the row clicked, not the id behind it. */
@@ -1311,7 +1447,9 @@
         return c.def && c.def.widgetId === (bls ? "economy_survey_bls_series_bls_obb" : "economy_fred_series_fred_obb");
       });
       if (!target || !search || !/^[A-Za-z0-9_.-]{1,64}$/.test(value)) { T.toast("No matching series card or valid series ID."); return true; }
+      pushOrigin();
       target.chartSeries(value, bls && search.effParams().category);
+      routes.mark();
       return true;
     }
     if (param === "manager_cik") {                    // everything a 13F manager holds: Screener > Lookup & Reference, "Back to" returns
@@ -1504,17 +1642,19 @@
     });
   }
   function showItem(item, saved) {
+    if (S.solo && item.uid !== S.solo) return null;
     routeItem(item);
     applyPrefs(item);
     if (saved && saved.widgetId !== item.widgetId) saved = null;
     var card = makeCard(item, saved && saved.params, saved && saved.place);
     S.cards.push(card);
-    S.grid.add(item, card.node, card.head, card.resize);
+    if (S.solo) $("canvas").appendChild(card.node); else S.grid.add(item, card.node, card.head, card.resize);
     return card;
   }
   function openTab(tabId, preserveLast, viaDashboard, live, scroll) {
-    if (!viaDashboard && tabId !== S.tabId) { pushOrigin(); leaving(); }
+    if (!viaDashboard && tabId !== S.tabId) { pushOrigin(); leaving(); S.solo = held = null; }
     S.tabId = tabId;
+    document.body.classList.toggle("solo", !!S.solo);
     S.cards.forEach(function (c) { c.destroy(); });
     S.cards = [];
     S.grid.clear();
@@ -1523,7 +1663,7 @@
     paintTabs(); paintGroups();
     if (!tab) { paintAIBlocks(); paintEmpty(); if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange(); return; }
     tab.items.forEach(function (item) { showItem(item, live && live.get(item.uid)); });
-    S.grid.layout(true);
+    if (!S.solo) S.grid.layout(true);
     paintFold();
     if (scroll) $("canvas-wrap").scrollTop = scroll;           // back where the reader left the page, below the line about folded cards
     paintAIBlocks();
@@ -1592,11 +1732,16 @@
   function checkAll() { S.cards.forEach(function (c) { c.check(); }); }
   function paintEmpty() {
     var e = $("empty"), tab = curTab();
-    var isEmpty = (!tab || !tab.items.length) && !hasAIBlocks();
+    var isEmpty = (!tab || !tab.items.length || S.solo && !S.cards.length) && !hasAIBlocks();
     e.classList.toggle("hidden", !isEmpty);
     if (!isEmpty) return;
     e.textContent = "";
-    if (!S.cur) {
+    if (S.view) {
+      e.append(el("h2", { role: "status" }, S.view.title), el("div", null, S.view.text));
+      if (S.view.acts.length) e.appendChild(el("div", { class: "empty-acts" }, S.view.acts.map(function (a) { return el("button", { class: "btn", type: "button", onclick: a[1] }, a[0]); })));
+    } else if (S.solo && tab && tab.items.length) {
+      e.append(el("h2", null, "This card was removed"), el("div", null, "It is no longer on " + S.cur.name + " › " + tab.name + "."));
+    } else if (!S.cur) {
       e.appendChild(el("h2", null, "Waiting for the data backends"));
       e.appendChild(el("div", null, "Dashboards appear here as soon as a backend answers."));
     } else {
@@ -1655,7 +1800,6 @@
     if (!await writer.commit(doc, tag, "delete", review, what)) {
       return tag !== writer.version() ? review() : false;
     }
-    if (!list) { returns = returns.filter(function (x) { return x.dash !== id; }); paintBack(); }
     desk.offer(what, before, JSON.stringify(doc), list ? null : [id]);
     return true;
   };
@@ -1688,7 +1832,9 @@
           T.saveState(); openDashboard(c.id, S.tabId);
         });
       } });
-      var open = curTab();
+      var open = curTab(), address = open && routes.address();
+      if (address) items.push("sep", { label: "Open this page in a new window", onClick: function () { T.popOut(S.solo); } });
+      if (address && address !== "#/own") items.push({ label: "Copy the address of this page", onClick: function () { T.copyText(location.origin + location.pathname + address, "Address"); } });
       items.push("sep", { label: "Add tab…", onClick: addTab });
       if (open) items = items.concat(tabItems(open));
       items.push("sep");
@@ -1781,7 +1927,7 @@
     T.whenSaved("Added “" + d.name + "”");
   }
   function openLibrary(sectionId) {
-    if (!S.cur) return;
+    if (!S.cur || S.solo) return T.toast("Open a page first: a widget is added to the page you see.");
     if (!S.lib) S.lib = buildLib();
     var be = "", type = "", area = typeof sectionId === "string" && sectionId !== "sources" ? sectionId : "", total = 0;
     var input = el("input", { type: "search", placeholder: "Search " + S.lib.length.toLocaleString() + " widgets: income statement, yield curve, CDS, CPI, options…", autocomplete: "off" });
@@ -1952,10 +2098,7 @@
   }
   T.previewInitial = function (search) {
     if (!new URLSearchParams(search).has("goto")) return T.openInitialView(search);
-    var original = S.state;
-    S.state = cloneVal(original); S.previewing = true;
-    try { T.openInitialView(search); }
-    finally { S.state = original; S.previewing = false; }
+    onlyShow(function () { T.openInitialView(search); });
   };
   T.openInitialView = function (search) {
     var entry = T.parseGotoSearch(search);
@@ -2321,7 +2464,7 @@
       ]);
     }
     S.booted = true;
-    safely(function () { paintSidebar(); T.previewInitial(window.location.search); pollWarmStatus(); });
+    safely(function () { paintSidebar(); if (!routes.begin(window.location.search)) T.previewInitial(window.location.search); pollWarmStatus(); });
     T.newerDashboards = sets.look;
     sets.look();
     watchReturn();

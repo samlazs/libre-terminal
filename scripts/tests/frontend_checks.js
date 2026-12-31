@@ -2571,7 +2571,7 @@ window.__fcPromise = (async function (T) {
   })();
 
   // ---- mnemonic commands in the Go-To box: <TICKER> <CODE> and standalone codes
-  (function () {
+  await (async function () {                    // two choices of a reader are two events, so the page draws breath between them
     var at = function (q, dash, tab, group, value) {
       var m = T.parseMnemonic(q);
       ok(m && m.cmd === true && m.jump && m.jump.dash === dash && m.jump.tab === tab && m.jump.group === group && m.jump.value === value && m.remember === value,
@@ -2619,8 +2619,8 @@ window.__fcPromise = (async function (T) {
           { name: "RSSD", paramName: "rssd_id", value: "1039502", syncFrom: "Bank", syncUrl: "/x/bank_rssd" }
         ],
         tabs: [{ id: "bank-lookup", name: "Bank Lookup", items: [] }]
-      }];
-      T.S.cur = { id: "d:other", name: "Other", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
+      }, { id: "d:other", name: "Other", section: "macro", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] }];   // Back leads only to what is there
+      T.S.cur = T.S.generated[1];
       T.S.tabId = "main";
       T.saveState = function () {};
       var syncSignals = [];
@@ -2629,11 +2629,13 @@ window.__fcPromise = (async function (T) {
       ok(reqUrls.indexOf("/x/bank_rssd?symbol=BAC") >= 0, "jumpTo triggers dependent RSSD sync for BAC BANK");
       var back = document.getElementById("session-back");
       ok(T.S.cur.groups[1].value == null && back.textContent.includes("Back to Other"), "bank jump masks old RSSD before lookup");
+      await Promise.resolve();
       T.setGroup(T.S.cur.groups[0], "C");
+      await Promise.resolve();
       T.setGroup(T.S.cur.groups[0], "C");
       ok(syncSignals.length === 2 && syncSignals[0].aborted && !syncSignals[1].aborted, "new bank aborts obsolete RSSD lookup");
       back.click();
-      ok(T.S.cur.groups[0].value === "BAC" && back.textContent.includes("Back to Other"), "one Back per entity jump, no duplicate for same bank");
+      ok(T.S.cur.groups[0].value === "BAC" && back.textContent.includes("Back to Other"), "one Back per entity jump, no duplicate for same bank (" + T.S.cur.id + " " + T.S.cur.groups[0].value + ", " + back.textContent + ")");
       var opened, savedOpen = T.openSecurity;
       try {
         T.openSecurity = function (v) { opened = v; };
@@ -4545,7 +4547,7 @@ window.__fcPromise = (async function (T) {
       ok(jumps[jumps.length - 1].param === "document_url" && jumps[jumps.length - 1].value === stories[3].document, "news: a filing opens in the terminal's reader");
       places = card.place(); delete item.news;
       await make();
-      ok(card.node.querySelectorAll(".news-more-box").length === 1 && places.open.length === 1, "news: back again, the story that was open is open");
+      ok(card.node.querySelectorAll(".news-more-box").length === 1 && places.news.open.length === 1, "news: back again, the story that was open is open");
       places = null; item.news = { age: "12" };
       await make();
       ok(/hours=12/.test(urls[urls.length - 1]) && shown().length === 2, "news: an age also asks for that many hours; an undated or older story is not in it");
@@ -6135,12 +6137,13 @@ window.__fcPromise = (async function (T) {
   })();
 
   // Federal Spending: an award opens with its own recipient; the source's own lists open an agency, a recipient and an award by name
-  (function () {
+  await (async function () {
     var keepCur = T.S.cur, keepTab = T.S.tabId, rid = function (n) { return "0000000" + n + "-0000-0000-0000-000000000000-C"; }, got = [], host = document.createElement("div");
     T.S.state.dashboards["user:award"] = { id: "user:award", name: "Award", source: "user", tabs: [{ id: "main", name: "Main", items: [] }],
       groups: [{ name: "Recipient", paramName: "recipient_id", value: rid(1) }, { name: "Award", paramName: "award_id", value: "CONT_AWD_1", optionsParams: { recipient_id: "$recipient_id" } }] };
     try {
       T.openDashboard("user:award", null, true);
+      await Promise.resolve();
       var vals = function () { return T.S.cur.groups.map(function (g) { return g.value; }).join(); };
       T.broadcast({}, "award_id", "CONT_AWD_2", { recipient_id: rid(2), award: "X2" });
       ok(vals() === rid(2) + ",CONT_AWD_2", "an award of someone else brings its recipient along (" + vals() + ")");
@@ -6223,6 +6226,7 @@ window.__fcPromise = (async function (T) {
   await (async function () {
     var keepCur = T.S.cur, keepTab = T.S.tabId, keepReq = T.request, keepTimer = window.setTimeout, again = 0;
     var open = async function (recipient) {
+      T.where.forget("user:own");                         // made anew below, so nothing chosen on the one before is left
       T.S.state.dashboards["user:own"] = { id: "user:own", name: "Own", source: "user", tabs: [{ id: "main", name: "Main", items: [] }],
         groups: [{ name: "Recipient", paramName: "recipient_id", value: recipient, startUrl: "/x/__own" }, { name: "Award", paramName: "award_id", value: null, startUrl: "/x/__own", optionsParams: { recipient_id: "$recipient_id", award_id: "$award_id" } }] };
       T.openDashboard("user:own", null, true);
