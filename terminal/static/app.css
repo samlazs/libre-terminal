@@ -1132,7 +1132,9 @@ button.ai-figure::after { position: absolute; content: ""; inset: -.3em 0; }
 .ai-figure.missing::before { content: "∅"; color: var(--warn); }
 .ai-md .ai-figure:is(:hover, :focus-visible) { color: var(--accent); background: var(--wash); }
 .ai-proof-summary, .ai-proof-links { display: flex; align-items: center; flex-wrap: wrap; font-size: var(--t-sm); color: var(--text-2); }
-.ai-proof-summary { max-width: 100%; }
+.ai-cell-hint { position: fixed; z-index: 10000; pointer-events: none; max-width: min(36rem, calc(100vw - 16px)); overflow-wrap: anywhere; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 10px; font-size: var(--t-sm); line-height: 1.45; }
+.ai-source-line { display: block; color: var(--text); font-variant-numeric: tabular-nums; }
+.ai-proof-summary { max-width: 100%; gap: .5em; }
 .ai-proof-summary button { padding: 0; font-size: inherit; text-align: left; min-height: 24px; cursor: pointer; }
 :root:not([data-style]) .ai-proof-summary button { background: none; color: var(--text-2); min-height: 24px; border: none; cursor: pointer; }
 :root:not([data-style]) .ai-proof-summary button:hover { background: var(--surface-3); }

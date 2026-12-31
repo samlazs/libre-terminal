@@ -4,12 +4,12 @@
   "use strict";
   var el = T.el;
   var states = {
-    "Matched to source": "match", "Calculated": "calc", "Unclear": "unclear", "Conflict": "conflict", "Not found": "missing"
+    "Named": "named", "Calculated": "calc", "Unclear": "unclear", "Conflict": "conflict", "Not found": "missing"
   };
   var reasons = {
     uncited: "The AI did not cite a cell for this number.", amount: "The amount differs from the cited cell.",
     sign: "The signs differ.", scale: "The scales differ.", scope: "The reporting scope differs.",
-    period: "The periods differ.", entity: "The companies differ.", metric: "The items differ.",
+    period: "The periods differ.", entity: "The subjects differ.", metric: "The items differ.",
     currency: "The currencies differ.", unit: "The units differ.", absent: "No matching figure in the data shown to the AI.",
     excerpt: "The figure appears in text without a supporting data row.",
     ambiguous: "The data does not identify one clear match.", typed: "A typed value has no source row.",
@@ -31,6 +31,37 @@
   }
   function display(s) {
     return String(s || "").replace(/_/g, " ").replace(/^./, function (ch) { return ch.toUpperCase(); });
+  }
+  function sourceLine(c) {
+    var ctx = c.context || {}, dims = c.dimensions || {};
+    var period = String(c.period || "").replace(/^Q([1-4]) /, "quarter $1, ").replace(/\bFY(\d{4})/, "fiscal year $1")
+      .replace(/^LTM to /, "12 months to ");
+    if (period && period === c.date && c.date_kind) period = c.date_kind.toLowerCase() + " " + period;
+    var name = ctx.name || c.entity, heading = c.heading || display(c.label || c.field);
+    var parts = [name, dims.segment, dims.name, dims.insider, dims.maturity, period, heading, c.scope, c.basis];
+    // Express the source amount in readable units without copying the answer's rounding.
+    var n = c.value * c.scale, size = Math.abs(n);
+    var scale = size >= 1e12 ? 1e12 : size >= 1e9 ? 1e9 : size >= 1e6 ? 1e6 : 1;
+    var amount = Number.isFinite(n) ? value({ value: Number((n / scale).toPrecision(15)), scale: scale, unit: c.unit }) : value(c);
+    return joined(parts.concat([amount, c.stale && "Stale"]));
+  }
+  // Keep the hint outside scrolling cards and the copyable answer.
+  var hint;
+  function hideHint() {
+    if (hint) hint.remove();
+    hint = null;
+    window.removeEventListener("scroll", hideHint, true);
+    window.removeEventListener("resize", hideHint);
+  }
+  function showHint(button, text) {
+    hideHint();
+    var rect = button.getBoundingClientRect();
+    hint = el("div", { class: "ai-cell-hint", "aria-hidden": "true" }, text);
+    document.body.appendChild(hint);
+    hint.style.left = Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, rect.left)) + "px";
+    hint.style.top = (rect.top > hint.offsetHeight + 12 ? rect.top - hint.offsetHeight - 6 : rect.bottom + 6) + "px";
+    window.addEventListener("scroll", hideHint, true);
+    window.addEventListener("resize", hideHint);
   }
   function fields(c, internal) {
     var ctx = c.context || {}, rows = [], dims = c.dimensions || {};
@@ -95,7 +126,10 @@
       index = (index + by + figures.length) % figures.length;
       var f = figures[index];
       count.textContent = (index + 1) + " of " + figures.length;
-      body.replaceChildren(el("div", { class: "ai-proof-head" }, [el("strong", null, f.raw), el("span", { class: states[f.state] }, f.state)]));
+      body.replaceChildren();
+      if (f.fact) body.appendChild(el("strong", { class: "ai-source-line" }, sourceLine(f.fact)));
+      if (f.state !== "Named") body.appendChild(el("div", { class: "ai-proof-head" },
+        [el("strong", null, f.raw), el("span", { class: states[f.state] }, f.state)]));
       if (reason(f)) body.appendChild(el("div", { class: "ai-proof-note" }, reason(f)));
       describe(f, safe, function (name, amount, rows, links, expression) {
         var section = el("section", null, el("div", { class: "ai-proof-head" }, [el("b", null, name), el("b", null, amount)]));
@@ -118,7 +152,7 @@
     }
     var box = el("div", { class: "modal ai-evidence" }, [
       T.modalTitle("Figure evidence", function () { modal.close(); }, [button("Previous", -1), count, button("Next", 1)]), body,
-      el("div", { class: "modal-acts" }, [el("span", { class: "muted small" }, "Compared with data shown to the AI."),
+      el("div", { class: "modal-acts" }, [el("span", { class: "muted small" }, "Source data shown to the AI."),
         el("button", { type: "button", class: "btn", onclick: function () { copy(citation(figures[index], safe), this, "Source"); } }, "Copy details")])
     ]);
     box.addEventListener("keydown", function (e) {
@@ -133,8 +167,11 @@
     }
   }
   T.aiEvidence = function (text, rows, safe, copy) {
-    var last = 0;
-    var figures = rows.filter(function (f) {
+    var last = 0, uncited = 0;
+    var figures = rows.map(function (f) {
+      return f && f.state === "Matched to source" ? Object.assign({}, f, { state: "Named" }) : f;
+    }).filter(function (f) {
+      if (f && (f.state === "Uncited" || (f.why || []).includes("uncited"))) { uncited++; return false; }
       if (!f || !Object.hasOwn(states, f.state) || !f.raw || !Number.isInteger(f.start) || f.start < last ||
           !Number.isInteger(f.end) || f.end > text.length || text.slice(f.start, f.end) !== f.raw) return false;
       last = f.end;
@@ -143,10 +180,11 @@
     function show(i) { open(figures, i, safe, copy); }
     function mark(i, str) {
       var f = figures[i], c = f.fact;
-      var label = joined([f.raw, f.state, c && c.entity, c && (c.heading || display(c.label)),
-        c && c.period, c && Object.values(c.dimensions || {}).join(" · ")]);
+      var label = joined([f.state !== "Named" && f.state, c && sourceLine(c), reason(f)]);
+      function reveal() { showHint(this, label); }
       return el("button", { class: "ai-figure " + states[f.state], type: "button", "aria-haspopup": "dialog",
-        "aria-label": label, title: label, onclick: function () { show(i); } }, str);
+        "aria-label": joined([f.raw, label]), onmouseenter: reveal, onfocus: reveal, onmouseleave: hideHint, onblur: hideHint,
+        onkeydown: function (e) { if (e.key === "Escape") hideHint(); }, onclick: function () { hideHint(); show(i); } }, str);
     }
     var summary = el("div", { class: "ai-proof-summary" });
     var problems = ["Conflict", "Not found", "Unclear"], counts = [];
@@ -154,14 +192,15 @@
       var n = figures.filter(function (f) { return f.state === state; }).length;
       if (n) counts.push(n + " " + state.toLowerCase() + (state === "Conflict" && n > 1 ? "s" : ""));
     });
-    if (figures.length) {
+    if (figures.length && (counts.length || !uncited)) {
       var first = problems.find(function (state) { return figures.some(function (f) { return f.state === state; }); });
       var total = figures.length + (figures.length === 1 ? " figure" : " figures");
       summary.appendChild(el("button", { type: "button", onclick: function () {
         show(first ? figures.findIndex(function (f) { return f.state === first; }) : 0);
-      } }, counts.length ? counts.join(", ") + " of " + total : total + " checked"));
+      } }, counts.length ? counts.join(", ") + " of " + total : total + " with sources"));
     }
-    if (figures.length !== rows.length) summary.appendChild(el("span", null, "Some figure evidence is unavailable."));
+    if (uncited) summary.appendChild(el("span", null, uncited + (uncited === 1 ? " figure" : " figures") + " without a source"));
+    if (figures.length + uncited !== rows.length) summary.appendChild(el("span", null, "Some figure evidence is unavailable."));
     return { ranges: figures.map(function (f, i) { return [f.start, f.end, i]; }), mark: mark, raws: [],
       summary: summary.childElementCount ? summary : null,
       cited: function () {

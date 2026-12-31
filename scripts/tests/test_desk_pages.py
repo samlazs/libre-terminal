@@ -23,8 +23,18 @@ pictures = Path(sys.argv[sys.argv.index("--pictures") + 1]) if "--pictures" in s
 config = dict(providers.DEFAULTS, mode="local", local_model="Offline", allowed_providers=["local:ollama"])
 providers.load_config = lambda: config
 now = {"k": 1.0}
-M.query = lambda view, params=None, *, port=None, timeout=None: {
-    "results": [{"year": f"{y}-12-31", "revenue": (100.0 + y) * now["k"], "cost": 50.0} for y in range(2021, 2026)], "as_of": "2025-12-31", "currency": "USD", "sources": [{"name": "SEC"}]}
+sample = [(2021, 79, 34, 19, 20), (2022, 63, 36, 2, 8), (2023, 54, 32, 1, 2),
+          (2024, 53.1, 35, -11, -19), (2025, 56, 34, 2, -8)]
+
+
+def query(view, params=None, *, port=None, timeout=None):
+    rows = [dict(period=f"FY{y}", symbol="INTC", period_ending=f"{y}-12-31",
+                 revenue=r * 1e9 * now["k"], cost=c * 1e9, cost_of_revenue=c * 1e9, operating_income=o * 1e9, net_income=n * 1e9)
+            for y, r, c, o, n in sample]
+    return dict(view=view, results=rows, as_of="2025-12-31", currency="USD", sources=[{"name": "SEC"}])
+
+
+M.query = query
 http_api.PING_S = 0.25                                            # a page that is gone is noticed at the next ping
 gate = threading.Event()
 gate.set()
@@ -39,16 +49,25 @@ def answer(turn, message, _cfg, emit, *_):
     def data():
         return do("company_financials", symbol="INTC", statement="income", period="annual")["tool_call_id"]
     if "turnaround" in message:
-        do("workspace_set_brief", markdown="Revenue is up and costs are flat.")
+        ref = data()
+        lines = ["**Intel returned to an operating profit. It still reported a net loss.**", "",
+                 "Here is how the last five fiscal years compare.", ""]
+        for i, (year, sales, cost, operating, net) in enumerate(sample, 1):
+            def amount(value, field):
+                return f"{'-' if value < 0 else ''}${abs(value)}B[{ref}:{i}:{field}]"
+            lines.append(f"- Intel FY{year} revenue was {amount(sales, 'revenue')}. Cost of revenue was {amount(cost, 'cost_of_revenue')}. "
+                         f"Operating income was {amount(operating, 'operating_income')} and net income was {amount(net, 'net_income')}.")
+        brief = "\n".join(lines)
+        do("workspace_set_brief", markdown=brief)
         do("workspace_add_card", widgetId="x_board", backend="x", params={}, title="Live board", w=20, h=12)
         gate.wait(20)
-        do("workspace_add_chart", tool_call_id=data(), x_field="year", y_fields=["revenue"], chart_type="bar", title="Revenue", w=20, h=12)
-        return {"text": "The business is growing."}
+        do("workspace_add_chart", tool_call_id=ref, x_field="period_ending", y_fields=["revenue"], chart_type="bar", title="Revenue", w=20, h=12)
+        return {"text": brief}
     if "Add the costs" in message:
-        do("workspace_add_chart", tool_call_id=data(), x_field="year", y_fields=["revenue", "cost"], chart_type="bar", title="Revenue and cost", replace_item_id="g1")
+        do("workspace_add_chart", tool_call_id=data(), x_field="period_ending", y_fields=["revenue", "cost"], chart_type="bar", title="Revenue and cost", replace_item_id="g1")
         return {"text": "The chart now has the costs."}
     if "slow" in message:
-        do("workspace_add_chart", tool_call_id=data(), x_field="year", y_fields=["cost"], title="Half done")
+        do("workspace_add_chart", tool_call_id=data(), x_field="period_ending", y_fields=["cost"], title="Half done")
         while not turn.cancel.wait(0.05) and not gate.is_set():
             pass
         return {"text": "" if turn.cancel.is_set() else "Done after all.", "stopped": "cancelled" if turn.cancel.is_set() else None}
@@ -127,6 +146,14 @@ try:
     check(js("D.text('#page-line').includes('1 saved block, read') && D.text('#page-line').includes('1 live card')"), "the line above the cards says what is saved and what is live")
     check(js("D.node('ai-g1').querySelector('.w-foot').innerText.includes('SEC') && D.node('ai-g1').querySelector('.w-foot').innerText.includes('data as of 2025-12-31') && D.node('ai-g1').querySelector('.w-foot').innerText.includes('Saved ')"),
           "a chart says its source, the date of its figures and when it was read")
+    for style in ("pro", "glass"):
+        js(f"T.appearance.choose('{style}',false); 1")
+        check(js("D.q('.style-switch button[aria-pressed=true]').dataset.look") == style, "selected style " + style)
+        for scope in ("[data-uid='ai-b1']", ".ai-drawer"):
+            check(js(f"""D.q("{scope}").querySelectorAll('.ai-figure.named').length === 20"""),
+                  f"20 cells in {scope} " + js(f"""D.q("{scope}").innerText""")[:850])
+        picture(style + "-long")
+    js("T.appearance.choose('',false); 1")
     picture("finished")
 
     # ---- a follow-up changes one chart where it stands; the live card beside it does not load again

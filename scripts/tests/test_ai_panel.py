@@ -41,7 +41,7 @@ text = "## Year in review\nIllustrative figures for FY2024.\n"
 figures = []
 
 
-def figure(prefix, raw, state="Matched to source", fact=row, **extra):
+def figure(prefix, raw, state="Named", fact=row, **extra):
     global text
     text += prefix
     start = len(text.encode("utf-16-le")) // 2
@@ -97,7 +97,16 @@ try:
         js("q('.ai-log').scrollTop=0")
         check(js("q('.ai-proof-summary').innerText.includes('1 conflict, 1 not found, 1 unclear of 18 figures')"), "problems first")
         picture(style + "-answer")
+        x, y = js("(() => {const r=q('.ai-figure').getBoundingClientRect();return [r.left+3,r.top+4]})()")
+        page.move(x, y)
+        expected = "Intel Corp · fiscal year 2024 · Revenue · Reported · 53.101 billion USD"
+        check(js("q('.ai-cell-hint')?.textContent") == expected, "hover names the cell")
+        page.move(1, 1)
+        js("q('.ai-figure').blur(); q('.ai-figure').focus()")
+        check(js("q('.ai-cell-hint')?.textContent") == expected, "focus names the cell")
+        picture(style + "-hint")
         click(".ai-figure")
+        check(js("q('.ai-proof-body').firstChild.textContent") == expected, "same identity first in panel")
         check(js("read().includes('53,101') && read().includes('USD') && read().includes('million') && read().includes('Intel Corp')"), style + " source row")
         check(js("q('.ai-evidence a').href") == filing, "direct filing")
         page.press("ArrowRight")
@@ -131,6 +140,13 @@ try:
           {raw:'100',state:'Conflict',start:4,end:7}, {raw:'999',state:'Calculated',start:0,end:3}]});
         return md.querySelectorAll('.ai-figure').length===1 && md.firstChild.firstChild.textContent==='100 ';
     })()"""), "never guess an offset from the displayed amount")
+    check(js("""(() => {
+        const md=T.ai.renderMarkdownSafe('100 200 300', {figures:[
+          {raw:'100',state:'Uncited',start:0,end:3}, {raw:'200',state:'Unclear',why:['uncited'],start:4,end:7},
+          {raw:'300',state:'Uncited',start:8,end:11}]});
+        return !md.querySelector('button') && md.evidence.summary.textContent==='3 figures without a source' &&
+          md.evidence.cited()==='100 200 300';
+    })()"""), "uncited numbers are plain text in chat and copy, including saved replies")
     page.size(2560, 1440)
     js("T.appearance.choose('pro', false); 1")
     click(".ai-ctx-pill")
