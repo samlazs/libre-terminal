@@ -172,13 +172,14 @@
       function older(held) {
         if (copies) copies.remove();
         var go = button("Remove it there too", async function () {
-          go.disabled = true;
+          if (busy) return;
+          work(true, "Removing it…");
           try {
             var j = await post({ remove_copies: { name: name, ids: held.map(function (c) { return c.id; }) } }), out = j.removal || {};
-            take(j); copies.remove(); copies = null;
+            take(j); copies.remove(); copies = null; work(false); field.focus();
             if ((out.failed || []).length) { older((j.copies || []).filter(function (c) { return out.failed.some(function (f) { return f.id === c.id; }); })); copies.prepend(el("div", { class: "key-msg err" }, out.failed.map(function (f) { return f.file + ": " + f.reason; }).join(" · "))); }
             else tell("Cleared, also in the older files.");
-          } catch (e) { go.disabled = false; tell(said(e), "err"); }
+          } catch (e) { work(false); tell(said(e), "err"); }
         });
         copies = el("div", { class: "key-copies" }, [el("span", null, "Older copies still hold it: " + held.map(function (c) { return c.file; }).join(", ") + ". Everything else in them stays."), go]);
         msg.after(copies);

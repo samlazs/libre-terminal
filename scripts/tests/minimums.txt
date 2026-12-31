@@ -201,7 +201,7 @@ test_sec_quarters 20 20 20
 test_sec_statements_once 15 15 15
 test_segments 87 87 87
 test_series_search 5 5 5
-test_settings 58 58 58 browser
+test_settings 59 59 59 browser
 test_shipping 25 25 25
 test_short_volume 55 55 55
 test_shorts 43 43 43

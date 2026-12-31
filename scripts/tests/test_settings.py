@@ -325,6 +325,8 @@ try:
     check(page.js("document.activeElement.id") == "set-tab-help" and page.js("[...document.querySelectorAll('.keys-list .help-row')].length") == len(listed), "all of them stand in it")
     page.press("ArrowLeft")
     check(page.js("document.activeElement.id === 'set-tab-data' && !document.getElementById('set-data').hidden && document.getElementById('set-help').hidden"), "the arrow keys go through the tabs")
+    check(page.js("T.settings.open('look'); document.activeElement.id") == "set-tab-look", "a pane opened from within Settings takes the cursor along")
+    page.js("T.settings.open('data'); 1")
     names = page.js("[...document.querySelectorAll('.ai-settings .ai-tab')].map(b => b.textContent)")
     check(names == ["Keys", "Look", "AI", "Data", "Help"], f"keys, look, AI, data, help ({names})")
     for tab in ("keys", "look", "data", "help"):

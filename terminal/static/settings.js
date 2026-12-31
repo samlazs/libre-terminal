@@ -147,7 +147,7 @@
       m = T.modal(el("div", { class: "modal ai-settings" }, [
         T.modalTitle("Settings", function () { m.close(); }, [el("div", { class: "ai-tabs", role: "tablist", "aria-label": "Settings" }, ids.map(function (k) { return tabs[k]; })), el("span", { class: "spacer" })]), body
       ]), function () { if (open === m) open = null; }, "Settings");
-      m.show = show;
+      m.show = function (id) { show(id); tabs[id].focus({ preventScroll: true }); };       // from inside a pane: the button pressed is gone from sight
       m.key = function (now) { made.keys.open(now.key, now.card); };
       open = m;
       show(pane);
