@@ -141,7 +141,7 @@ try:
     quiet()
     check(js("D.uids() === 'ai-b1,ai-c1,ai-g1' && D.place('ai-g1') === place && D.node('ai-c1').mark === 1") and sum(a.startswith("/x/board") for a in asked) == loads,
           "the chart changed in its place and the live card did not load again")
-    check(js("D.node('ai-b1').querySelector('.ai-stale').innerText.includes('changed after this was written') && D.text('#page-line').includes('1 text older than the figures beside it')"),
+    check(js("D.node('ai-b1').querySelector('.ai-stale').innerText.includes('“Revenue” (now “Revenue and cost”) changed after this was written') && D.text('#page-line').includes('1 text older than the figures beside it')"),
           "the text of the first answer says that a chart it was written with changed")
     picture("out-of-date")
 

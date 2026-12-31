@@ -333,7 +333,7 @@
       var note = c.node.querySelector(".ai-stale");
       if (note) note.remove();
       if (!stale.length) return;
-      var names = stale.slice(0, 2).map(function (x) { return "“" + x.title + "”"; }).join(" and ") + (stale.length > 2 ? " and " + (stale.length - 2) + " more" : ""), gone = stale.every(function (x) { return x.gone; });
+      var names = stale.slice(0, 2).map(function (x) { return "“" + x.title + "”" + (x.now ? " (now “" + x.now + "”)" : ""); }).join(" and ") + (stale.length > 2 ? " and " + (stale.length - 2) + " more" : ""), gone = stale.every(function (x) { return x.gone; });
       note = el("div", { class: "ai-stale", role: "status" }, [el("span", null, names + (gone ? stale.length > 1 ? " were" : " was" : "") + (gone ? " removed after this was written." : " changed after this was written. The text still says what was there before."))]);
       if (T.ai && T.ai.canChange(c.item)) note.appendChild(el("button", { class: "link-btn", type: "button", onclick: function () { T.ai.change(c.item, name(), "Update this text to the figures that are on the page now."); } }, "Ask for a new text"));
       c.node.insertBefore(note, c.body);

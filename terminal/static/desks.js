@@ -475,6 +475,9 @@
       var was = basis[id], it = items.find(function (x) { return x.uid === "ai-" + id; });
       if (!it) return true;
       return it.block ? it.block.sig !== was.sig : !sameParams(T.savedItem(it).params, was.params);
-    }).map(function (id) { return { title: basis[id].title, gone: !items.some(function (x) { return x.uid === "ai-" + id; }) }; });
+    }).map(function (id) {
+      var it = items.find(function (x) { return x.uid === "ai-" + id; }), now = it && (it.block ? it.block.title : it.title);
+      return { title: basis[id].title, now: now && now !== basis[id].title ? now : "", gone: !it };
+    });
   };
 })(window.T);

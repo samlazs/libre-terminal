@@ -1377,7 +1377,7 @@
       if (aim) aimBox.append(el("span", { class: "ai-ctx-pill on", title: "The answer changes this block, in its place" }, [el("span", { class: "ai-ctx-lbl" }, "Change: " + aim.title),
         el("button", { class: "ai-ctx-x", type: "button", title: "Ask about the whole desk instead", icon: "close", onclick: dropTarget })]));
       if (opts.aboveInput) opts.aboveInput.classList.toggle("hidden", T.desks.on());
-      input.placeholder = aim ? "What should be different?" : T.desks.on() && msgsFor(activeKey()).length ? "Ask on, or say what to change on this desk" : "Ask about a company, a market or the data on screen";
+      input.placeholder = aim ? "What should be different?" : T.desks.on() && msgsFor(activeKey()).length ? "Ask on, or say what to change on this desk" : T.desks.on() ? "Ask about a company or a market" : "Ask about a company, a market or the data on screen";
     }
     function paintButtons() {
       var t = A.turn, busy = !!t || isBusy(activeKey());
