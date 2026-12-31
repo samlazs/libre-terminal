@@ -6456,6 +6456,16 @@ window.__fcPromise = (async function (T) {
         bar.style.width = w + "px"; T.fitTopbar();
         ok(!cut().length && bar.scrollWidth <= bar.clientWidth, "top bar with two groups cuts nothing at " + w + " px (" + [bar.className, bar.scrollWidth, cut()] + ")");
       });
+      // the venue and currency at the end of a box stand clear of its rounded edge, in every look
+      var look = document.documentElement.getAttribute("data-style");
+      try {
+        [null, "pro", "glass"].forEach(function (style) {
+          if (style) document.documentElement.setAttribute("data-style", style); else document.documentElement.removeAttribute("data-style");
+          var said = document.createRange(), box = groups.querySelector(".group"); said.selectNodeContents(box.querySelector("span"));
+          var room = box.getBoundingClientRect().right - said.getBoundingClientRect().right;
+          ok(room >= 6, "currency stays inside its box, look " + (style || "standard") + " (" + room.toFixed(1) + " px)");
+        });
+      } finally { if (look == null) document.documentElement.removeAttribute("data-style"); else document.documentElement.setAttribute("data-style", look); }
     } finally {
       if (keepStyle == null) bar.removeAttribute("style"); else bar.setAttribute("style", keepStyle);
       side.className = keepSide;
