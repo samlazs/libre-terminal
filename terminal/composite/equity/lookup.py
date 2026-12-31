@@ -11,6 +11,7 @@ from collections import OrderedDict
 
 import columns
 import composite as C
+import day_close
 
 # Everything here works without an API key (Yahoo Finance through the V5 backend, Yahoo's public peer list,
 # FRED's public CSV when no FRED key is set).
@@ -376,6 +377,10 @@ def snapshot(symbol="AAPL", **_):
                         "groups": [{"title": t, "rows": [list(r) for r in g]} for t, g in groups]}}
         out.update(snapshot_row(sym, p, m, q, st, ccy, bank))
         stamp = C.newest_date([q.get("last_timestamp"), q.get("timestamp"), q.get("date")])          # a quote's own time, when the feed sends one
+        if not stamp and ok_last and m.get("price_return_1y") is not None:           # the feed gives no time: the day whose close this price is
+            closes = C._safe(C.history, [sym], C.horizon_date(C._today(), "1Y") - dt.timedelta(days=10)) or {}
+            day, close = (closes.get(sym) or [(None, None)])[-1]
+            stamp = str(day)[:10] if close and day_close.same(close, last_n) else None
         if stamp:
             out["as_of"] = stamp
         else:

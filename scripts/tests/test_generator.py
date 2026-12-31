@@ -343,11 +343,11 @@ else:
     _own = _tab("d:eq-company", "ownership-insiders")["items"]
     _ow = [it["widgetId"] for it in _own]
     check([it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))]
-          and _ow == ["x_ownership", "x_top_holders", "x_holder_moves", "x_insider_people", "x_insider_flow", "x_holders_13f", "yfinance_ownership_mutual_fund_yfinance_obb", "x_schedule_13d",
+          and _ow == ["x_ownership", "x_top_holders", "x_holder_moves", "x_insider_people", "x_insider_flow", "x_holders_13f", "yfinance_ownership_mutual_fund_yfinance_obb", "etf_equity_exposure_nasdaq_obb", "x_schedule_13d",
                       "x_insider_trades", "equity_fundamental_management_yfinance_obb", "sec_executive_compensation_sec_obb", _ow[-1]],
           f"Ownership & Insiders stays one tab: summary, holders, insiders, stakes over 5%, every insider trade, management ({_ow})")
-    check([it["widgetId"] for it in _own if it.get("mk") == ["us"]] == ["x_holder_moves", "x_insider_people", "x_insider_flow", "x_holders_13f", "x_schedule_13d", "sec_executive_compensation_sec_obb"],
-          "the cards that read U.S. filings only say so: the page folds them for a listing elsewhere")
+    check([it["widgetId"] for it in _own if it.get("mk") == ["us"]] == ["x_holder_moves", "x_insider_people", "x_insider_flow", "x_holders_13f", "etf_equity_exposure_nasdaq_obb", "x_schedule_13d", "sec_executive_compensation_sec_obb"],
+          "the cards that cover U.S. listings only say so: the page folds them for a listing elsewhere")
     check({"yfinance_ownership_major_yfinance_obb", "equity_ownership_share_statistics_yfinance_obb", "sec_beneficial_ownership_sec_obb", "yfinance_ownership_insider_purchases_yfinance_obb",
            "yfinance_ownership_insider_roster_yfinance_obb", "sec_pay_versus_performance_sec_obb"} <= {c["w"] for c in _own[-1]["choices"]}, "the sources' own tables are in the last card's library")
     for _t in next(d for d in dashes if d["id"] == "d:eq-company")["tabs"]:                # no half-empty row between cards at any width

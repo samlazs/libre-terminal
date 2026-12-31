@@ -516,15 +516,18 @@ MOVED_UIDS = {
         "d:markets": {
             "overview-0": "overview-1",
             "overview-1": None,
-            "overview-3": "equities-9",
+            "overview-3": "equities-6",
             "overview-5": "overview-6",
             "overview-6": "overview-5",
             "overview-7": None,
-            "overview-8": "equities-8",
+            "overview-8": "equities-5",
             "overview-9": "overview-3",
             "overview-10": "overview-9",
             "overview-11": None,
-            "equities-8": "equities-10",
+            "equities-5": None,
+            "equities-6": "equities-7",
+            "equities-7": "equities-8",
+            "equities-8": "equities-9",
         },
         # Company: the snapshot leads and holds the consensus; the record cards of Price & Peers are one card with a picker
         "d:eq-company": {

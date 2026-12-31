@@ -34,11 +34,11 @@ DASHBOARDS = [
         # layout review 1.5 / 2.1: world indices, the sector ranking and volatility on the first screen; the movers trio lives in
         # Screeners & Movers, the theme ranking and table in Screeners > Themes
         T("Equities", rows=[[X("board", 15, 14, preset="global_indices"), X("perf_bars", 12, 14, preset="us_sectors", period="1M"), X("board", 13, 14, preset="volatility")],
-                            [PERF("^GSPC,^STOXX50E,^N225,^HSI,EEM", w=20, h=12, title="Normalized Performance: world equities"),
-                             X("heatmap", 20, 12, title="Market Heatmap")],
-                            [X("perf_bars", 14, 12, preset="global_markets", period="1M"), X("perf_bars", 13, 12, preset="us_industries", period="1M"),
-                             X("board", 13, 12, preset="us_factors")],          # one horizon per row (review G2)
-                            [X("board", 20, 16, preset="futures_brief"), X("board", 20, 16, preset="global_markets")],          # until 2.0 on the Overview
+                            [PERF("^GSPC,^STOXX50E,^N225,^HSI,EEM", w=13, h=12, title="Normalized Performance: world equities"),
+                             X("heatmap", 15, 12, title="Market Heatmap"), X("board", 12, 12, preset="futures_brief")],
+                            # one horizon per row (review G2); the board of the country funds sorts by any horizon, so it stands for their ranking too
+                            [X("board", 14, 12, preset="global_markets"), X("perf_bars", 13, 12, preset="us_industries", period="1M"),
+                             X("board", 13, 12, preset="us_factors")],
                             [X("market_scatter", 40, 22, title="Market Scatter", groups=[])]]),
         # layout review 2.1: what moved in rates and credit; curves, policy-rate history and liquidity live in Rates & Curves
         T("Rates & Credit", rows=[[X("global_yields", 24, 20), X("policy_rates", 16, 20)],

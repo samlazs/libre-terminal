@@ -137,7 +137,7 @@ try:
     C.cached_complete = lambda key, ttl, fn: fn()
     DATA = {"equity/profile": {"name": "Test Co", "currency": "EUR", "stock_exchange": "GER", "sector": "Technology", "industry_category": "Software", "long_description": "Makes things.", "company_url": "https://www.test.example"},
             "equity/fundamental/metrics": {"market_cap": 1e9, "currency": "EUR", "pe_ratio": 20.04, "forward_pe": 18.0},
-            "equity/price/quote": {"currency": "EUR", "exchange": "GER", "last_price": 100.0, "prev_close": 98.0, "year_low": 80.0, "year_high": 130.0, "timestamp": "2026-12-29T17:35:00+01:00"},
+            "equity/price/quote": {"currency": "EUR", "exchange": "GER", "last_price": 100.0, "prev_close": 98.0, "year_low": 80.0, "year_high": 130.0, "timestamp": None},
             "equity/estimates/consensus": {"target_consensus": 120.0, "target_median": 121.0, "target_low": 90.0, "target_high": 140.0, "number_of_analysts": 12, "current_price": 100.0, "currency": "EUR", "recommendation": "buy", "recommendation_mean": 1.9}}
     C._first = lambda path, sym, **kw: DATA.get(path, {})
     fresh()
@@ -149,6 +149,14 @@ try:
     check(list(groups) == ["Price", "Valuation", "Profitability and growth", "Analysts"] and all(len(g) == 6 for g in groups.values()), "four groups of six figures")
     check(groups["Valuation"]["P/E, last 12 months"] == "20.0x" and "120.00 EUR" in groups["Analysts"]["Mean target"] and "+20" in groups["Analysts"]["Mean target"], f"figures with their unit; the target with its distance ({groups['Analysts']})")
     apart = [v for g in groups.values() for k, v in g.items() if k != "Median target" and v.split(" (")[0].split(" – ")[0].rstrip("x") not in out["content"]]
+    check(not out.get("as_of") and out.get("as_of_na"), "a quote without a time and without a daily close beside it is not dated by guess")
+    kept, DATA["equity/fundamental/metrics"]["price_return_1y"], DATA["equity/price/quote"]["timestamp"] = C.history, 0.05, None
+    for last, want in ((100.0, "2026-12-30"), (99.0, None)):
+        C.history = lambda syms, start, **k: {s: [("2025-12-29", 95.0), ("2025-12-30", 95.2), ("2026-12-29", 98.0), ("2026-12-30", last)] for s in syms}
+        fresh()
+        got = C.dispatch("snapshot", {"symbol": "SAP.DE"})
+        check((got.get("as_of") or None) == want, f"the price is of the day whose close it is, and of no day when it is not that close ({last}: {got.get('as_of')})")
+    C.history = kept
     check(not apart, f"the card says what the text of the view says, and the median target beside it ({apart})")
 finally:
     C._first, C._usd_rates, C.cached_complete = saved

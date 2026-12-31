@@ -492,6 +492,7 @@ input.ask { width: 100%; font-size: var(--t-title); padding: 7px 9px; }
 .pf h4 { margin: 0 0 2px; color: var(--muted); font-size: var(--t-sm); font-weight: 600; } .pf dl { margin: 0; }
 .pf dl > div { display: flex; justify-content: space-between; gap: 10px; padding: 1.5px 0; border-bottom: 1px solid var(--hair); font-size: var(--t-body); line-height: 1.45; }
 .pf dt { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pf dd { margin: 0; flex: none; white-space: nowrap; color: var(--text); font-variant-numeric: tabular-nums; } .pf dd.na { color: var(--muted); }
+.pf .pos { color: var(--up); } .pf .neg { color: var(--down); }
 .pf-note { margin: 6px 0 0; color: var(--muted); font-size: var(--t-sm); }
 @container (max-width: 1250px) { .pf dl > div { font-size: var(--t-sm); line-height: 1.6; } }
 @container (min-width: 1500px) { .pf-b { gap: 8px 28px; grid-template-columns: minmax(0, 1.5fr); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
