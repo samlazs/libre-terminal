@@ -242,7 +242,7 @@ DASHBOARDS = [
             [X("schedule_13d", 40, 9, title="5%+ Holders (Schedule 13D / 13G)", mk=["us"])],
             [X("insider_trades", 40, 15)],
             [W("equity/fundamental/management", 20, 12), W("sec/executive_compensation", 20, 12, compact=True, mk=["us"])],
-            [LIB("More Ownership & Pay", ["sec/beneficial_ownership", "sec/pay_versus_performance", "sec/management_profiles", "equity/fundamental/management_compensation",
+            [LIB("More Ownership & Pay", ["x:shareholder_votes", "sec/beneficial_ownership", "sec/pay_versus_performance", "sec/management_profiles", "equity/fundamental/management_compensation",
                                                "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/major_holders", "x:form_144"], w=40, h=9,
                  first="equity/ownership/share_statistics")],
         ], whole=True),

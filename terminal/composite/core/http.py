@@ -130,6 +130,10 @@ PROVIDERS = {
     # fails must not block the others (down_for=0)
     "sec_efts":    dict(timeout=20, attempts=3, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
                         cooldown_on_429=600, down_for=0, ua=DEFAULT_UA),
+    # ExecScout's public vote files (0.17 and 1.72 MB in December 2026) returned no rate-limit headers.
+    # Read one at a time and reuse the same two snapshots across tickers for an hour.
+    "execscout":   dict(timeout=9, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.2,
+                        cooldown_on_429=60, down_for=0, ua="Libre-Terminal (+https://github.com/samlazs/libre-terminal)"),
     # Government Publishing Office: bill status files, the Congressional Record (public files, no key)
     "govinfo":     dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=300, down_for=0, ua=DEFAULT_UA),
@@ -300,6 +304,8 @@ def provider_of(url: str) -> str:
         return "deribit_api"
     if host == "efts.sec.gov":
         return "sec_efts"
+    if host == "execscout.org":
+        return "execscout"
     if host == "www.sec.gov" and path.startswith("/files/datastandardsinnovation/data/") and path.endswith("_bdc.zip"):
         return "sec_bdc"
     if host == "www.sec.gov" and path.startswith("/files/") and "/form-13f-data-sets/" in path and path.endswith("_form13f.zip"):

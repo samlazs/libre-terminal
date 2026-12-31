@@ -331,6 +331,8 @@ else:
 
     check(sum(len(d["tabs"]) for d in dashes) == 121, f"121 built tabs (Company > Segments added; one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
     _own = _tab("d:eq-company", "ownership-insiders")["items"]
+    check("x_shareholder_votes" in {c["w"] for c in _own[-1]["choices"]} and _own[-1]["widgetId"] == "equity_ownership_share_statistics_yfinance_obb",
+          "shareholder votes are an option in More Ownership & Pay, with share statistics still the default")
     _ow = [it["widgetId"] for it in _own]
     check([it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))]
           and _ow == ["x_ownership", "x_top_holders", "x_holder_moves", "x_insider_people", "x_insider_flow", "x_holders_13f", "yfinance_ownership_mutual_fund_yfinance_obb", "x_schedule_13d",

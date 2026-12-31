@@ -1532,6 +1532,17 @@ def _sec_events():
                  _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
                  _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),
                  _col("note", "Note", "text", "Why a figure is blank, or who else reports the same shares."), link]),
+        _w("x_shareholder_votes", "Shareholder Votes", "How shareholders voted on executive pay and each board nominee. The advisory pay vote comes first, "
+           "then director elections from lowest support to highest. S&P 500 meeting results from SEC filings via ExecScout (CC BY 4.0).",
+           "table", "/x/shareholder_votes", [_p("symbol", "Symbol", "AAPL", "Ticker in the S&P 500 voting snapshot.")],
+           "Fundamentals", ["ExecScout", "SEC EDGAR"], w=40, h=14, refetch=3600000,
+           cols=[_col("vote", "Vote", "text", "Advisory vote on executive pay or nominee for director.", pinned="left"),
+                 _yld("support", "Support", "Votes for as a percent of votes for, against and withheld. Excludes abstentions and broker non-votes."),
+                 _col("votes_for", "For", formatterFn="int", unit="count"),
+                 _col("against", "Against", formatterFn="int", unit="count"),
+                 _col("withheld", "Withheld", formatterFn="int", unit="count"),
+                 _col("abstain", "Abstained", formatterFn="int", unit="count"),
+                 _col("meeting", "Meeting", "dateString", "Date of the shareholder meeting."), link]),
         _w("x_ownership", "Ownership Summary", "Four answers in a line each: who owns the company, whether institutions add or leave, whether insiders buy or sell by their own choice, "
            "and whether a holder has filed a Schedule 13D, which allows it to seek influence. Each with its date; click one for the card behind it. Outside the U.S.: what Yahoo Finance "
            "and, for Canada, TMX publish.",
