@@ -165,6 +165,8 @@ try:
         check(at == first, f"{card} begins with {first}: {at}")
         check(sorted(side()) == sorted(names(keys)) and SHIPPED[has]["name"] in side() and SHIPPED[lacks]["name"] not in side(), f"{card}: the list on the left holds these dashboards: {side()}")
         check(tabs() == [t["name"] for t in SHIPPED[at.partition("/")[0]]["tabs"] if t["id"] in here], f"{card}: and the row of tabs these pages: {tabs()}")
+        if card == "trade":
+            check(side()[0] == "Screeners & Movers" and side().index("News") < side().index("Indices"), f"movers and news are in front: {side()}")
         check(setup()["who"] == [card] and 4 <= len(side()) <= 21, f"{card}: kept")
     # ---- the markets follow the browser and the clock, and are asked of nobody
     for language, zone, markets in (("en-US", "America/New_York", ["us"]), ("en-CA", "America/New_York", ["us", "canada"]), ("de-DE", "America/New_York", ["us", "euro"]), ("sv-SE", "Europe/Stockholm", ["us", "nordic"]),

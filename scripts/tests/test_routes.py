@@ -50,7 +50,7 @@ def filled(uid, what="tbody tr", p=page):
 
 def mark(code, p=page):
     """Clicks what this expression finds."""
-    p.js(f"document.querySelectorAll('#hit').forEach(n => n.removeAttribute('id')); (() => {{ const n = {code}; if (!n) throw new Error('nothing to click'); n.id = 'hit'; return 1; }})()")
+    p.js(f"document.querySelectorAll('#hit').forEach(n => n.removeAttribute('id')); (() => {{ const n = {code}; if (!n) throw new Error('nothing to click'); n.id = 'hit'; n.scrollIntoView({{block: 'nearest'}}); return 1; }})()")
     p.click("#hit")
     p.js("(document.getElementById('hit') || document.body).removeAttribute('id'); 1")
 
