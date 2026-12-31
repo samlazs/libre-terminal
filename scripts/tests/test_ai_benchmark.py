@@ -53,8 +53,8 @@ QUESTIONS = [
     ("JP inflation percent 3.2 3.2%; JP policy_rate percent .5 0.5%; DE inflation percent 2.4 2.4%; DE policy_rate percent 2 2%"),
     ("US failures banks 12 12banks; JPM tier_one percent 15.3 15.3%"),
     ("NASA first USD 3400000000 $3.4B; NASA second USD 2100000000 $2.1B; NASA third USD 1450000000 $1.45B"),
-    "",
-    ("AAPL price USD 200 $200; SAP.DE price EUR 200 €200; EURUSD spot fx 1.1 1.10; Portfolio value USD 24000 $24,000; Portfolio profit USD 2700 $2,700"),
+    "119th Congress H.R. 1 became Public Law 119-21 on 2025-07-04.",
+    ("AAPL price USD 200 $200; SAP.DE price EUR 200 €200; EURUSD spot fx 1.1 1.10"),
 ]
 CALCS = {
     8: [("AAPL", "annual_revenue+ytd_revenue-prior_ytd", "ltm_revenue", "$384B")],
@@ -85,7 +85,12 @@ for number, question in enumerate(QUESTIONS, 1):
     period = {5: "FY2024", 6: "FY2026", 7: "FY2026", 8: "LTM", 13: "FY2026", 16: "Q4 FY2024"}.get(
         number, "FY2025" if 9 <= number <= 18 or number in (26, 48) else "2026-12-18")
     rows, units, lines, ids, expected = {}, {}, [], {}, []
-    for entry in question.split("; ") if question else []:
+    if number == 49:
+        ctx.record("t1", "query_view", {}, dict(view="congress", results=[
+            dict(bill_id="119-hr-1", law_id="119-21", enacted_date="2025-07-04")]), False)
+        check(verify.verify_numbers(question, ctx.payloads())["checked"] == 0, "Q049 bill identifiers and dates are not amounts")
+        continue
+    for entry in question.split("; "):
         symbol, field, unit, value, printed = entry.split()
         rows.setdefault(symbol, dict(symbol=symbol, period=period))[field] = float(value)
         units.setdefault(symbol, {})[field] = unit
@@ -93,8 +98,6 @@ for number, question in enumerate(QUESTIONS, 1):
         label = "net loss attributable to INTC" if field == "NetIncomeLoss" else field.replace("_", " ")
         lines.append(f"{symbol} {period} {label} = {printed}")
         expected.append("Matched to source")
-    if number == 49:
-        lines.append("119th Congress H.R. 1 became Public Law 119-21 on 2025-07-04.")
     for symbol, row in rows.items():
         tid = ids[symbol] = ctx.next_id("query_view")
         payload = dict(view="benchmark", tool_call_id=tid, results=[row], units=units[symbol],
@@ -109,6 +112,18 @@ for number, question in enumerate(QUESTIONS, 1):
         check(not err, str(result))
         lines.append(f"{symbol} {period} {label} = {printed}")
         expected.append("Calculated")
+    if number == 50:
+        # These prices and spot FX come from shown rows. Quantities and costs in a question
+        # are not dataset inputs. The model cannot turn its own copy of them into evidence.
+        refs = {"a": ids["AAPL"] + ".price", "s": ids["SAP.DE"] + ".price", "fx": ids["EURUSD"] + ".spot"}
+        for label, expression, printed in [
+            ("value", "10*a+100*s*fx", "$24,000"), ("profit", "10*(a-150)+100*(s-180)*fx", "$2,700"),
+            ("aapl_weight", "100*10*a/(10*a+100*s*fx)", "8.33%"), ("sap_weight", "100*100*s*fx/(10*a+100*s*fx)", "91.67%"),
+        ]:
+            _, result, err = tools.execute("calc", dict(expression=expression, vars=refs, label=label), ctx)
+            check(not err, str(result))
+            lines.append(f"Portfolio {period} {label} = {printed}")
+            expected.append("Unclear")
     text = "📊\n" + "\n".join(lines)
     figures = verify.verify_numbers(text, ctx.payloads())["figures"]
     check(len(figures) == len(expected), f"Q{number:03d} {lines} {[x['raw'] for x in figures]}")
@@ -118,6 +133,8 @@ for number, question in enumerate(QUESTIONS, 1):
         check(figure["state"] == state, f"Q{number:03d} {line} {figure}")
         if state == "Calculated":
             check(len(figure["fact"]["inputs"]) >= (1 if number == 35 else 2), "calculation links its operands")
+        elif state == "Unclear":
+            check(len(figure["candidates"][0]["inputs"]) == 3, "price and FX inputs retained for review")
         totals[state] = totals.get(state, 0) + 1
 print("Q001-Q050", totals)
 

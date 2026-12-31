@@ -165,7 +165,9 @@ def _calculation(cell, spec, key, lookup):
     first = next(iter(inputs.values()))
     for dim in ("period", "entity", "unit", "scale", "basis", "scope"):
         if len({f[dim] for f in inputs.values()}) != 1:
-            cell["issue"] = dim
+            # Different operands alone do not contradict the answer. The formula's
+            # interpretation is uncertain until the engine can establish alignment.
+            cell["unaligned"] = dim
             return
     if not first["entity"] or not first["period"]:
         return
