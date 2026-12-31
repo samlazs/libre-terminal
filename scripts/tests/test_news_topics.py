@@ -1,6 +1,7 @@
 """terminal/news_topics.py and the feed choices of terminal/news.py: themes, regional words, strict feeds, Google's limit (offline)."""
 
 import datetime as dt
+import io
 import re
 import threading
 from unittest.mock import patch
@@ -219,7 +220,7 @@ with patch.object(news, "fetch", side_effect=lambda *a: threading.Event().wait(0
     news.collect(news.market_subject(), ["bloomberg"], queries=False)
     check(partial.call_args[0][0] == ["Bloomberg"], "a feed still open at the deadline is named as missing")
 
-check(H.PROVIDERS["google_news"]["cooldown_on_429"] == H.COOLDOWN_MIN["google_news"] == 600, "after a 429 Google is left alone for ten minutes, whatever shorter wait it names")
+check(H.COOLDOWN_STEPS["google_news"] == (60, 180, 600), "after a 429 Google is left alone for one minute, then three, then ten, whatever shorter wait it names")
 clock = [1000.0]
 sent = []
 
@@ -240,12 +241,20 @@ try:
         for url in urls * 2:
             check(news.fetch(url, 900, True) == [], "a limited search answers empty")
         check(len(sent) == 1 and notes == ["news feed news.google.com"] * 6, f"one 429 stops every search, each card is marked partial ({len(sent)})")
-        clock[0] += 599
+        for i, wait in enumerate((60, 180, 600, 600), 1):
+            clock[0] += wait - 1
+            news.fetch(urls[1], 900, True)
+            check(len(sent) == i and 0 < H.cooling("google_news") <= 1, f"still closed one second before {wait} s")
+            clock[0] += 2
+            news.fetch(urls[1], 900, True)
+            check(len(sent) == i + 1 and sent[-1] == urls[1], f"open again after {wait} s, also for a search refused meanwhile")
+        check(news.unanswered(urls[1]), "a refused search is no empty answer")
+        clock[0] += 601
+        with patch.object(C, "_transport", side_effect=lambda *a: io.BytesIO(b"<rss><channel><item><title>Rates steady</title></item></channel></rss>")):
+            check(len(news.fetch(urls[1], 900, True)) == 1 and not news.unanswered(urls[1]), "answered again")
+        clock[0] += 901
         news.fetch(urls[1], 900, True)
-        check(len(sent) == 1, "still closed after 9 min 59 s")
-        clock[0] += 2
-        news.fetch(urls[1], 900, True)
-        check(len(sent) == 2 and sent[-1] == urls[1], "open again after ten minutes, also for a search refused meanwhile")
+        check(59 < H.cooling("google_news") <= 60, "an answer in between: the next refusal costs one minute again")
 finally:
     H.PROVIDERS["google_news"]["min_interval"] = gap
     reset()

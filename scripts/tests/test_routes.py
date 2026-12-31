@@ -130,6 +130,12 @@ try:
     out = said()
     check("?Symbol=" in out[0] and out[1].endswith("· Chart · Markets Summary · Libre Terminal"), f"the address and the name say the company: {out}")
     check(page.js("document.activeElement.matches('.tab.active .tab-go')"), "after a jump the keyboard is on the open tab")
+    ring = "(() => { const o = n => getComputedStyle(document.querySelector(n)).outlineStyle; return [o('.tab.active'), o('.tab.active .tab-go')]; })()"
+    page.js("T.appearance.choose('glass', false); 1")
+    check(page.js(ring) == ["none", "none"], f"with the mouse no ring is drawn there: {page.js(ring)}")
+    page.press("ArrowRight")
+    check(page.js(ring) == ["solid", "none"], f"the next key shows it, around the whole tab: {page.js(ring)}")
+    page.js("T.appearance.choose('', false); 1")
     back("d:markets equities ^GSPC", "1: back from a row")
     same(was, "equities-0", "1: sorted and scrolled")
 

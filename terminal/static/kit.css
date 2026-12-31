@@ -76,7 +76,8 @@
   /* ----- where the keyboard is ----- */
   :is(a, button, summary, [tabindex], input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .btn.primary:focus-visible { outline-offset: 2px; }
-  .tab-go:focus-visible { outline-offset: -3px; }
+  .tab-go:focus-visible { outline: 0; }
+  &:not(.by-pointer) .tab:has(.tab-go:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--c-r); }     /* around the whole tab, its cross included */
   :is(.modal, .tr-list):focus-visible { outline: 0; }
 
   /* ----- top bar ----- */
