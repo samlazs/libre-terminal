@@ -6,7 +6,7 @@ from unittest import mock
 
 import _catalogs
 from _common import ROOT, browser_server, check, done, make_tmp_dir
-from run_all import audit, minimums, strict_plan, select_tests
+from run_all import audit, minimums, second_try, strict_plan, select_tests
 
 proof = "test_demo: 12 checks passed\nCASE static\nCASE desktop\nCASE mobile\n"
 expected = ("static", "desktop", "mobile")
@@ -79,4 +79,21 @@ check(ci_paths and all(re.match(ci_paths[1], path) for path in (
     "scripts/check_changed_lines.py", "scripts/project_check.py", "scripts/check_sources.py",
     ".github/actions/prepare/action.yml", "scripts/tests/run_all.py", "scripts/tests/minimums.txt")),
     "CI changes get the ci label")
+
+# on a hosted machine a failed suite runs once more: a stall passes and is named, a real fault stays with its first words
+good, stall, fault = Path("test_good.py"), Path("test_stall.py"), Path("test_fault.py")
+seen = {good: (good, 0, 3, "ok", [], 1.0), stall: (stall, 1, 0, "boom\nAssertionError: too slow", [], 1.0), fault: (fault, 1, 0, "first words", [], 1.0)}
+asked = []
+
+
+def once_more(test, live, strict):
+    asked.append((test, live, strict))
+    return (test, 1, 0, "other words", [], 1.0) if test == fault else (test, 0, 5, "ok", [], 1.0)
+
+
+named = second_try(seen, lambda res: res[1] != 0, once_more)
+check(asked == [(stall, False, True), (fault, False, True)], "only what failed runs again, once each and in the strict way")
+check(seen[stall][1:3] == (0, 5) and named == ["test_stall: AssertionError: too slow"], "what passes the second time counts, and is named with its reason")
+check(seen[fault][1] == 1 and seen[fault][3] == "first words" and seen[good][2] == 3, "a real fault stays a failure")
+
 done("test_execution")

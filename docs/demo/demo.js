@@ -184,6 +184,15 @@
     return jsonResp({ results: hits.slice(0, 12) }, 200);
   }
 
+  /** The company list the search reads (static/symbols.tsv in the app): only what this preview has pages for. */
+  function symbolList(m) {
+    var shown = {};
+    Object.keys(m.routes || {}).forEach(function (k) { var s = /[?&]symbol=([^&]+)/.exec(k); if (s) shown[decodeURIComponent(s[1])] = true; });
+    return (m.search_index || []).filter(function (r) { return shown[r.symbol]; }).map(function (r) {
+      return [r.symbol, r.name, "", r.symbol.charAt(0) === "^" ? "i" : r.type === "etf" ? "e" : "q"].join("\t");
+    }).join("\n");
+  }
+
   async function resolveRoute(url, opts, privateSymbols) {
     var m = await loadManifest();
     var exact = canonicalKey(url, opts, false);
@@ -288,6 +297,7 @@
       }
       return Promise.resolve(jsonResp(DEMO_ERR, 404));
     }
+    if (path === "/static/symbols.tsv") return loadManifest().then(function (m) { return new Response(symbolList(m), { status: 200 }); });
     if (path === "/x/search") return loadManifest().then(function (m) { return searchDemo(url, m); });
     if (path.indexOf("/x/") === 0 || path.indexOf("/api/v1/") === 0) return resolveRoute(url, opts);
 
@@ -305,7 +315,6 @@
       window.addEventListener("resize", updateBarH);
     }
 
-    var hashApplied = false;
     function syncActive() {
       var S = T.S;
       if (!S || !S.cur) return;
@@ -332,10 +341,6 @@
         var on = b.getAttribute("data-dash") === S.cur.id;
         b.classList.toggle("on", on);
       });
-      var targetHash = "#" + S.cur.id + (S.tabId ? "/" + S.tabId : "");
-      if (hashApplied && window.location.hash !== targetHash && window.history && window.history.replaceState) {
-        try { window.history.replaceState(null, "", targetHash); } catch (e) { /* ignore */ }
-      }
     }
 
     function markSidebar() {
@@ -356,16 +361,6 @@
       });
     }
 
-    function openFromHash() {
-      var raw = (window.location.hash || "").replace(/^#/, "");
-      if (!raw || !T.openDashboard) return false;
-      var parts = raw.split("/");
-      if (/^d:/.test(parts[0])) {
-        return !!T.openDashboard(parts[0], parts[1] || null);
-      }
-      return false;
-    }
-
     var btns = document.querySelectorAll("#demo-bar .demo-jump");
     Array.prototype.forEach.call(btns, function (b) {
       b.addEventListener("click", function () {
@@ -383,8 +378,6 @@
     var poll = setInterval(function () {
       if (!T.S || !T.S.booted) return;
       clearInterval(poll);
-      openFromHash();
-      hashApplied = true;
       syncActive();
       markSidebar();
 
@@ -395,7 +388,6 @@
       if (tabs) mo.observe(tabs, { childList: true, subtree: true });
       if (list) mo.observe(list, { childList: true });
       if (title) mo.observe(title, { childList: true });
-      window.addEventListener("hashchange", function () { openFromHash(); syncActive(); });
 
       // Collapse sidebar cleanly on narrow screens when picking any dashboard
       if (list) {

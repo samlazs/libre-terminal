@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from _browser import browser_error, find_browser
+from _browser import browser_error, find_browser, headless
 from _common import ROOT, check, done, make_tmp_dir
 
 browser = find_browser()
@@ -20,7 +20,7 @@ if not browser:
 ROWS = ("", "", "hl", "tot", "sub", "comp-excl", "pinrow pin-first", "pinrow pin-sub", "pinrow pin-one")
 STATES = ("", "sx", "sy", "sx sy")     # not scrolled: only a single summary row has other rows under it
 # the pointer cannot be moved in a dumped page: the hover rules act on a class instead
-css = "\n".join((ROOT / "terminal" / "static" / name).read_text(encoding="utf-8") for name in ("app.css", "tokens.css", "glass.css"))
+css = "\n".join((ROOT / "terminal" / "static" / name).read_text(encoding="utf-8") for name in ("app.css", "tokens.css", "glass.css", "kit.css"))
 css = css.replace(":hover", ".hov") + "\n* { transition: none !important; }"
 body = "".join(f'<tr class="{row}{hov}"><td class="pin">a</td><td class="pin">b</td><td class="n">1</td></tr>' for row in ROWS for hov in ("", " hov"))
 tables = "".join(f'<div class="w"><div class="w-body"><div class="tv {state}" data-state="{state}"><table><thead><tr><th class="pin">a</th><th class="pin">b</th><th class="n">c</th></tr>'
@@ -44,7 +44,7 @@ tmp = make_tmp_dir("look-")
 (tmp / "tables.html").write_text(f"<!doctype html><html><head><meta charset='utf-8'><style>{css}</style></head><body><div id='app'><div id='canvas-wrap'><div id='canvas'>{tables}</div></div></div>"
                                  f"<pre id='out'>none</pre><script>{script}</script></body></html>", encoding="utf-8")
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", f"--user-data-dir={profile}", "--dump-dom", (tmp / "tables.html").as_uri()]
+cmd = headless(profile, "--dump-dom", (tmp / "tables.html").as_uri())
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
 finally:

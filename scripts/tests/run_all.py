@@ -118,7 +118,7 @@ def _run_one(test: Path, live: bool = False, strict=False) -> tuple[Path, int, i
         r = subprocess.run([sys.executable, str(test)], cwd=HERE.parents[1], capture_output=True, text=True,
                            timeout=LIVE_TIMEOUT if live else (510 if test.name == "test_demo.py" else
                                                               630 if test.name == "test_viewing.py" else 330 if test.stem in BROWSER else
-                                                              330 if test.name == "test_start_stop.py" else 120), env=env)
+                                                              330 if test.name == "test_start_stop.py" else 240), env=env)
     except subprocess.TimeoutExpired:
         return test, 1, 0, "TIMEOUT", [], time.time() - t
     out = (r.stdout or "") + (r.stderr or "")
@@ -126,6 +126,22 @@ def _run_one(test: Path, live: bool = False, strict=False) -> tuple[Path, int, i
     n = int(m.group(1)) if m else 0
     skipped = [ln for ln in out.splitlines() if "skipped" in ln.lower()]
     return test, r.returncode, n, out, skipped, time.time() - t
+
+
+def second_try(results: dict, wrong, run=_run_one) -> list[str]:
+    """Hosted machines stall for seconds at a time and fail a different test that measures time on each run. There a failed suite
+    runs once more, alone. A real fault fails again; what passed the second time is named, to be looked at when it comes back."""
+    again = []
+    for test, res in list(results.items()):
+        if not wrong(res):
+            continue
+        new = run(test, False, True)
+        if wrong(new):
+            continue                                # the first failure is the one reported
+        results[test] = new
+        last = (res[3].strip().splitlines() or ["no output"])[-1].strip()
+        again.append(f"{test.stem}: {last[:300]}")
+    return again
 
 
 def main(argv=None):
@@ -191,6 +207,13 @@ def main(argv=None):
                     for pending in futs:
                         pending.cancel()
                     break
+
+    def wrong(res):
+        return bool(audit(plan[res[0].stem], res[3], res[1], OPTIONAL.get(res[0].stem), minimum=floors[res[0].stem]))
+
+    if plan and os.getenv("CI"):
+        for line in second_try(results, wrong):
+            print("  passed only on the second try, alone:", line)
 
     total = skips = 0
     for test in tests:

@@ -744,6 +744,7 @@ PSYM = [_p("symbol", "Symbol", "AAPL", "Ticker (Yahoo Finance spelling).")]     
 
 FIN_SOURCES = {"param": "source", "options": [{"label": "SEC for U.S. filers, Yahoo elsewhere", "value": "auto"},
                                               {"label": "SEC EDGAR (U.S. filers)", "value": "sec"}, {"label": "Yahoo Finance", "value": "yfinance"}]}
+FILINGS_READ = "Several company filings are being read"        # "waits": what a card says while its first answer takes long, where one source name says too little
 FIN_STATEMENTS = (("x_financials", "income", "Income statement", "an LTM column (last twelve months: FY + year-to-date - the same "
                    "period a year earlier, or the last four quarters)"),
                   ("x_financials_balance", "balance", "Balance sheet", "an MRQ column (the latest quarter as reported; balances are never summed)"),
@@ -913,7 +914,7 @@ def _stage3():
                   _p("currency", "Per-share currency", "reported", "The figures per share as reported, or translated at the average rate of each period (book value at the rate of its last day). Ratios do not change.",
                      options=[{"label": c if c.isupper() else "Reported", "value": c} for c in statement_fx.CHOICES]),
                   {"paramName": "source", "label": "Source", "value": "auto", "type": "text", "optional": True, "show": False, "options": FIN_SOURCES["options"]}],
-           "Valuation", ["SEC", "Yahoo Finance"], w=40, h=26, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES,
+           "Valuation", ["SEC", "Yahoo Finance"], w=40, h=26, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES, waits=FILINGS_READ,
            cols=[_col("period", "Period", "text", tip="LTM: the last twelve months. FY: a fiscal year. Q: a quarter.", pinned="left"), _col("period_ending", "Period end", "text")] +
                 [_col(k, m[1], tip=f"{m[1]} = {m[3]}.", **{"pct": {"decimalPlaces": 1, "suffix": "%"}, "x": {"decimalPlaces": 2, "suffix": "x"}, "ccy": {"decimalPlaces": 2}}[m[2]])
                  for k, m in ratios.METRICS.items()] +
@@ -1364,7 +1365,7 @@ def _segments():
            "reports and tied to the revenue of the income statement: what the rows leave is shown as Other. After a reorganisation the older years "
            "stand in rows of their own. U.S. SEC filers only.",
            "table", "/x/segments", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."), by],
-           "Financials", ["SEC EDGAR"], w=40, h=20, refetch=3600000, strip=strip,
+           "Financials", ["SEC EDGAR"], w=40, h=20, refetch=3600000, strip=strip, waits=FILINGS_READ,
            cols=[_col("segment", "Segment", "text", "The company's own name for it. \"As reported to FY2022\": known only from an older report, on another basis.", pinned="left"),
                  # one column for each year a report can give (oldest to newest, matching the chart beside it)
                  *(_col(f"FY{y}", f"FY{y}", tip="Fiscal year, as the company numbers it. Amounts in millions of the reporting currency.", unit="row")

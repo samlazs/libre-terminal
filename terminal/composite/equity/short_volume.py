@@ -189,10 +189,10 @@ def _daily_answer(sym, rng, rows, have_px):
         {"type": "bar", "name": "Non-short volume", "x": x, "y": [r["non_short_volume"] for r in rows], "yaxis": "y",
          "marker": {"color": C.PALETTE[0]}, "opacity": 0.55, "hovertemplate": "%{y:,.0f}<extra>non-short volume</extra>"},
         {"type": "scatter", "mode": "markers", "name": "Short % of volume" + (f"  {last['short_pct']:.1f}%" if last["short_pct"] is not None else ""),
-         "x": x, "y": [r["short_pct"] for r in rows], "yaxis": "y2", "marker": {"size": 4, "color": C.PALETTE[1]},
+         "x": x, "y": [r["short_pct"] for r in rows], "yaxis": "y2", "marker": {"size": 4, "color": C.PALETTE[1]}, "opacity": 0.55,
          "hovertemplate": "%{y:.1f}%<extra>short %</extra>"},
         {"type": "scatter", "mode": "lines", "name": "Short % (20-day avg)" + (f"  {last['short_pct_20d']:.1f}%" if last["short_pct_20d"] is not None else ""),
-         "x": x, "y": [r["short_pct_20d"] for r in rows], "yaxis": "y2", "line": {"width": 2, "color": C.PALETTE[2]},
+         "x": x, "y": [r["short_pct_20d"] for r in rows], "yaxis": "y2", "line": {"width": 2, "color": C.PALETTE[1]},     # the days and their average are one measure: one colour, dots and a line
          "hovertemplate": "%{y:.1f}%<extra>20-day avg</extra>"},
     ]
     if have_px:

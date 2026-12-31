@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/glass.css">
+<link rel="stylesheet" href="/static/kit.css">
 </head>
 <body>
 <div id="app">
@@ -16,20 +17,24 @@
     <div class="brand">
       <span id="brand-name" class="brand-name">Libre Terminal</span>
       <a class="brand-credit" href="https://github.com/openbq-org/OpenBB" target="_blank" rel="noopener" title="Data functions come from the open-source OpenBB Platform">built on the OpenBB Platform</a>
-      <button id="btn-collapse" class="icon-btn" title="Collapse sidebar">«</button>
+      <button id="btn-collapse" class="icon-btn" type="button" data-icon="panel" title="Hide sidebar"></button>
     </div>
-    <div class="side-search"><input id="dash-filter" type="search" placeholder="Filter dashboards…" autocomplete="off"></div>
+    <div class="side-search"><input id="dash-filter" type="search" placeholder="Filter dashboards…" aria-label="Filter dashboards" autocomplete="off"></div>
     <div id="dash-list" class="dash-list"></div>
     <div class="side-foot">
       <div id="backend-status"></div>
       <div id="warm-status" class="warm-status hidden"></div>
-      <div class="side-links"><a href="https://github.com/samlazs/libre-terminal/issues/new?labels=bug&amp;title=Wrong+number%3A+" target="_blank" rel="noopener" title="Open a GitHub issue to report a wrong number or bug">Report a wrong number</a><span>·</span><a href="https://github.com/samlazs/libre-terminal/discussions" target="_blank" rel="noopener" title="Share feedback or feature ideas on GitHub Discussions">Feedback</a></div>
+      <div class="side-power">
+        <button id="btn-restart" class="btn" type="button" data-icon="reload" title="Restart the data services and clear cached errors if charts or data stop responding"><span class="lbl">Restart</span></button>
+        <button id="btn-stop" class="btn" type="button" data-icon="power" title="Stop Libre Terminal: the data services and this page. Start it again from the Start menu, the Desktop icon or Start.cmd"><span class="lbl">Stop</span></button>
+      </div>
+      <div class="side-links"><button id="side-report" class="link-btn" type="button" title="Write a report: you see the whole text first and post it yourself">Report a wrong number</button><span>·</span><a href="https://github.com/samlazs/libre-terminal/discussions" target="_blank" rel="noopener" title="Share feedback or feature ideas on GitHub Discussions">Feedback</a></div>
     </div>
   </aside>
   <main id="main">
     <div id="command-stack">
     <header id="topbar">
-      <button id="btn-expand" class="icon-btn hidden" title="Show sidebar">»</button>
+      <button id="btn-expand" class="icon-btn hidden" type="button" data-icon="panel" title="Show sidebar"></button>
       <div id="ws-switch" class="ws-switch" role="tablist" aria-label="Workspace mode">
         <button id="btn-ws-human" class="ws-tab on" type="button" role="tab" aria-selected="true" title="Human Workspace: standard terminal dashboards">Human<span class="tb-lbl"> Workspace</span></button>
         <button id="btn-ws-ai" class="ws-tab" type="button" role="tab" aria-selected="false" title="Agent Workspace: full-screen research desks">Agent<span class="tb-lbl"> Workspace</span></button>
@@ -39,21 +44,25 @@
       <div id="dash-title" class="dash-title" title="Double-click to rename"></div>
       <div id="groups" class="groups"></div>
       <div class="spacer"></div>
-      <input id="goto" type="search" placeholder="Ticker, company, data…  / or Ctrl+G" autocomplete="off" spellcheck="false" title="Type a ticker or a company name (AAPL, toyota, 7203.T, SHEL.L) to open it, or the name of a dashboard, tab or dataset (cpi, sofr, options) to jump there. Mnemonics work too: &lt;TICKER&gt; &lt;CODE&gt; (NVDA FA, AAPL ERN) or a standalone code (WIRP). Press / or Ctrl+G from anywhere.">
-      <button id="btn-add" class="btn primary" title="Add a widget (Ctrl+K)">+ Widget</button>
-      <button id="btn-refresh" class="btn" title="Reload every widget on this tab" aria-label="Refresh"><span class="tb-ico" aria-hidden="true">↻</span><span class="tb-lbl">Refresh</span></button>
-      <button id="btn-restart" class="btn tb-extra" title="Restart the data services and clear cached errors if charts or data stop responding">Restart</button>
-      <button id="btn-stop" class="btn tb-extra" title="Stop Libre Terminal: the data services and this page. Start it again from the Start menu, the Desktop icon or Start.cmd">Stop</button>
-      <button id="btn-more" class="btn" title="Dashboard actions">⋯</button>
-      <button id="btn-chat" class="btn" title="Libre Chat (experimental)" aria-expanded="false"><span class="chat-ico-wrap" aria-hidden="true"><svg class="chat-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.75 2.75h10.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7.25L4.25 13.5v-2.25h-1.5a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1z"/></svg><span id="chat-live" class="chat-live hidden"></span></span><span class="chat-btn-label">Chat</span><span id="chat-badge" class="chat-badge hidden"></span></button>
-      <button id="btn-ai" class="btn" title="AI Chat drawer (Ctrl+Shift+A)" aria-expanded="false"><span class="ai-ico-wrap" aria-hidden="true"><svg class="chat-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 2l1.6 3.9L13.5 7.5l-3.9 1.6L8 13l-1.6-3.9L2.5 7.5l3.9-1.6z"/></svg><span id="ai-live" class="ai-live hidden"></span></span><span class="chat-btn-label">AI Chat</span></button>
-      <button id="btn-keys" class="btn" title="Settings: API keys &amp; AI connection">Keys</button>
-      <button id="btn-help" class="btn" title="Quick guide: shortcuts, search, sources, exports, keys (?)">?</button>
+      <input id="goto" type="search" placeholder="Search or type a ticker" autocomplete="off" spellcheck="false" aria-label="Search" title="Companies, tickers, pages, cards and actions. Press / or Ctrl+G from anywhere.">
+      <div class="tb-set">
+        <button id="btn-add" class="btn" type="button" data-icon="plus" title="Add a widget (Ctrl+K)" aria-label="Add widget"><span class="tb-lbl">Add widget</span></button>
+        <button id="btn-refresh" class="btn" type="button" data-icon="reload" title="Reload every widget on this tab" aria-label="Refresh"></button>
+        <button id="btn-more" class="btn" type="button" data-icon="more" title="Dashboard actions" aria-haspopup="menu"></button>
+      </div>
+      <div class="tb-set">
+        <button id="btn-chat" class="btn" type="button" data-icon="chat" title="Libre Chat (experimental)" aria-label="Chat" aria-expanded="false"><span id="chat-live" class="chat-live hidden"></span><span class="chat-btn-label">Chat</span><span id="chat-badge" class="chat-badge hidden"></span></button>
+        <button id="btn-ai" class="btn" type="button" data-icon="spark" title="AI Chat drawer (Ctrl+Shift+A)" aria-label="AI Chat" aria-expanded="false"><span id="ai-live" class="ai-live hidden"></span><span class="chat-btn-label">AI Chat</span></button>
+      </div>
+      <div class="tb-set">
+        <button id="btn-keys" class="btn" type="button" data-icon="settings" title="Settings: keys, look, AI, data" aria-label="Settings"></button>
+        <button id="btn-help" class="btn" type="button" data-icon="help" title="Shortcut keys and help (?)" aria-label="Shortcut keys and help"></button>
+      </div>
     </header>
       <div id="save-status" class="muted small"></div>
     <nav id="tabs" class="tabs"></nav>
-    <div id="banner" class="banner hidden"></div>
-    <div id="warm-banner" class="banner info hidden"></div>
+    <div id="banner" class="banner hidden" role="status"></div>
+    <div id="warm-banner" class="banner info hidden" role="status"></div>
     </div>
     <section id="canvas-wrap"><div id="canvas"></div><div id="empty" class="empty hidden"></div></section>
   </main>
@@ -72,6 +81,9 @@
 <script src="/static/securities.js"></script>
 <script src="/static/search_words.js"></script>
 <script src="/static/search.js"></script>
+<script src="/static/picker.js"></script>
+<script src="/static/keys.js"></script>
+<script src="/static/settings.js"></script>
 <script src="/static/grid.js"></script>
 <script src="/static/news.js"></script>
 <script src="/static/widget_frame.js"></script>
@@ -81,7 +93,9 @@
 <script src="/static/dashboards.js"></script>
 <script src="/static/restore.js"></script>
 <script src="/static/state.js"></script>
+<script src="/static/routes.js"></script>
 <script src="/static/goto.js"></script>
+<script src="/static/start.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/chat.js"></script>
 </body>

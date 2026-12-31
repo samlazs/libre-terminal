@@ -6,7 +6,7 @@ import subprocess
 import threading
 
 from _common import TMP_LOCAL, browser_server, check, done
-from _browser import find_browser
+from _browser import headless
 import server
 
 PAGE = b"""<!doctype html><title>starting</title><body><script>
@@ -331,12 +331,7 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   assert(said.length && said.every(m => /saving/.test(m) && !/changed/.test(m)), "busy never says changed: " + said);
   t.request = online;
   // A copy leaves while the list of copies is open.
-  let entry;
-  const menu = t.menu;
-  t.menu = (anchor, items) => { entry = items.find(x => x.label === t.stateWords.snapshots); };
-  frame.contentDocument.getElementById("btn-more").click();
-  t.menu = menu;
-  const opening = entry.onClick(), modalBox = async () => {
+  const opening = t.settings.acts.snapshots(), modalBox = async () => {
     for (let i = 0; i < 500 && !frame.contentDocument.querySelector(".modal input[type=radio]"); i++) await new Promise(r => setTimeout(r, 5));
     return frame.contentDocument.querySelector(".modal");
   };
@@ -468,11 +463,9 @@ srv.rejected = 0
 srv.sets = set()
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 try:
-    result = subprocess.run([find_browser(), "--headless=new", "--disable-gpu", "--disable-extensions",
-                             "--no-first-run", "--disable-background-networking", "--disable-background-timer-throttling",
-                             "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
-                             f"--user-data-dir={TMP_LOCAL / 'profile'}", "--virtual-time-budget=30000", "--dump-dom",
-                             f"http://127.0.0.1:{srv.server_port}/probe"], timeout=90, capture_output=True, check=True)
+    result = subprocess.run(headless(TMP_LOCAL / 'profile', "--disable-background-networking", "--disable-background-timer-throttling",
+                                     "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1", "--virtual-time-budget=30000", "--dump-dom",
+                                     f"http://127.0.0.1:{srv.server_port}/probe"), timeout=90, capture_output=True, check=True)
 finally:
     srv.shutdown()
     srv.server_close()

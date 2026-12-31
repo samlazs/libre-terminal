@@ -87,7 +87,7 @@ js = (static / "goto.js").read_text(encoding="utf-8")
 shell = (static / "app.js").read_text(encoding="utf-8")
 body = js[js.index("function cusipOk(s)"):js.index("T.cusipOk = cusipOk;")]
 check("(10 - total % 10) % 10" in body and "if (i % 2) v *= 2" in body and "ch.charCodeAt(0) - 55" in body, "JS CUSIP rule: double every second digit, A = 10")
-check("T.entities.lookup(q)" in js, "go-to uses the typed resolver (FRED and CUSIP behavior checked in test_frontend)")
+check("T.entities.lookup(q)" in (static / "search.js").read_text(encoding="utf-8"), "the search uses the typed resolver (FRED and CUSIP behavior checked in test_frontend)")
 check("paintJumps(box);" in shell and '"/x/company_links?symbol="' in js, "Company group bar asks /x/company_links")
 
 

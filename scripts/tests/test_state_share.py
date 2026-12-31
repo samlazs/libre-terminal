@@ -19,7 +19,8 @@ CASES = r"""
     const [a, b] = await two();
     const closing = a.lists.editWatchlist("alpha");
     b.research.shortlist("TSLA", "alpha"); await save(b);
-    const input = a.$(".le-add"); input.value = "KO,";
+    const input = a.$(".le-add"); input.value = "KO,"; input.focus();
+    await a.sec.ready(); input.dispatchEvent(new a.frame.contentWindow.Event("input"));
     input.dispatchEvent(new a.frame.contentWindow.KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
     await until(() => !a.writer.pending(), "saved");
     a.press("Done", a.dialog());
@@ -33,7 +34,7 @@ CASES = r"""
     b.research.shortlist("TSLA", "alpha"); await save(b);
     await until(() => a.$('.le-row[data-symbol="TSLA"]'), "TSLA listed");
     b.S.state.private.watchlists.push({id: "gamma", name: "Gamma", symbols: []}); b.saveState(); await save(b);
-    a.press("✕", a.$('.le-row[data-symbol="ONE"]')); await save(a);
+    a.press("Remove ONE", a.$('.le-row[data-symbol="ONE"]')); await save(a);
     const lists = (await read()).private.watchlists;
     assert(lists.length === 3 && lists.find(l => l.id === "alpha").symbols.join() === "TSLA", "lists " + JSON.stringify(lists));
   });
@@ -151,7 +152,8 @@ CASES = r"""
     assert((await read()).dashboards["d:semis"], "saved");
     a.press("Undo", a.$(".toast.offer")); await save(a);
     assert(!(await read()).dashboards["d:semis"] && a.uids().includes("s1"), "as shipped again " + JSON.stringify((await read()).dashboards["d:semis"]));
-    a.all("#tabs .tab .x")[1].click();
+    a.all("#tabs .tab")[1].click(); await wait(50);
+    a.$("#tabs .tab.active .x").click();
     a.press("Delete", await until(() => a.dialog(), "asks")); await wait(50); await save(a);
     a.press("Undo", a.$(".toast.offer")); await save(a);
     assert(!(await read()).dashboards["d:semis"] && a.S.cur.tabs.map(t => t.id).join() === "main,other", "tab back");
@@ -238,6 +240,24 @@ CASES = r"""
     await until(() => a.said.some(m => /^Brought back the card “Insider buys”/.test(m)), "says so");
     assert((await cardsIn()).length === 2, "file has it");
   });
+  await scenario("the question about a deleted board goes when the other window takes it back", async () => {
+    const [a, b] = await two();
+    assert(await a.deleteOwned("user:fresh"), "deleted"); await save(a);
+    await b.writer.refresh();
+    await until(() => b.dialog() && /was deleted in the other window/.test(b.dialog().textContent), "asks");
+    a.press("Undo", a.$(".toast.offer")); await until(async () => (await read()).dashboards["user:fresh"], "back in the file");
+    await b.writer.refresh();
+    await until(() => !b.dialog(), "the question goes");
+    assert(b.said.includes("The other window brought “Fresh” back.") && b.S.cur.id === "user:fresh" && b.uids().length === 2, "stays on it: " + b.said);
+  });
+  await scenario("the same setting changed in both windows is said, not asked", async () => {
+    const [a, b] = await two(), item = t => t.S.cards.find(c => c.item.uid === "w1").item;
+    a.setPref(item(a), "view", "chart"); b.setPref(item(b), "view", "table"); await save(b); await save(a);
+    assert(a.said.includes("Both windows changed the settings of the card “Insider buys”: “chart” here, “table” in the other window. The choice from this window stays."), "says: " + a.said);
+    assert(!a.dialog() && (await read()).cardview["user:fresh"].w1.view === "chart", "keeps the last one saved");
+    a.said.length = 0; a.setPref(item(a), "view", "raw"); await save(a);
+    assert(!a.said.length, "once: " + a.said);
+  });
   await scenario("one question with both names", async () => {
     const [a, b] = await two();
     a.S.cur.name = "Rates 2027"; a.touch();
@@ -248,7 +268,7 @@ CASES = r"""
     assert((await read()).dashboards["user:fresh"].name === "Rates desk" && a.$("#dash-title").textContent === "Rates desk" && !a.dialog(), "kept what was named");
   });
 """
-check((got := run(CASES)) == "passed 19", f"two windows share the saved work (got {got})")
+check((got := run(CASES)) == "passed 21", f"two windows share the saved work (got {got})")
 check(SEEN == {"built"}, f"every save names the card set of its page ({SEEN})")
 print("CASE share")
 done("test_state_share")

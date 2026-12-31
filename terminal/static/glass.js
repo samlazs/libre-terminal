@@ -213,8 +213,8 @@ window.T = window.T || {};
   }
   function switcher() {
     var box = document.createElement("div");
-    box.className = "style-switch"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Look of the terminal");
-    [["pro", "Pro"], ["glass", "Glass"]].forEach(function (d) {
+    box.className = "seg style-switch"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Look of the terminal");
+    [["", "Standard"], ["pro", "Pro"], ["glass", "Glass"]].forEach(function (d) {
       var b = document.createElement("button");
       b.type = "button"; b.dataset.look = d[0]; b.textContent = d[1]; b.onclick = function () { choose(d[0], true); };
       box.append(b);
@@ -222,13 +222,7 @@ window.T = window.T || {};
     return box;
   }
   T.appearance = {
-    settled: Promise.resolve(), choose: choose, switcher: switcher,
-    /** Rows for the dashboard menu (app.js moreMenu). */
-    menu: function () {
-      return ["sep"].concat([["", "standard"], ["pro", "Pro"], ["glass", "Glass Desk"]].map(function (d) {
-        return { label: (now() === d[0] ? "✓ " : "") + "Look: " + d[1], onClick: function () { choose(d[0], true); } };
-      }));
-    },
+    settled: Promise.resolve(), choose: choose, switcher: switcher, paint: paint,
     /** The saved choice, once the state is read. A choice made before that wins. */
     restore: function () {
       ready = true;

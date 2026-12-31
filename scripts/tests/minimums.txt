@@ -1,6 +1,8 @@
 # suite win32 darwin linux [core|browser [case ...]]   (default core, see run_all.py)
 # Offline clean-checkout minima. Windows install_guard excludes conditional long-path refusal.
 # test_backend_wrapper excludes the private render helper. See refresh_minimums.py.
+# lt-allow-loss: scripts/tests/minimums.txt: test_columns was counted with recorded catalogs present; a clean checkout has none and checks 1018.
+# lt-allow-loss: scripts/tests/minimums.txt: test_look counts one check for every style rule, so removing a rule lowered it; the minimum keeps a margin.
 # lt-allow-loss: scripts/tests/minimums.txt: test_backend_wrapper was last counted with the private render helper present; a clean checkout has one check fewer.
 # lt-allow-loss: scripts/tests/minimums.txt: off Windows test_ai_tools leaves out two drive-letter wrapper checks and test_install_guard two MAX_PATH depth checks; the old numbers were read from the source, these were counted on Ubuntu 24.04.
 test_13f 122 122 122
@@ -23,10 +25,11 @@ test_backend_wrapper 232 230 230
 test_banks 78 78 78
 test_bdc_soi 49 49 49
 test_bis_macro 124 124 124
-test_boards 96 96 96
+test_boards 98 98 98
 test_boc_mof 37 37 37
 test_bond_math 70 70 70
 test_bonds 22 22 22
+test_box 39 39 39 browser
 test_budget 31 31 31
 test_bundesbank 28 28 28
 test_cache 21 21 21
@@ -63,15 +66,16 @@ test_chat_sync 170 170 170
 test_chat_unread 64 64 64
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
-test_columns 1014 1014 1014
+test_columns 1018 1018 1018
 test_comparison 50 50 50
 test_comps_stats 31 31 31
 test_congress_store 30 30 30
 test_congress_views 153 153 153
 test_contract 1453 1453 1453
+test_controls 287 287 287 browser browser
 test_cot_engine 131 131 131
 test_cot_semiweekly 86 86 86
-test_country_monitor 75 75 75
+test_country_monitor 79 79 79
 test_coverage 66 66 66
 test_credit_cycle 56 56 56
 test_crypto_onchain 125 125 125
@@ -95,13 +99,13 @@ test_errors 95 95 95
 test_etf_options 34 34 34
 test_etfs 25 25 25
 test_ev 37 37 37
-test_execution 61 61 61
+test_execution 64 64 64
 test_expr 107 107 107
 test_filed_lines 149 149 149
 test_filing_pages 42 42 42
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1804 1804 1804 browser page migration
+test_frontend 1836 1836 1836 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15
@@ -116,7 +120,7 @@ test_health 90 90 90
 test_health_sources 16 16 16
 test_heatmap 32 32 32
 test_html_text 336 336 336
-test_http 71 71 71
+test_http 75 75 75
 test_imf_fiscal 65 65 65
 test_insiders 137 137 137
 test_install_guard 5 3 3
@@ -129,7 +133,7 @@ test_launcher_server 194 191 191
 test_legend_change 9 9 9 browser browser
 test_links 32 32 32
 test_logs 14 12 12
-test_look 369 369 369
+test_look 350 350 350
 test_look_tables 25 25 25 browser browser
 test_low 39 39 39
 test_manual_refresh 21 21 21
@@ -139,7 +143,7 @@ test_mcp_cli_life 33 33 33
 test_mcp_cli_outside 308 308 308
 test_mcp_cli_places 76 76 76
 test_mcp_cli_protocol 66 66 66
-test_mcp_cli_safe 164 164 164
+test_mcp_cli_safe 165 165 165
 test_mcp_cli_sec 22 22 22
 test_mcp_cli_truth 72 72 72
 test_mcp_cli_units 378 378 378
@@ -164,6 +168,11 @@ test_offerings 87 87 87
 test_ofr_fsi 57 57 57
 test_optionsx 48 48 48
 test_p4 23 23 23
+test_page_faults 9 9 9 browser
+test_page_place 7 7 7 browser
+test_page_return 8 8 8 browser
+test_page_stays 5 5 5 browser
+test_page_turns 9 9 9 browser
 test_patch_registry 33 33 33
 test_peer_ratios 19 19 19
 test_peer_selection 123 123 123
@@ -182,9 +191,11 @@ test_release_assets 45 45 45
 test_request_body 37 37 37 browser
 test_returns 38 38 38
 test_revisions 55 55 55
+test_routes 45 45 45 browser
+test_start_page 53 53 53 browser
 test_risk 90 90 90
 test_saved_layout 42 42 42 browser
-test_search 440 440 440 browser
+test_search 470 470 470 browser
 test_sec_events 137 137 137
 test_sec_growth 16 16 16
 test_sec_pace 23 23 23
@@ -192,6 +203,7 @@ test_sec_quarters 20 20 20
 test_sec_statements_once 15 15 15
 test_segments 87 87 87
 test_series_search 5 5 5
+test_settings 59 59 59 browser
 test_shipping 25 25 25
 test_short_volume 55 55 55
 test_shorts 43 43 43
@@ -205,7 +217,7 @@ test_state_holds 34 - - browser holds
 test_state_installs 4 4 4 browser installs
 test_state_restore 1 1 1 browser restore
 test_state_share 2 2 2 browser share
-test_state_store 100 100 100
+test_state_store 106 106 106
 test_state_windows 3 3 3 browser windows
 test_statement_filings 26 26 26
 test_statement_fx 39 39 39

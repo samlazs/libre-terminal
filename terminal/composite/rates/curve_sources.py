@@ -169,7 +169,13 @@ def _src_fred_us():
 _COVERAGE = {"oecd": " (monthly, 3M and 10Y only)", "snb": " (10Y only)"}
 COUNTRY_OPTIONS = [{"label": v[0] + _COVERAGE.get(v[1], ""), "value": k} for k, v in COUNTRIES.items()]
 
-PLAIN_COUNTRY_OPTIONS = [{"label": "Euro area" if k == "euro_area" else v[0], "value": k} for k, v in COUNTRIES.items()]
+
+def monthly_name(key):
+    """The name a country's OECD rates go under. The daily euro-area curve is of AAA governments only, the OECD's rate is of all."""
+    return "Euro area" if key == "euro_area" else COUNTRIES[key][0] if key in COUNTRIES else key.replace("_", " ").title()
+
+
+PLAIN_COUNTRY_OPTIONS = [{"label": monthly_name(k), "value": k} for k in COUNTRIES]
 
 TENORS = [("m3", 0.25, "3M"), ("y1", 1, "1Y"), ("y2", 2, "2Y"), ("y5", 5, "5Y"), ("y10", 10, "10Y"), ("y30", 30, "30Y")]
 

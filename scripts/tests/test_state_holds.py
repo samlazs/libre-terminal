@@ -10,7 +10,7 @@ import time
 
 from _common import TMP_LOCAL, browser_server, check, done
 import _windows
-from _browser import find_browser
+from _browser import headless
 import server
 import state_store
 
@@ -300,10 +300,9 @@ def windows(cases):
     server.log = lambda *_: None
     srv = browser_server(server.ThreadingHTTPServer, Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    browser = subprocess.Popen([find_browser(), "--headless=new", "--disable-gpu", "--disable-extensions", "--no-first-run",
-                                "--disable-background-networking", "--disable-background-timer-throttling", "--remote-debugging-port=0",
-                                "--window-size=1400,900", "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
-                                f"--user-data-dir={TMP_LOCAL / 'profile'}", f"http://127.0.0.1:{srv.server_port}/probe"],
+    browser = subprocess.Popen(headless(TMP_LOCAL / 'profile', "--disable-background-networking", "--disable-background-timer-throttling",
+                                        "--remote-debugging-port=0", "--window-size=1400,900", "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
+                                        f"http://127.0.0.1:{srv.server_port}/probe"),
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         check(ended.wait(100), "the browser reports")

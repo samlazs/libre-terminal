@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from unittest.mock import patch
 
-from _browser import CAPTURE, REPORT, browser_error, find_browser
+from _browser import CAPTURE, REPORT, browser_error, find_browser, headless
 from _common import ROOT, browser_server, check, done
 
 import build_demo as bd  # noqa: E402
@@ -84,10 +84,10 @@ check('DEMO_BASE = "./demo/data/"' in demo_js_txt, "demo.js uses relative ./demo
 page = (STATIC_SRC / "index.html").read_text(encoding="utf-8")
 assets = re.findall(r'"/static/([\w.-]+\.(?:css|js))"', page)
 demo = re.findall(r'"\./demo/static/([\w.-]+\.(?:css|js))"', index_txt)
-live_only = {"glass.js", "glass.css", "search_words.js", "search.js", "chat.js"}
+live_only = {"glass.js", "glass.css", "kit.css", "chat.js", "start.js"}        # Start asks the service its questions: the preview has none
 check([n for n in assets if n not in live_only] == demo == list(bd.STATIC_FILES), "shared assets in the same load order")
 check(demo.index("widget_frame.js") + 1 == demo.index("widgets.js"), "frame loads before card content")
-check(demo[demo.index("merge.js"):] == ["merge.js", "workspace.js", "dashboards.js", "restore.js", "state.js", "goto.js", "app.js"],
+check(demo[demo.index("merge.js"):] == ["merge.js", "workspace.js", "dashboards.js", "restore.js", "state.js", "routes.js", "goto.js", "app.js"],
       "saved work and navigation are ready when the page boots")
 packed = set(pc.windows_release_files())
 check(all(Path("terminal/static") / n in packed for n in assets), "installer includes every page asset")
@@ -508,19 +508,8 @@ threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 def _run_edge(url_suffix: str, width: int, height: int, budget_ms: int) -> tuple[int, list[str]]:
     profile = tempfile.mkdtemp(prefix="demo-edge-")
-    cmd = [
-        browser,
-        "--headless=new",
-        "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-extensions",
-        f"--window-size={width},{height}",
-        f"--user-data-dir={profile}",
-        f"--virtual-time-budget={budget_ms}",
-        "--dump-dom",
-        f"http://127.0.0.1:{port}/libre-terminal/{url_suffix}",
-    ]
+    cmd = headless(profile, "--disable-renderer-backgrounding", "--disable-background-timer-throttling", f"--window-size={width},{height}",
+                   f"--virtual-time-budget={budget_ms}", "--dump-dom", f"http://127.0.0.1:{port}/libre-terminal/{url_suffix}")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
         dom = r.stdout or ""

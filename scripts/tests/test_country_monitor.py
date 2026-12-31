@@ -338,4 +338,28 @@ with sources(today="2026-12-22"):
 check(C._contract.budget_for("country_monitor") == C._contract.budget_for("global_yields"), "the view that holds Global Yields has its time budget")
 fresh()
 
+# one country alone (the first page asks so): the same figures, without the curves and the central banks of the others
+fresh()
+with sources(today="2026-12-22"):
+    asked = {"banks": [], "curves": []}
+    banks = C._policy_series
+    C.global_yields = lambda **_: (_ for _ in ()).throw(AssertionError("forty other countries were asked"))
+    C._policy_series = lambda *codes: asked["banks"].append(codes) or banks()
+    with patch.object(C, "yield_curve_table", lambda country, **_: asked["curves"].append(country) or {"sources": [C.src("Japan MoF")], "results": [
+            {"maturity": m, "maturity_years": y, "yield": v, "as_of": "2026-11-20", "source": "Japan MoF (bond yields)"} for m, y, v in (("9Y", 9.0, 1.6), ("10Y", 10.0, 1.7), ("20Y", 20.0, 2.4))]}):
+        one = C.dispatch("country_monitor", {"country": "japan"})
+    C.global_yields = lambda **_: {"results": GY}
+    whole = next(r for r in C.dispatch("country_monitor", {})["results"] if r["key"] == "japan")
+    same = ("gdp_yoy", "gdp_q", "cpi_yoy", "cpi_m", "unemp", "unemp_m", "policy", "policy_d", "y10", "rates_as_of")
+    check(len(one["results"]) == 1 and all(one["results"][0][k] == whole[k] for k in same) and one["results"][0]["y10"] == 1.7, f"one country has the figures of the whole table: {one['results']} {whole}")
+    check(asked == {"banks": [(["JP"],), ()], "curves": ["japan"]}, f"and only its own curve and central bank are asked: {asked}")
+    check([s["name"] for s in one["sources"]].count("Japan MoF") == 1 and "US Treasury" not in str(one["sources"]), f"and only its sources are named: {one['sources']}")
+    try:
+        C.dispatch("country_monitor", {"country": "atlantis"})
+        error = None
+    except C.CompositeError as e:
+        error = e
+    check(error is not None and error.kind == "input" and "atlantis" in str(error), "a country it does not have is refused by name")
+fresh()
+
 done("test_country_monitor")

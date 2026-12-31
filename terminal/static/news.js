@@ -22,8 +22,8 @@
     }).slice(0, 60);
     var waits = symbols.map(function (s) { return asking.get(s); }).filter(Boolean);
     if (want.length) {
-      var p = T.request("/api/list-view/moves", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbols: want.join(",") }), timeout: 45000 })
-        .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (d) {
+      var p = T.inTurn("/api/list-view/moves", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbols: want.join(",") }), timeout: 45000 }, function () { return 1; })
+        .then(function (a) { return a.response.ok ? JSON.parse(a.text) : null; }).catch(function () { return null; }).then(function (d) {
           var got = new Map(((d && d.results) || []).map(function (m) { return [m.symbol, m]; }));
           want.forEach(function (s) { asking.delete(s); moves.set(s, { at: d ? Date.now() : Date.now() - MOVES_MS + 60000, move: got.get(s) || null }); });
         });
@@ -87,7 +87,7 @@
     var ref = T.entities.resolve("symbol", symbol, { name: name });
     return [
       { label: "Price and news that day", onClick: function () { openDay(symbol, row); } },
-      ref && ref.kind === "listing" && T.marketOf(symbol) === "us" ? { label: "Filings", onClick: function () { T.jumpTo({ dash: "d:filings", tab: "filings", group: "Symbol", value: symbol, entity: ref }); } } : null
+      ref && ref.kind === "listing" && T.marketOf(symbol) === "us" ? { label: "Filings", onClick: function () { T.jumpTo({ dash: "d:filings", tab: "search-read", group: "Symbol", value: symbol, entity: ref }); } } : null
     ].concat(T.entities.actions(ref));
   }
   /** The company's news page on the day a story came out: the server turns its time into a trading day. */
@@ -131,7 +131,7 @@
     var toggle = el("button", { class: "icon-btn wl-filter-btn", type: "button", onclick: function () { company = ""; set("list", !listOn()); changed(true); } }, "My list");
     var chooser = el("select", { class: "news-wl-select", "aria-label": "News watchlist", onchange: function () { company = ""; T.lists.select(item, chooser.value); changed(false); } });
     var chips = el("span", { class: "news-themes", role: "group", "aria-label": "Themes" });
-    var filter = el("button", { class: "icon-btn wl-filter-btn news-filter", type: "button", "aria-haspopup": "dialog", onclick: function () { openFilter(); } }, "Filter");
+    var filter = el("button", { class: "icon-btn wl-filter-btn news-filter", type: "button", "aria-haspopup": "dialog", icon: "filter", onclick: function () { openFilter(); } }, "Filter");
     var newer = el("button", { class: "icon-btn wl-filter-btn news-new hidden", type: "button", onclick: function () { fresh = !fresh; drawn = PAGE; paint(); } });
     var count = el("span", { class: "news-wl-count", "aria-live": "polite" });
     [toggle, chooser, filter, chips, newer, count].forEach(function (n) { bar.appendChild(n); });
@@ -327,7 +327,7 @@
       if (all.length > 4) pills.appendChild(el("span", { class: "news-more", title: all.slice(4).map(function (c) { return c.symbol; }).join(", ") }, "+" + (all.length - 4)));
       [t, m, pills].forEach(function (x) { flow.appendChild(x); });
       if (!own && r.excerpt || !own && r.summary) flow.appendChild(el("div", { class: "e" }, T.plain(r.excerpt || r.summary)));
-      var more = el("button", { class: "news-open", type: "button", "aria-expanded": "false", "aria-label": "More about this story", title: "Summary, sources and where it leads", onclick: function () { toggleOpen(rowNode, r, key); } }, "\u25be");
+      var more = el("button", { class: "news-open", type: "button", "aria-expanded": "false", "aria-label": "More about this story", title: "Summary, sources and where it leads", onclick: function () { toggleOpen(rowNode, r, key); }, icon: "down" });
       [stampNode(r), flow, more].forEach(function (x) { rowNode.appendChild(x); });
       if (open.has(key)) { rowNode.appendChild(detail(r)); more.setAttribute("aria-expanded", "true"); }
       return rowNode;

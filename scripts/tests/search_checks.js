@@ -121,6 +121,26 @@
       if (s !== q.toUpperCase() && s.split(".")[0] !== q.toUpperCase() && s.replace("-", "") !== q.toUpperCase().replace(" ", "").replace("-", "") && s.split(/[.-]/)[0] !== q.toUpperCase().split(" ")[0] && C.text[i].indexOf(w) < 0 && !C.aka.some(function (a) { return a[1] === i && (a[0] === w || a[0].indexOf(w) >= 0); }) && !C.aka.some(function (a) { return a[0] === w; })) bad.push(q + " " + s);
     });
     check(!bad.length, "the start of a word opens no company: " + bad.slice(0, 12).join(", "));
+    // nor is it somebody's ticker: every phrase the word lists declare, stopped inside its last word
+    var phrases = [], stops = 0; bad = [];
+    W.topics.forEach(function (t) { phrases = phrases.concat(t[1].split("|")); });
+    W.company.forEach(function (a) { phrases = phrases.concat(a[0].split("|")); });
+    Object.keys(W.means).forEach(function (k) { phrases = phrases.concat(W.means[k].split("|")); });
+    phrases = phrases.concat(["mutual fund", "price to earnings", "cash flow", "revenue growth", "valuation multiples", "profit margin", "real estate", "bank failures", "debt maturity wall"]);
+    phrases.forEach(function (p) {
+      for (var n = p.indexOf(" ") + 2; n > 1 && n < p.length; n++) {
+        if (p.charAt(n - 1) === " " || p.charAt(n) === " ") continue;
+        var k = find(p.slice(0, n)).first; stops++;
+        if (k && /^(ask|cmd):/.test(k) && !/^ask:[a-z_]+\//.test(k) && k !== find(p).first) bad.push(p.slice(0, n) + " " + k);
+      }
+    });
+    check(stops > 1500, "the phrases were stopped inside a word (" + stops + ")");
+    check(!bad.length, "a word still being typed is nobody's ticker (" + bad.length + "): " + bad.slice(0, 12).join(", "));
+    [["price MA", "ask:MA/"], ["margins nvda", "ask:NVDA/"], ["earnings meta", "ask:META/"], ["dividend ko ", "ask:KO/"], ["chart V", "cmd:V CHART"], ["procter & gamble debt", "cmd:PG DEBT"]].forEach(function (x) {
+      var k = find(x[0]).first; check(k && k.indexOf(x[1]) === 0, "“" + x[0] + "”: a ticker that can be meant is taken (" + k + ")"); });
+    [["procter & g", null], ["procter & ga", null], ["price to", null], ["credit s", null], ["Ast", null], ["amer", null], ["JPM div", null], ["Twitt", null], ["filings k", null], ["> a", null],
+      ["export dashboard", "act:export"], ["import dashboard", "act:import"], ["occ", null], ["lien", null], ["sand", null]].forEach(function (x) { same(find(x[0]).first, x[1], "“" + x[0] + "”"); });
+    check(/^ask:AAPL\//.test(find("AAPL earn").first) && /^act:restart/.test(find("> resta").first), "the start of the one thing it can be still opens it");
     var card = { key: 1 };
     ["dividend stocks", "supply", "in", "no"].forEach(function (q) { var r = find(q), t = r.rows[0]; check(!r.first || !t.open.dash || t.score >= 400 || t.said, "“" + q + "”: a description, or one word of a title, is not opened (" + r.first + ")"); });
     r = find("coke");
@@ -151,6 +171,18 @@
     var later = find("AAPL", { now: Date.parse(C.day) + 400 * 864e5 }), sooner = find("AAPL", { now: Date.parse(C.day) + 300 * 864e5 });
     check(later.rows.filter(function (x) { return /changed hands/.test(x.name); }).length === 1 && /changed hands/.test(later.rows[0].name), "a list older than a year says once that a ticker may have changed hands (" + later.rows[0].name + ")");
     check(!sooner.rows.some(function (x) { return /changed hands/.test(x.name); }) && later.rows[0].open.name === "Apple Inc.", "a younger one does not, and the name that opens stays clean");
+
+    // ---------- one row per card, and the list with Windows line ends ----------
+    var win = S.companies(text.replace(/\r?\n/g, "\r\n"));
+    check(win.n === C.n && win.kind.join("") === C.kind.join("") && win.day === C.day && C.kind[C.at.get("JEPI")] === "e", "line ends of Windows leave every kind as it is");
+    ["oil", "crypto", "inflation", "yield curve"].forEach(function (q) {
+      var names = find(q).rows.filter(function (r) { return r.kind === "Card"; }).map(function (r) { return r.same + " " + r.label + " " + (r.about || ""); });
+      check(names.length && new Set(names).size === names.length, "“" + q + "”: a card on several pages is one row (" + names.join(", ") + ")");
+    });
+    var tanker = find("oil tanker transits").rows.filter(function (r) { return /^Oil tanker transits/.test(r.label); });
+    check(tanker.length === 1 && /· also on \d other pages$|· also on /.test(tanker[0].where), "and says where else it is (" + tanker.map(function (r) { return r.where; }) + ")");
+    var lib = [["b", "ECB", 9], ["b", "FRED", 1e6], ["b", "Fed", 4]].map(function (x) { return { b: { id: x[0] }, d: { widgetId: x[1], name: "Yield Curve" }, src: x[1], at: x[2], area: null }; });
+    same(S.widgets(lib, "yield curve").map(function (r) { return r.entry.src; }), ["Fed", "ECB", "FRED"], "Add widget: among equal names the one the terminal shows first leads");
 
     // ---------- a company and a request ----------
     function first(q, more) { var r = find(q, more); return r.first; }
@@ -291,6 +323,11 @@
         same([m.key, names(m).slice(0, was.length)], [before, was], id + " " + how[0] + ": the chosen row and the rows above stay");
         if (how[1] === 2) check(/not available/.test(m.hint) && m.rows.length, id + ": a failed lookup says so and keeps the matches");
         if (before === "ask:wide") return;                          // the only other row there is
+        var chosen = m.all().filter(function (x) { return x.key === before; })[0];
+        if (chosen.open.lookup) {                                    // an ID that only the lookup can name: answered once, it has nothing more to open
+          check(how[1] === 3 || how[1] === 2 ? m.enter(KEY).key === before && m.open : m.enter(KEY) === null && m.open, id + " " + how[0] + ": Enter asks outside once, and again only after a failure");
+          return;
+        }
         var row = m.enter(KEY);
         if (id === "S143") { check(row === null && m.asking === (how[1] === 1 ? m.asking : before), id + ": the first Enter only asks"); if (how[1] !== 1) row = m.enter(KEY); }
         check(how[1] === 1 && id === "S143" || (row && row.key === before), id + " " + how[0] + ": Enter opens the row that was chosen (" + (row && row.key) + ")");
@@ -301,6 +338,10 @@
     m.type("ZZZQ.DE"); var tk = m.ask(), where = names(m).indexOf("sym:ZZZQ.DE");
     m.answer(tk, S.found([{ symbol: "ZZZQ.DE", name: "Zeta Q AG", exchange: "XETRA", type: "equity" }, { symbol: "ZZZQ.F", name: "Zeta Q AG", exchange: "Frankfurt", type: "equity" }]));
     same([m.all()[where].name, m.key, names(m)[names(m).length - 1]], ["Zeta Q AG", "sym:ZZZQ.DE", "sym:ZZZQ.F"], "a lookup fills in the name of the row that is there, and adds the rest below");
+    m = choice(); m.type("US0378331005"); tk = m.ask();
+    m.answer(tk, S.found([{ symbol: "AAPL", name: "Apple Inc.", exchange: "NASDAQ", type: "equity" }]));
+    same([m.key, m.rows[0].label, m.more.length], ["isin:US0378331005", "AAPL", 0], "an ID that names one security becomes that security, in its place");
+    same(S.entry(m.enter(KEY)).sec.symbol, "AAPL", "and Enter opens it");
     m = choice(); m.type("toyota"); tk = m.ask();
     m.answer(tk, S.found(Array.from({ length: 20 }, function (_, i) { return { symbol: "Q" + i + "X", name: "n", type: "equity" }; })));
     check(m.more.length === 7, "a lookup adds at most seven rows");

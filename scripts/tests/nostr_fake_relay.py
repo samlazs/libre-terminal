@@ -144,12 +144,14 @@ class FakeRelay:
             return len(self._clients)
 
     # ------------------------------------------------------------------ driving
-    def add_event(self, ev: dict) -> None:
-        """Store an event and send it to every matching live subscription."""
+    def add_event(self, ev: dict, stored=None) -> None:
+        """Store an event, call stored(), and send it to every matching live subscription."""
         with self.lock:
             self.events.append(ev)
             targets = [(c, sid) for c in self._clients.values() for sid, filters in c.subs.items()
                        if any(matches(f, ev) for f in filters)]
+        if stored:
+            stored()
         for c, sid in targets:
             self._send(c, ["EVENT", sid, ev])
 
@@ -263,9 +265,11 @@ class FakeRelay:
             if answer is None:
                 return
             ok, message = answer
-            self._send(client, ["OK", eid, bool(ok), message])
+            answer = lambda: self._send(client, ["OK", eid, bool(ok), message])  # noqa: E731
             if ok:
-                self.add_event(ev)
+                self.add_event(ev, answer)      # stored before it says so: who hears OK finds the event
+            else:
+                answer()
         elif typ == "AUTH" and len(msg) >= 2 and isinstance(msg[1], dict):
             ev = msg[1]
             with self.lock:

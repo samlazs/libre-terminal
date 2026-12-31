@@ -22,6 +22,9 @@
     closeFrom(0);
   };
 
+  /** Is a menu or a list open that belongs to something in `node`? */
+  T.popFrom = function (node) { return popStack.some(function (p) { return !!p.anchor && node.contains(p.anchor); }); };
+
   document.addEventListener("mousedown", function (e) {
     if (!popStack.length) return;
     var keep = -1;
@@ -83,6 +86,18 @@
     node.classList.add("pop");
     if (opts.width) node.style.width = Math.min(opts.width, window.innerWidth - 16) + "px";
     document.getElementById("pop-root").appendChild(node);
+    place(anchor, node);
+    popStack.push({ node: node, anchor: anchor, onClose: opts.onClose, onEscape: opts.onEscape });
+    watchAnchor();
+    return node;
+  };
+  /** Its content changed: the same place under its anchor, or above it, with the room there is now. */
+  T.placePop = function (node) {
+    var p = popStack.filter(function (x) { return x.node === node; })[0];
+    if (p && p.anchor && p.anchor.isConnected) place(p.anchor, node);
+  };
+  function place(anchor, node) {
+    node.style.maxHeight = node.style.overflowY = "";
     var r = anchor.getBoundingClientRect();
     var w = node.offsetWidth, h = node.offsetHeight;
     var left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
@@ -90,19 +105,16 @@
     var top = r.bottom + 4, below = window.innerHeight - 8 - top, above = r.top - 4 - 8;
     if (h > below) {
       var room = Math.max(below, above);
-      if (h > room && room >= 60) { node.style.maxHeight = room + "px"; node.style.overflowY = "auto"; h = room; }
+      if (h > room && room >= 60) { node.style.maxHeight = room + "px"; if (!node.querySelector("[role=listbox]")) node.style.overflowY = "auto"; h = room; }
       if (above > below || h > below) top = Math.max(8, r.top - h - 4);
     }
     node.style.left = left + "px"; node.style.top = top + "px";
-    popStack.push({ node: node, anchor: anchor, onClose: opts.onClose, onEscape: opts.onEscape });
-    watchAnchor();
-    return node;
-  };
+  }
 
   function normOpts(list) {
     return (list || []).map(function (o) {
       if (o != null && typeof o === "object") return { label: o.label == null ? String(o.value) : String(o.label), value: o.value, extra: o.extraInfo && o.extraInfo.description };
-      return { label: String(o), value: o };
+      return { label: (/_|^(all|any)$/.test(o) && T.sayWord && T.sayWord(o)) || String(o), value: o };
     });
   }
 
@@ -118,7 +130,8 @@
     function vals() { return value == null || value === "" ? [] : Array.isArray(value) ? value : cfg.multi ? String(value).split(",").filter(Boolean) : [value]; }
     function labelOf(v) {
       if (known) for (var i = 0; i < known.length; i++) if (String(known[i].value) === String(v)) return known[i].label;
-      return cfg.said && String(v) === String(cfg.value) ? cfg.said : String(v);        // the name it was picked by, until the choices include it
+      if (cfg.said && String(v) === String(cfg.value)) return cfg.said;
+      return /^https?:/.test(v) ? "Document" : (/_|^(all|any)$/.test(v) && T.sayWord && T.sayWord(v)) || String(v);        // the name it was picked by, until the choices include it
     }
     function paint() {
       var v = vals();
@@ -166,14 +179,14 @@
         if (hl >= shown.length) hl = 0;
         shown.forEach(function (o, i) {
           var on = cur.indexOf(String(o.value)) >= 0;
-          var row = el("div", { class: "opt" + (on ? " sel" : "") + (i === hl ? " hl" : ""), title: o.extra || o.label }, [cfg.multi ? el("span", { class: "ck" }, on ? "✓" : "") : null, o.label]);
+          var row = el("div", { class: "opt" + (on ? " sel" : "") + (i === hl ? " hl" : ""), title: o.extra || o.label }, [cfg.multi ? el("span", { class: "ck" }, on ? T.icon("check") : null) : null, o.label]);
           row.addEventListener("mousedown", function (e) { e.preventDefault(); pick(o); });
           list.appendChild(row);
         });
         var total = opts.length;
         foot.textContent = "";
         foot.appendChild(el("span", null, loading ? "Loading options…" : err ? err : !total ? "No options" + (cfg.allowFree ? " — type a value and press Enter" : "") : shown.length + (shown.length < total ? " of " + total : "") + " options"));
-        if (vals().length) {
+        if (vals().length && !cfg.always) {
           var clr = el("a", { href: "#", style: { marginLeft: "auto" } }, "Clear");
           clr.addEventListener("mousedown", function (e) { e.preventDefault(); commit(cfg.multi ? [] : null); if (!cfg.multi) T.closePop(box); else draw(); });
           foot.appendChild(clr);
@@ -220,14 +233,16 @@
     return btn;
   };
 
-  /** items: [{label, onClick, danger} | "sep"] */
+  /** items: [{label, onClick, danger, on} | "sep"]. on: true or false for a choice; the menu then keeps a column for the mark. */
   T.menu = function (anchor, items) {
     var box = el("div", { class: "menu" });
     var list = el("div", { class: "pop-list", style: { padding: "4px" } });
+    var marks = items.some(function (it) { return it && it.on != null; });
     items.forEach(function (it) {
       if (!it) return;
-      if (it === "sep") { list.appendChild(el("div", { class: "sep" })); return; }
-      var row = el("div", { class: "opt", role: "menuitem", tabindex: "0" }, it.label);
+      if (it === "sep") { if (list.lastChild && !list.lastChild.classList.contains("sep")) list.appendChild(el("div", { class: "sep" })); return; }
+      var row = el("div", { class: "opt", role: it.on == null ? "menuitem" : "menuitemcheckbox", "aria-checked": it.on == null ? null : String(!!it.on), tabindex: "0" },
+        [marks ? el("span", { class: "ck" }, it.on ? T.icon("check") : null) : null, it.label]);
       if (it.danger) row.style.color = "var(--down)";
       row.addEventListener("click", function () {
         var here = box.contains(document.activeElement);
@@ -273,15 +288,16 @@
       x.inert = true; top.off.push(x);
     });
   }
+  function nameOf(b) { return b.getAttribute("aria-label") || b.textContent; }
   /** What to give the focus back to: the element itself, else the one that replaced it (a card draws its buttons again). */
   function remember(node) {
     if (!node || node === document.body) return function () { return null; };
-    var card = node.closest(".w"), uid = card && card.dataset.uid, id = node.id, label = node.textContent;
+    var card = node.closest(".w"), uid = card && card.dataset.uid, id = node.id, label = nameOf(node);
     return function () {
       if (node.isConnected && !node.closest("[inert]") && node.getClientRects().length) return node;
       if (id) return document.getElementById(id);
       var now = uid && [].filter.call(document.querySelectorAll(".w"), function (w) { return w.dataset.uid === uid; })[0];
-      return now ? [].filter.call(now.querySelectorAll("button"), function (b) { return b.textContent === label && b.getClientRects().length; })[0] : null;
+      return now ? [].filter.call(now.querySelectorAll("button"), function (b) { return nameOf(b) === label && b.getClientRects().length; })[0] : null;
     };
   }
   /**
@@ -332,11 +348,17 @@
   });
   /** Redraw part of a page and put the focus back on the button of the same name (or the one given by find). */
   T.keepFocus = function (host, draw, find) {
-    var at = document.activeElement, had = at && at !== host && host.contains(at), name = had && (at.getAttribute("aria-label") || at.textContent);
+    var at = document.activeElement, had = at && at !== host && host.contains(at), name = had && nameOf(at);
     draw();
     if (!had || host.contains(document.activeElement)) return;
-    var to = find ? find() : [].filter.call(host.querySelectorAll("button"), function (b) { return (b.getAttribute("aria-label") || b.textContent) === name; })[0];
+    var to = find ? find() : [].filter.call(host.querySelectorAll("button"), function (b) { return nameOf(b) === name; })[0];
     if (to) to.focus({ preventScroll: true });
+  };
+
+  /** The head of a dialog: its name and the way out, in the same place in every dialog. more: what stands between the two. */
+  T.modalTitle = function (name, close, more) {
+    return el("div", { class: "modal-title" }, [el("b", null, name)].concat(more || [],
+      el("button", { class: "icon-btn modal-x", type: "button", icon: "close", title: "Close (Esc)", "aria-label": "Close", onclick: close })));
   };
 
   // open modals, newest last: Escape closes only the one on top (a dialog over the watchlist editor used to close both)

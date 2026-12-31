@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from _common import ROOT, TMP_LOCAL, browser_server, check, done
-from _browser import find_browser
+from _browser import headless
 import server
 
 PAGE = r"""<!doctype html><title>installs</title><body><script>
@@ -202,10 +202,8 @@ try:
 
     first, at = install("A"), port()
     child = start(first, at)
-    browser = subprocess.Popen([find_browser(), "--headless=new", "--disable-gpu", "--disable-extensions", "--no-first-run",
-                                "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
-                                f"--user-data-dir={TMP_LOCAL / 'installs-profile'}", "--remote-debugging-port=0",
-                                f"http://127.0.0.1:{at}/probe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    browser = subprocess.Popen(headless(TMP_LOCAL / 'installs-profile', "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
+                                        "--remote-debugging-port=0", f"http://127.0.0.1:{at}/probe"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     running.append(browser)
     guard = threading.Timer(45, lambda: [c.kill() for c in running])
     guard.start()

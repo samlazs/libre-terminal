@@ -1,0 +1,59 @@
+{
+ "Shake Shack": {
+  "S": "sym:S",
+  "Shak": "sym:SHAK",
+  "Shake Shack": "sym:SHAK"
+ },
+ "AstraZeneca": {
+  "A": "sym:A",
+  "As": "sym:AS",
+  "AstraZeneca": "sym:AZN"
+ },
+ "Blackrck": {
+  "B": "sym:B",
+  "Bl": "sym:BL",
+  "Blackrck": "sym:BLK"
+ },
+ "chipot": {
+  "c": "sym:C",
+  "chi": "sym:CHI",
+  "chip": "tab:d:eq-screen/themes"
+ },
+ "mutual fund": {
+  "m": "sym:M",
+  "mu": "sym:MU",
+  "mutual fund": "tab:d:etfs/mutual-funds"
+ },
+ "price to earnings": {
+  "p": "sym:P",
+  "pr": "sym:PR",
+  "pri": "sym:PRI",
+  "price to earning": "card:d:eq-company/growth-ratios#x_valuation_bands",
+  "price to earnings": "card:d:eq-company/growth-ratios#x_valuation_bands"
+ },
+ "nonfarm payrolls": {
+  "nonfarm payroll": "tab:d:macro-us/jobs",
+  "nonfarm payrolls": "tab:d:macro-us/jobs"
+ },
+ "consumer sentiment": {
+  "c": "sym:C",
+  "consumer": "tab:d:macro-us/consumers-housing",
+  "consumer ": "tab:d:macro-us/consumers-housing",
+  "consumer sentiment": "card:d:macro-us/overview#x_macro|consumer_sentiment"
+ },
+ "regional feds": {
+  "r": "sym:R",
+  "reg": "sym:REG",
+  "region": "tab:d:news/regions",
+  "regional fed": "tab:d:macro-us/regional-feds",
+  "regional feds": "tab:d:macro-us/regional-feds"
+ },
+ "export dashboard": {
+  "e": "sym:E",
+  "exp": "sym:EXP",
+  "expo": "sym:EXPO",
+  "export": "tab:d:trade/trade-flows-tariffs",
+  "export ": "tab:d:trade/trade-flows-tariffs",
+  "export dashboard": "act:export"
+ }
+}

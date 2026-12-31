@@ -45,6 +45,40 @@ for look in ("pro", "glass"):
         low = min(contrast(both[f"chart-{i}"], ink[ground]) for i in range(1, 9))
         check(low >= 3, f"{look}: chart colours against --{ground} at 3 or better ({low:.2f})")
 
+# ---- controls (kit.css): ink on what a control is filled with, itself laid on a card, a card head or a bar
+def over(top: str, ground: str) -> str:
+    """A see-through colour (#rrggbbaa) on a solid one."""
+    share = int(top[7:9] or "ff", 16) / 255
+    return "#" + "".join(f"{round(int(top[i:i + 2], 16) * share + int(ground[i:i + 2], 16) * (1 - share)):02x}" for i in (1, 3, 5))
+
+
+for look in ("pro", "glass"):
+    ink = {**named(f':root[data-style="{look}"]'), **named(f":root[data-style={look}]")}
+    for fill in ("cta", "cta-hover"):
+        got = contrast(ink["cta-ink"], ink[fill])
+        check(got >= 4.5, f"{look}: the main button reads at 4.5 or better on --{fill} ({got:.2f})")
+    base_ink = {**both, **ink}
+    for note in ("note-warn", "note-info"):
+        got = contrast(base_ink[f"{note}-ink"], over(ink[note], ink["surface-1"]))
+        check(got >= 4.5, f"{look}: a notice reads at 4.5 or better, --{note} ({got:.2f})")
+    for text in ("text", "muted"):
+        got = contrast(ink[text], over(ink["field"], ink["surface-1"]))
+        check(got >= 4.5, f"{look}: --{text} in a field reads at 4.5 or better ({got:.2f})")
+    for ground in ("surface-1", "head", "surface-2"):
+        for text, fill in (("text", "c-fill"), ("text", "c-hover"), ("text-2", "c-fill"), ("muted", "c-press"), ("text", "c-seg"), ("c-on-ink", "c-on"), ("down-hi", "c-bad")):
+            got = contrast(ink[text], over(ink[fill], ink[ground]))
+            check(got >= 4.5, f"{look}: --{text} in a control filled with --{fill} on --{ground} reads at 4.5 or better ({got:.2f})")
+
+kit = re.sub(r"/\*.*?\*/", "", (STATIC / "kit.css").read_text(encoding="utf-8"), flags=re.S)
+depth, start, outer = 0, 0, []
+for i, ch in enumerate(kit):
+    if ch == "{" and not depth:
+        outer.append(kit[start:i].strip())
+    depth += (ch == "{") - (ch == "}")
+    if ch == "}" and not depth:
+        start = i + 1
+check(depth == 0 and len(outer) == 3 and all("[data-style" in rule for rule in outer), f"kit.css acts only while a look is on: {outer}")
+
 # ---- colour-blind distance: Machado et al. 2009 at full strength, then distance in OKLab x 100
 VISION = {
     "full": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
@@ -87,7 +121,7 @@ check(base.startswith(":root {") and all(re.fullmatch(r"(?:--[\w-]+: [^;{}]+|col
 check(":root {" not in (STATIC / "app.css").read_text(encoding="utf-8"), "one source of standard tokens")
 
 # ---- no look on = no overrides
-FREE = ("#command-stack", ".style-switch", ":root:not([data-style]) .style-switch")
+FREE = ("#command-stack", ".style-switch")
 rules = re.sub(r"/\*.*?\*/", "", overrides + sheet, flags=re.S)
 rules = re.sub(r"@media[^{]+\{", "", rules)
 for selectors in re.findall(r"([^{}]+)\{[^{}]*\}", rules):

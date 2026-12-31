@@ -12,6 +12,7 @@ import urllib.parse
 import composite as C
 import day_close
 from ..core.cache import REFRESH_SINCE
+from ..core.http import FAILURES, note_failure
 from ..core.series import UnitCloses, daily_move, unit_factor, verified_unit
 
 # ---------------------------------------------------------------- price history
@@ -450,6 +451,10 @@ def history(symbols, start: dt.date, interval="1d"):
                     if fb_pc and fb_pc[0] == fb_rows[-1][0]:
                         out.prev_close[s] = fb_pc
                     fallback_times.append(ts)
+        thin = sum(1 for s in symbols if out.get(s)) * 2 < len(symbols)
+        unasked = "refused" in (FAILURES.get() or ()) and any(not out.get(s) for s in need)
+        if thin and unasked:                 # our own data service took no question, as while it starts: Yahoo is not to blame
+            raise note_failure(C.CompositeError("The data service did not answer, so these prices could not be asked for.", kind="upstream"), "refused")
         if not any(out.values()):            # not cached: Yahoo answering nothing is usually momentary
             raise C.CompositeError("Yahoo Finance returned no prices just now (it may be throttling or restarting). Press reload in a minute.")
         if fallback_times:
@@ -458,8 +463,7 @@ def history(symbols, start: dt.date, interval="1d"):
             out.swr_ts = min(swr_times)
         # stale-while-revalidate or >50% empty: re-check bundle after PARTIAL_TTL (30 s) so background refresh lands.
         # Only the throttled case is reported (missing names the symbols); the SWR one already says "refreshing".
-        thin = sum(1 for s in symbols if out.get(s)) * 2 < len(symbols)
-        out.partial = bool(stale_syms) or thin or any(None in ds.values() for ds in out.divs.values())
+        out.partial = bool(stale_syms) or thin or unasked or any(None in ds.values() for ds in out.divs.values())
         out.missing = [f"Yahoo Finance prices for {s}" for s in symbols if not out.get(s)] if thin else []
         return out
 

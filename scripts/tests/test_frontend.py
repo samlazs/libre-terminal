@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 
-from _browser import CAPTURE, REPORT, browser_error, find_browser
+from _browser import CAPTURE, REPORT, browser_error, find_browser, headless
 from _catalogs import catalog
 from _common import ROOT, browser_server, check, done
 
@@ -122,9 +122,8 @@ port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-       "--enable-precise-memory-info", "--js-flags=--expose-gc",      # heap figures for the long-session check
-       f"--user-data-dir={profile}", "--virtual-time-budget=45000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html"]
+cmd = headless(profile, "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--enable-precise-memory-info", "--js-flags=--expose-gc",      # heap figures for the long-session check
+               "--virtual-time-budget=45000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html")
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
     dom = r.stdout or ""
@@ -158,6 +157,8 @@ check('caches.delete("obb-slow-v1")' in wjs and 'caches.open("obb-slow-v1")' not
 idx_html = (STATIC / "index.html").read_text(encoding="utf-8")
 check('<link rel="icon"' in idx_html, "index.html defines inline icon so browsers do not log 404 /favicon.ico")
 # P4-06: one request wrapper, no raw error text in user-visible strings
+own = sorted(f.name for f in (ROOT / "scripts/tests").glob("*.py") if f.name != "_browser.py" and '"--' + 'headless' in f.read_text(encoding="utf-8"))
+check(not own, f"every browser is started by _browser.headless, without anybody's account: {own}")
 src_js = {f.name: f.read_text(encoding="utf-8") for f in STATIC.glob("*.js")}
 fetch_calls = [(name, i + 1) for name, txt in src_js.items() for i, line in enumerate(txt.splitlines())
                if re.search(r"(?<![\w.])fetch\(", line) and not line.lstrip().startswith(("*", "//", "/*"))]

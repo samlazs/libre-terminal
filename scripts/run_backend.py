@@ -2612,7 +2612,7 @@ def fx_session_date(epoch) -> str | None:
 
 
 def fx_decimals(v) -> int:
-    a = abs(v or 0)          # as the boards (composite price_decimals)
+    a = abs(v or 0)          # as the boards write currencies (composite price_decimals)
     return 2 if a >= 50 else 4 if a >= 1 else 5 if a >= 0.01 else 6
 
 

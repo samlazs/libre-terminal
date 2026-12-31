@@ -578,7 +578,7 @@
     function fold(tr, key, open, text, tip, toggle) {
       tr.firstChild.textContent = "";
       tr.firstChild.title = tip;
-      tr.firstChild.appendChild(el("button", { type: "button", class: "rg-btn", "data-key": key, "aria-expanded": open ? "true" : "false" }, [el("i", { class: "rg-caret", "aria-hidden": "true" }, open ? "▾" : "▸"), text]));
+      tr.firstChild.appendChild(el("button", { type: "button", class: "rg-btn", "data-key": key, "aria-expanded": open ? "true" : "false" }, [el("i", { class: "rg-caret", "aria-hidden": "true" }, T.icon(open ? "down" : "right")), text]));
       tr.addEventListener("click", function () { toggle(); again(key); });
     }
     tv = T.table(host, {

@@ -7,18 +7,20 @@
   var DRAFT = "terminal.unsaved";
   var words = T.dashboardWords = {
     preparing: "The dashboards are still being prepared, which takes about a minute. Your changes are kept on this page and saved as soon as that is done.",
-    failed: ["The dashboards could not be prepared", ". Your changes are kept on this page, but not saved. Press Restart, at the top or in the ⋯ menu, to try again."],
+    failed: ["The dashboards could not be prepared", ". Your changes are kept on this page, but not saved. Press Restart, at the foot of the sidebar or in the menu of the top bar, to try again."],
     changed: ["The dashboards turned out different from the ones on this page, so your changes to ", " cannot be saved. Download your draft, then reload the page."],
     lost: "Changes made before the page was reloaded could not be kept: ", cards: "the dashboards are different now.", work: "the saved work is another one now."
   };
 
   T.dashboardSet = function (app) {
-    var S = app.S, timer = null, looking = null, job = {}, stuck = "", pristine = {};
+    var S = app.S, timer = null, looking = null, job = {}, stuck = "", pristine = {}, rev = "";
+    var LOOK_AGAIN = 60000;                                 // the built set is on screen: a newer one comes after a change of keys or packages
 
     /** The release whose card ids a set has, "" when it does not say. The built set says it only if saved work is to follow it. */
     function revOf(gen, source) { return source === "built" ? gen.layoutRev || "" : gen.cardRev || ""; }
-    /** Use this set from now on. source: "built", "bundled", "earlier" or "missing" (the header X-Dashboards). */
-    function show(gen, source) {
+    /** Use this set from now on. source: "built", "bundled", "earlier" or "missing" (the header X-Dashboards). tag: its ETag. */
+    function show(gen, source, tag) {
+      rev = String(tag || "").replace(/^W\//, "").replace(/-gz"$/, '"');      // compressed, the tag says so
       S.generated = gen.dashboards || [];
       S.dashboardsShown = source;
       S.cardRev = revOf(gen, source);
@@ -81,10 +83,11 @@
     }
 
     /** The built set is there. Nothing on screen is drawn again unless it changed. */
-    function arrive(gen) {
+    function arrive(gen, tag) {
       var writer = app.writer(), base = writer.accepted(), doc = JSON.parse(app.serialize()), mine = edited(base, doc);
       var wrong = strangers(mark(base, doc), gen, revOf(gen, "built"));
       if (wrong.length) {
+        if (S.dashboardsShown === "built") { writer.flush(); return false; }         // saved on the set they were made on; the newer one comes after that
         stuck = words.changed[0] + wrong.map(function (id) { return T.quote(T.names.desk(id, [doc])); }).join(", ") + words.changed[1];
         writer.flush();
         return;
@@ -94,7 +97,7 @@
         if (base.private.wlsel) doc.private.wlsel = copy(base.private.wlsel); else delete doc.private.wlsel;
       }
       var id = S.cur && S.cur.id, find = function () { return JSON.stringify(S.generated.find(function (d) { return d.id === id; })); }, was = find();
-      show(gen, "built");
+      show(gen, "built", tag);
       var moved = app.migrate(doc);
       if (id) app.takeIn(doc);
       if (!id || find() !== was) app.reopen();
@@ -103,23 +106,27 @@
       if (moved || mine.length) T.saveState(); else writer.flush();
     }
     function next(ms) { clearTimeout(timer); timer = setTimeout(look, ms); }
-    /** Ask whether the built set is there, and take it. */
+    /** Ask whether the built set is there, or a newer one than the page has, and take it. */
     function look() {
-      if (looking || stuck || S.stateBroken || S.dashboardsShown === "built") return looking;
+      if (looking || stuck || S.stateBroken) return looking;
       clearTimeout(timer);
+      var had = S.dashboardsShown === "built", wait = LOOK_AGAIN;
+      if (had && (!rev || document.hidden)) return looking;             // asked again when the page is seen
       looking = (async function () {
         try {
           var r = await T.request("/api/services", { timeout: 4000 }), before = why();
           job = r.ok && (await r.json()).dashboards || job;
-          if (job.shown === "built") {
+          if (had && job.shown === "built" && job.rev && job.rev !== rev && app.busy()) { wait = 5000; return; }
+          if (job.shown === "built" && (!had || job.rev && job.rev !== rev)) {
             var g = await T.request("/api/dashboards", { timeout: 60000 }), gen = g.ok && g.headers.get("X-Dashboards") === "built" && await g.json();
-            if (gen) { await app.writer().idle(); arrive(gen); return; }
+            if (gen && had) await app.definitions();                      // a card of the newer set may be new to this page
+            if (gen) { await app.writer().idle(); if (arrive(gen, g.headers.get("ETag")) === false) wait = 1000; return; }
           }
           if (why() !== before && app.writer().pending()) app.writer().flush();
         } catch (e) { /* asked again below */ }   // lt-allow: the page server is away or starting
       })().finally(function () {
         looking = null;
-        if (S.dashboardsShown !== "built" && !stuck) next(preparing() ? 2000 : 15000);
+        if (!stuck) next(S.dashboardsShown === "built" ? wait : preparing() ? 2000 : 15000);
       });
       return looking;
     }

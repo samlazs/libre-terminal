@@ -41,7 +41,7 @@
   }
 
   T.workspace = function (app) {
-    var S = app.S, docValue = new WeakMap();
+    var S = app.S, docValue = new WeakMap(), asked = null;       // asked: the open question about a dashboard deleted elsewhere
     /** A pick is saved per dashboard in state.groups. The dashboard's own copy keeps the value it was read with. */
     function groupValue(id, g) {
       var picks = S.state.groups && S.state.groups[id];
@@ -127,6 +127,7 @@
         if (next.dashboards[id]) S.state.dashboards[id] = copy(next.dashboards[id]); else delete S.state.dashboards[id];
         var fresh = app.find(id);
         if (!fresh) { gone(live, was, settled); return; }
+        if (asked && asked.id === id) asked.close("back");       // undone over there: nothing left to ask
         cardsChanged = graft(live, fresh, tab, looks, next);
         if (own || S.state.dashboards[id] === fresh) S.state.dashboards[id] = live;
       }
@@ -158,8 +159,10 @@
     /** The dashboard on screen is gone. Say so and offer it back before this window moves on. */
     async function gone(live, was, settled) {
       var id = live.id, answer = settled ? "other" : await T.choose("The dashboard " + T.quote(live.name) + " was deleted in the other window.",
-        "Undo, bring " + T.quote(live.name) + " back", "Close it here too");
+        "Undo, bring " + T.quote(live.name) + " back", "Close it here too", function (finish) { asked = { id: id, close: finish }; });
+      asked = null;
       if (S.cur !== live) return;
+      if (answer === "back") { T.toast("The other window brought " + T.quote(live.name) + " back."); return; }
       if (answer === "mine") {
         if (S.state.dashboards[id]) return;                    // the other window brought it back meanwhile, maybe changed
         S.state.dashboards[id] = live;
@@ -180,8 +183,18 @@
     // ---------- undo ----------
     var done = [], burst = null, bar = null, asking = false, turn = 0;
     function hide() { if (bar) bar.close(); bar = null; }
+    /** Drop every deletion that a restore or the other window has already dealt with: undoing it would change nothing. */
+    function prune() {
+      if (!done.length || !S.state) return;
+      var now = JSON.parse(app.serialize());
+      done = done.filter(function (d) {
+        var r = T.mergeEdits(JSON.parse(d.after), JSON.parse(d.before), now);
+        return r.conflicts.length || differ(Object.assign(r.state, { _rev: now._rev, last: now.last }), now);
+      });
+    }
     function show(lead) {
       hide();
+      prune();
       var last = done[done.length - 1];
       if (!last) { if (lead) T.toast(lead); return; }
       var byKey = document.activeElement === document.body && T.byKeyboard;
@@ -237,8 +250,13 @@
       return !!(row.params && Object.keys(row.params).length || row.chart);
     }
     return {
-      takeIn: takeIn, groupValue: groupValue, offer: offer, undo: undo,
-      last: function () { return done.length ? done[done.length - 1].what : ""; },
+      takeIn: takeIn, groupValue: groupValue,
+      /** Before a page shows another value in a picker than its dashboard was read with: what the dashboard itself holds. */
+      docHeld: function (g) { if (!docValue.has(g)) docValue.set(g, g.value); },
+      offer: offer, undo: undo,
+      /** After a restore or an import. all: the work was put back to a copy, so older deletions are no longer on offer. */
+      forget: function (all) { if (all) done = []; else prune(); hide(); },
+      last: function () { prune(); return done.length ? done[done.length - 1].what : ""; },
       /** Run a deletion on the open dashboard and offer it back. keep: a recovery copy of the state before it. */
       remove: function (what, item, act) {
         var before = app.serialize(), at = [S.cur.id, S.tabId], where = what + " on " + T.quote(S.cur.name), writer = T.writer;
@@ -294,8 +312,14 @@ window.T.layoutWorkspace = function (page, layouts) {
   });
   var sets = T.dashboardSet({
     S: S, writer: function () { return writer; }, serialize: function () { return T.serializeState(); }, notice: notice, paint: function () { paintStatus(); paintSidebar(); },
+    /** Something is open or being typed that a redrawn dashboard would take away. */
+    busy: function () {
+      var at = document.activeElement;
+      return !!document.querySelector(".modal-bg, .menu, .pop") || !!at && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName) && !!at.closest("#canvas, #groups");
+    },
+    definitions: function () { return Promise.all(S.backends.filter(function (b) { return b.up; }).map(page.loadBackend)); },
     migrate: migrateSaved, cardPrefs: function (st) { return hasUidPrefs(st); }, takeIn: function (st) { desk.takeIn(st, true); },
-    reopen: function () { var f = S.cur && currentFrame(); if (!f || !openDashboard(f.dash, f.tab, true, f.groups, f, f.refs)) openDefault(); }
+    reopen: function () { if (S.view) return page.again(); var f = S.cur && currentFrame(); if (!f || !openDashboard(f.dash, f.tab, true, f.groups, f, f.refs)) openDefault(); }
   });
   function adoptState(st, how) {
     sets.prepare(st);
@@ -354,8 +378,9 @@ window.T.layoutWorkspace = function (page, layouts) {
   function rememberGroup(g) {
     if (S.previewing) return;
     if (!S.cur) return;
-    S.state.groups = S.state.groups || {};
-    (S.state.groups[S.cur.id] = S.state.groups[S.cur.id] || {})[g.name] = g.value;
+    var all = S.state.groups = S.state.groups || {}, kept = all[S.cur.id] = all[S.cur.id] || {};
+    if (g.name in kept && JSON.stringify(kept[g.name]) === JSON.stringify(g.value)) return;       // saved already, as on the way back to a page
+    kept[g.name] = g.value;
     T.saveState();
   }
   function forgetGroup(g) {
@@ -480,9 +505,12 @@ window.T.layoutWorkspace = function (page, layouts) {
       return checked;
     }
     var backup = parsed.format === BACKUP_FORMAT, portable = parsed.format === LAYOUT_FORMAT;
-    if (backup !== !!restorePrivate || (!backup && !portable && hasOwn(parsed, "format"))) {
-      return { ok: false, error: backup ? "This is a private backup. Open it with “Restore private backup (JSON)…” in the ⋯ menu."
-        : restorePrivate ? "This file holds layouts, not a private backup. Open it with “Import layouts (JSON)…” in the ⋯ menu." : "This file was not made by Libre Terminal, or by a newer version." };
+    if (!backup && !portable && (hasOwn(parsed, "format") || !LAYOUT_KEYS.concat(PRIVATE_KEYS).some(function (k) { return hasOwn(parsed, k); }))) {
+      return { ok: false, error: "This file was not made by Libre Terminal, or comes from a newer version." };
+    }
+    if (backup !== !!restorePrivate) {
+      return { ok: false, error: backup ? "This is a private backup. Open it with “Restore…” next to Private backup in Settings › Data."
+        : "This file holds layouts, not a private backup. Open it with “Import…” next to Layouts in Settings › Data." };
     }
     var data = pickSections(parsed, LAYOUT_KEYS), legacy = pickSections(parsed, PRIVATE_KEYS);
     if (backup && (!validPrivate(parsed.private) || Object.keys(parsed).some(function (k) { return k !== "format" && k !== "private"; }))) {
@@ -705,7 +733,7 @@ window.T.layoutWorkspace = function (page, layouts) {
   }
   T.importPlan = importPlan;
   var restore = T.restoreWork({ S: S, writer: writer, dialog: dialog, keys: LAYOUT_KEYS, serialize: function () { return T.serializeState(); },
-    pick: function (doc) { return pickSections(doc, LAYOUT_KEYS); }, migrate: migrateCandidate });
+    pick: function (doc) { return pickSections(doc, LAYOUT_KEYS); }, migrate: migrateCandidate, settled: function (all) { desk.forget(all); if (all) page.forgetPicks(); } });
   T.previewWork = function (data) { return restore.preview(data, "restore"); };
   function importLayouts(restorePrivate) {
     if (S.stateBroken) { T.toast("Your saved layout could not be read: nothing can be imported in this window.", true); return; }

@@ -54,8 +54,8 @@
   }
 
   // ---------- one question, two named answers ----------
-  /** Resolves to "mine", "other", or null when the dialog is closed without an answer. */
-  T.choose = function (text, mine, other) {
+  /** Resolves to "mine", "other", or null when the dialog is closed without an answer. open: gets the way to answer from outside. */
+  T.choose = function (text, mine, other, open) {
     return new Promise(function (resolve) {
       var done = false, m;
       function finish(v) { if (done) return; done = true; resolve(v); m.close(); }
@@ -64,8 +64,22 @@
         el("div", { class: "modal-head" }, el("span", { style: { overflowWrap: "anywhere", whiteSpace: "pre-line" } }, text)),
         el("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", padding: "10px 14px" } }, [button(mine, "mine", " primary"), button(other, "other", "")])
       ]), function () { finish(null); }, text);
+      if (open) open(finish);
     });
   };
+  /** The card whose look or choice both windows set, for a word after the merge. Its place on the board is no matter. */
+  function lookOf(p, b, c, docs) {
+    var bag = /^(cardview|srcsel|viewsel|colsel|libsel)$/.test(p[0]) && p.length > 2, row = p[0] === "dashboards" && p.length > 6 && !PLACE[p[6]] && p[6] !== "sig";
+    if (!bag && !row) return null;
+    var plain = [b, c].every(function (v) { return typeof v === "string" && v.length < 25; });
+    return { card: quote(T.names.item(T.names.card(p[1], p[bag ? 2 : 5], docs))), both: plain ? ": " + shown(b) + " here, " + shown(c) + " in the other window" : "" };
+  }
+  /** One sentence for what a rule settled without a question. */
+  function settledWords(looks) {
+    if (!looks.length) return "";
+    var cards = Array.from(new Set(looks.map(function (x) { return x.card; })));
+    return "Both windows changed the settings of the card" + (cards.length > 1 ? "s " : " ") + cards.join(", ") + (looks.length === 1 ? looks[0].both : "") + ". The choice from this window stays.";
+  }
   /** What to ask about one clash. Null: no words of its own, so a fixed rule settles it. */
   function question(p, a, b, c, docs) {
     var here = " here, ", there = " in the other window.", id = p[1], leaf = p[p.length - 1];
@@ -186,7 +200,7 @@
    * Every open question is returned in conflicts; until it is answered the state holds the edit made here.
    */
   T.mergeEdits = function (base, mine, saved, answers, touched) {
-    var conflicts = [], docs = [mine, saved, base];
+    var conflicts = [], looks = [], docs = [mine, saved, base];
     var paths = Object.keys(touched || {}).filter(function (k) { return touched[k] > (base._rev || 0); });
     function onPurpose(p) {
       var path = p.join(".");
@@ -194,7 +208,11 @@
     }
     function clash(p, a, b, c) {
       var path = p.join("."), q = question(p, a, b, c, docs), asks = !!q || onPurpose(p);
-      if (!asks) return rule(p, b, c);
+      if (!asks) {
+        var look = lookOf(p, b, c, docs);
+        if (look) looks.push(look);
+        return rule(p, b, c);
+      }
       if (answers && answers[path]) return answers[path] === "other" ? c : b;
       var name = label(p, docs);
       if (!q && !record(b) && !record(c) && !Array.isArray(b) && !Array.isArray(c) && p[0] === "groups") {
@@ -263,18 +281,18 @@
       }
       return clash(p, a, b, c);
     }
-    return { state: join(base, mine, saved, []), conflicts: conflicts };
+    return { state: join(base, mine, saved, []), conflicts: conflicts, said: settledWords(looks) };
   };
 
   /**
    * Merge, asking once per thing both windows changed. current() is read again after each answer, so work done meanwhile
-   * is part of the result. Resolves to {state, answers}, or null when a question was closed without an answer.
+   * is part of the result. Resolves to {state, answers, said}, or null when a question was closed without an answer.
    */
   T.decideEdits = async function (base, current, saved, touched) {
     var answers = Object.create(null);
     for (;;) {
       var r = T.mergeEdits(base, current(), saved, answers, touched);
-      if (!r.conflicts.length) return { state: r.state, answers: answers };
+      if (!r.conflicts.length) return { state: r.state, answers: answers, said: r.said };
       var one = r.conflicts.find(function (x) { return x.text; }), set = one ? [one] : r.conflicts, pick;
       if (one) pick = await T.choose(one.text, one.mine, one.other);
       else {

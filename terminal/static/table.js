@@ -24,11 +24,15 @@
     if (f === "percent") out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v) + "%";
     else if (f === "normalizedPercent") out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v * 100) + "%";
     else if (f === "int") out = nf(0, 0, true).format(v);
-    else if (f === "none" || def.kind === "id" || NO_GROUP.test(def.field || "")) out = Number.isInteger(v) ? String(v) : nf(0, dp == null ? 4 : dp, false).format(v);
+    else if (f === "none" || def.kind === "id" || NO_GROUP.test(def.field || "")) out = Number.isInteger(v) && !def.even ? String(v) : nf(def.even ? dp : 0, dp == null ? 4 : dp, false).format(v);
     else if (def.scale) out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v / def.scale) + def.scaleUnit;   // one unit per column
     else {
       var a = Math.abs(v);
-      if (dp != null) out = nf(dp, def.maxDecimals || dp, true).format(v);       // maxDecimals: more where the figure has them (a policy rate of 4.125%)
+      // a price under 1 that two decimals would round away (a penny stock at 0.0134) keeps the digits it trades in
+      if (def.coarse && a >= 100) out = nf(2, 2, true).format(v);                // 49,672.29 in a column that is mostly prices like 0.0319
+      else if (def.big && a >= 1e6) out = a >= 1e9 ? nf(2, 2, true).format(v / 1e9) + "B" : nf(2, 2, true).format(v / 1e6) + "M";
+      else if (def.finer && a < 1 && a > 0 && Math.abs(a * 100 - Math.round(a * 100)) > 1e-6) { var fine = a >= 0.01 || Math.abs(a * 1e4 - Math.round(a * 1e4)) < 1e-6 ? 4 : 6; out = nf(fine, fine, true).format(v); }
+      else if (dp != null) out = nf(dp, def.maxDecimals || dp, true).format(v);       // maxDecimals: more where the figure has them (a policy rate of 4.125%)
       else if (abbrevMin && a >= abbrevMin) {
         if (a >= 1e12) out = nf(2, 2, true).format(v / 1e12) + "T";
         else if (a >= 1e9) out = nf(2, 2, true).format(v / 1e9) + "B";
@@ -95,7 +99,7 @@
   var WORDS = { pe: "P/E", eps: "EPS", ytd: "YTD", mtd: "MTD", qtd: "QTD", usd: "USD", id: "ID", cik: "CIK", cusip: "CUSIP", isin: "ISIN", lei: "LEI", figi: "FIGI",
     sic: "SIC", etf: "ETF", nav: "NAV", aum: "AUM", ebitda: "EBITDA", ebit: "EBIT", roe: "ROE", roa: "ROA", roic: "ROIC", gdp: "GDP", cpi: "CPI", pce: "PCE",
     iv: "IV", oi: "OI", fx: "FX", ttm: "TTM", yoy: "y/y", qoq: "q/q", url: "URL", sec: "SEC", otc: "OTC", pct: "%", percent: "%", num: "No.", avg: "Avg",
-    fcf: "FCF", sga: "SG&A", rd: "R&D", ceo: "CEO", ois: "OIS", us: "US", uk: "UK", aaa: "AAA", aa: "AA", bbb: "BBB", bb: "BB", ccc: "CCC", ma: "MA", nsa: "NSA", sa: "SA", tips: "TIPS" };
+    fcf: "FCF", sga: "SG&A", rd: "R&D", ceo: "CEO", ois: "OIS", us: "US", uk: "UK", aaa: "AAA", aa: "AA", bbb: "BBB", bb: "BB", ccc: "CCC", ma: "MA", nsa: "NSA", sa: "SA", rfq: "RFQ", crd: "CRD", rssd: "RSSD", npi: "NPI", tips: "TIPS" };
   function pretty(field) {
     var f = String(field), m;
     if ((m = /^sven(y|py|f)(\d\d)$/i.exec(f))) return +m[2] + "Y " + { y: "zero-coupon", py: "par", f: "inst. forward" }[m[1].toLowerCase()];
@@ -116,17 +120,61 @@
   T.prettyField = pretty;
 
   /**
+   * A choice or a cell written as a code word, as a reader says it: soft_commodities -> Soft Commodities, new_york -> New York.
+   * "" where it is no such word: capitals, figures, a sentence, and the plain codes of the parameters in CODES.
+   */
+  var CODES = /(^|_)(symbol|symbols|ticker|currency|pair|instrument|combo|coin|asset|exchange|series|taxonomy|breakpoint_type|prime_mover|interval|span|form_type|fact|id|code|key|slug|url|cusip|isin)$/i;
+  var SMALL = { of: 1, and: 1, to: 1, the: 1, by: 1, or: 1, as: 1, at: 1, but: 1, not: 1, "for": 1, "in": 1, on: 1 };
+  // short forms in capitals beside those of WORDS; a short word without a vowel (ltv, hgl, a state's tx) is one too
+  var CAPS = {}, PLACE = { el: 1, la: 1, st: 1, no: 1, up: 1, re: 1 };
+  "padd opec oecd jolts necta idv idvs msha usa btu ipp aeo ieo eia iso lpg etn etp api fha bea msa oas adr fob fte eod sod ugp pud usmca nyc tips ak al ar az ca co de ga hi ia id il me mi mo ne oh ok pa ri ut va wa ba ot su".split(" ").forEach(function (t) { CAPS[t] = 1; });
+  T.sayWord = function (v, name) {
+    if (typeof v !== "string" || v.length > 90 || !/^[a-z0-9]+(_[a-z0-9]+)*$/.test(v) || !/[a-z]/.test(v)) return "";
+    var parts = v.split("_");
+    if (v === "all" || v === "any") return v === "all" ? "All" : "Any";
+    if (parts.length === 1 && (CODES.test(name || "") || /\d/.test(v) || v.length < 3)) return "";
+    if (v === "asc" || v === "desc") return v === "asc" ? "Ascending" : "Descending";
+    return parts.map(function (t, i) {
+      if (i && SMALL[t]) return t;
+      if (CAPS[t] || (t.length <= 3 && !SMALL[t] && !PLACE[t] && !WORDS[t] && !/[aeiouy\d]/.test(t)) || (parts.length === 1 && t.length === 3 && /region|country/.test(name || ""))) return t.toUpperCase();
+      return WORDS[t] || t.charAt(0).toUpperCase() + t.slice(1);
+    }).join(" ").replace(/\b(Census)region\b/, "$1 Region").replace(/^Mutualfunds?$/, function (m) { return m.replace("fund", " Fund"); });
+  };
+  /** The choices of a parameter whose source gives a bare code for a name: "pch = Percent Change" of its description, or the word read out. */
+  T.sayOptions = function (p) {
+    var said = null;
+    (p.options || []).forEach(function (o) {
+      if (!o || typeof o !== "object" || typeof o.value !== "string" || (o.label != null && String(o.label) !== o.value)) return;
+      if (/country/.test(p.paramName) && /^[a-z]{2}$/i.test(o.value)) {
+        try { o.label = new Intl.DisplayNames(["en"], { type: "region" }).of(o.value.toUpperCase()) || o.label; } catch (e) { o.label = o.value; }
+        return;
+      }
+      if (!said) {
+        said = {};
+        String(p.description || "").replace(/^\s*([\w-]+) = (\S.{0,59})$/gm, function (_, k, w) { said[k] = w.trim(); });
+      }
+      var w = Object.prototype.hasOwnProperty.call(said, o.value) ? said[o.value] : T.sayWord(o.value, p.paramName);
+      if (w) o.label = w;
+    });
+  };
+
+  /**
    * One scale and one number of decimals per column the source left unformatted: big amounts -> all in M, B or T;
    * otherwise 0, 2, 4 or 6 decimals by the column's typical size. Dates held as numbers and ids keep their digits.
    * A unit (percent, fraction, %) is never decided here: it comes from the source or from terminal/columns.py UNITS.
    * An undeclared column shows the number as delivered, so it cannot change unit with the day's data.
    */
-  function settle(c, scan) {
+  var PRICE = /(^|_)(price|open|high|low|close|bid|ask|mid)$|^target_(low|high|mean|median|consensus)$/i;
+  var PERIOD = /^(\d{4}([-_ ]?(\d\d(-\d\d)?|Q[1-4]|FY))?|(FY|Q[1-4])[-_ ]?\d{4})$/i;
+  /** priced: the field with the price of the row, where the table has one: a change is written like the price it belongs to. */
+  function settle(c, scan, priced) {
     var d = c.def;
     if (c.type !== "number" || d.renderFn === "sparkline" || d.renderFn === "range" || d.renderFn === "heat") return;
+    // a score of 100 beside one of 34.8 reads 100.0, where the source says how many decimals its column has
+    if (d.formatterFn === "none" && d.decimalPlaces > 0 && !NO_GROUP.test(c.field) && scan.some(function (r) { return typeof r[c.field] === "number" && !Number.isInteger(r[c.field]); })) { c.def = Object.assign({}, d, { even: true }); return; }
     if (d.formatterFn || d.decimalPlaces != null || d.kind === "id" || NO_GROUP.test(c.field)) return;
     if (/id$/i.test(c.field) && !/(bid|mid|paid|valid|liquid|grid)$/i.test(c.field)) { c.def = Object.assign({}, d, { kind: "id" }); return; }   // eventid, portid
-    if (/(^|_)(date|period|time|timestamp)$/i.test(c.field)) { c.def = Object.assign({}, d, { formatterFn: "none" }); return; }
+    if (/(^|_)(date|period|time|timestamp)$/i.test(c.field) && !/_to_date$/i.test(c.field)) { c.def = Object.assign({}, d, { formatterFn: "none" }); return; }
     var vals = [], allInt = true;
     for (var i = 0; i < scan.length; i++) {
       var v = scan[i][c.field];
@@ -141,9 +189,13 @@
       c.def = Object.assign({}, d, { scale: u[0], scaleUnit: u[1], decimalPlaces: 2 });
       return;
     }
+    if (allInt && PRICE.test(c.field)) allInt = false;           // a price target of 360 beside a price of 339.98 is 360.00
     c.def = Object.assign({}, d, { decimalPlaces: allInt ? 0 : p90 >= 1 || p90 === 0 ? 2 : p90 >= 0.01 ? 4 : 6 });
+    if (PERIOD.test(c.field) && p90 >= 1e6) c.def.big = true;     // a report with amounts and ratios under one another: 26.88B, 2.59
+    if (/^(change|chg|net_change)$/i.test(c.field) && !allInt && priced) { c.def.decimalPlaces = 2; c.def.finer = true; c.def.byPrice = priced; }
+    else if (PRICE.test(c.field)) c.def[c.def.decimalPlaces === 2 ? "finer" : "coarse"] = true;
   }
-  T.settleColumn = settle;
+  T.settleColumn = settle; T.buildColumns = buildColumns;
 
   function typeOf(v) {
     if (typeof v === "number") return "number";
@@ -219,7 +271,7 @@
       var has = false, t = null, other = null, nums = 0, others = 0;
       for (var i = 0; i < scan.length; i++) {
         var v = scan[i][c.field];
-        if (v != null && v !== "") { has = true; var tv = typeOf(v); if (tv === "number") nums++; else { others++; if (!other) other = tv; } }
+        if (v != null && v !== "" && v !== "N/A") { has = true; var tv = typeOf(v); if (tv === "number") nums++; else { others++; if (!other) other = tv; } }
       }
       if (has) t = nums > others ? "number" : other;
       if (!c.type) c.type = t || "text";
@@ -227,7 +279,14 @@
       return has;
     });
     cols.forEach(function (c) { var ccy = c.def && c.def.ccyOf === "tmx" && tmxCurrency(rows); if (ccy) c.name += " (" + ccy + ")"; });
-    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, c.scan); });   // mixed: each row has its own unit
+    var priced = (cols.filter(function (c) { return c.type === "number" && /^(price|last|last_price|close|last_sale_price)$/i.test(c.field); })[0] || {}).field;
+    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, c.scan, priced); });   // mixed: each row has its own unit
+    // the periods of a statement are one table: 0.07T in one year beside 113.85B in the next cannot be compared, so the smaller unit counts for all
+    var units = cols.filter(function (c) { return PERIOD.test(c.field) && c.def.scale; });
+    if (units.length > 1) {
+      var unit = units.reduce(function (a, b) { return b.def.scale < a.def.scale ? b : a; }).def;
+      units.forEach(function (c) { c.def.scale = unit.scale; c.def.scaleUnit = unit.scaleUnit; });
+    }
     cols.forEach(function (c) { if (c.type === "date") c.clock = T.hasClock(c.scan, c.field); delete c.scan; });
     cols.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0); });
     return cols;
@@ -611,8 +670,18 @@
     return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
   }
 
+  /** Black or white, whichever reads better on this colour (one of the two always has a contrast of 4.5 or more). */
+  function inkOn(hex) {
+    var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+    if (!m) return "#fff";
+    var l = [0.2126, 0.7152, 0.0722].reduce(function (sum, k, i) { var x = parseInt(m[i + 1], 16) / 255; return sum + k * (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)); }, 0);
+    return 1.05 / (l + 0.05) >= 4.5 ? "#fff" : "#000";
+  }
+
   /** The words of a coded value (terminal/columns.py LABELS), or "". */
   function labelOf(def, v) { return typeof v === "string" && def && def.labels && Object.prototype.hasOwnProperty.call(def.labels, v) ? def.labels[v] : ""; }
+
+  function codedAs(c, def, v) { return labelOf(def, v) || (/(^|_)pair$/.test(c.field) && /^[a-z0-9]+_[a-z0-9]+$/.test(v) ? v.toUpperCase().replace("_", "/") : "") || (typeof v === "string" && !(def && def.labels) && v.indexOf("_") > 0 && !CODES.test(c.field) && T.sayWord(v, c.field)) || ""; }
 
   // A figure sent as text (the economic calendar's "-0.40%", "1,204K", "<0.1"): the whole text is one number, or a range of two,
   // with its comparison, sign, currency, unit and a note in brackets. A date, a tenor or a count of days is not one.
@@ -842,7 +911,7 @@
           var v = r[visCols[i].field];
           if (v != null) hay += " " + (typeof v === "object" ? JSON.stringify(v) : v);
           if (r._text && r._text[visCols[i].field]) hay += " " + r._text[visCols[i].field];
-          hay += " " + labelOf(visCols[i].def, v);
+          hay += " " + codedAs(visCols[i], visCols[i].def, v);
         }
         hay = hay.toLowerCase();
         return (above = terms.every(function (t) { return hay.indexOf(t) >= 0; }));
@@ -925,7 +994,7 @@
       var type = c.perRow ? (colMeta.type === "number" || typeof v === "number" ? "number" : colMeta.type) : c.type;
       var td = document.createElement("td");
       var cls = c.pin ? "pin" : "";
-      if (v == null || v === "") {
+      if (v == null || v === "" || v === "N/A") {
         var ntip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.className = cls + (type === "number" ? " n" : "") + " null" + (ntip ? " has-tip" : "");
         var nwhy = !c.perRow && row._why && row._why[c.field];
@@ -937,7 +1006,7 @@
       // a readable form of what the source wrote (a filed name, a stake that is gone), for the eye only: sorting, links and exports use the row's value
       var said = !c.perRow && row._text && row._text[c.field];
       // a code in words (strong_buy: Strong buy), in the same way
-      var coded = labelOf(def, v);
+      var coded = codedAs(c, def, v);
       var wid = opts.sourceCard && opts.sourceCard.widgetId || "";
       if (wid === "imf_portwatch_disruption_events_imf_obb" && /^(eventid|eventname)$/.test(c.field)) {
         def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "event_id", valueField: "eventid" } } };
@@ -962,14 +1031,14 @@
           c.field === "amendment_id" ? ["amendment_id", v] : c.field === "title" && row.package_id ? ["package_id", row.package_id] : null;
         if (opens) {
           var words = c.field === "title" || c.field === "name" ? String(v) : T.idLabel(opens[0], opens[1]);
-          td.className = cls + " click"; td.textContent = words.length > 160 ? words.slice(0, 160) + "…" : words; td.title = words;
+          td.className = cls + " click"; td.tabIndex = -1; td.textContent = words.length > 160 ? words.slice(0, 160) + "…" : words; td.title = words;
           td.addEventListener("click", function () { if (opts.onAction) opts.onAction(opens[0], opens[1], row); });
           return td;
         }
       }
       if ((wid === "economy_fred_search_fred_obb" && c.field === "series_id") ||
           (wid === "economy_survey_bls_search_bls_obb" && c.field === "symbol")) {
-        td.className = cls + " click"; td.textContent = v + " · Chart ↗";
+        td.className = cls + " click"; td.tabIndex = -1; td.textContent = v + " · Chart";
         td.addEventListener("click", function () { opts.onAction("chart_series", v, row); });
         return td;
       }
@@ -1001,6 +1070,7 @@
       if (typeof v === "number" && def.renderFn === "cellOnClick") v = String(v);
       if (typeof v === "number") {
         cls += " n";
+        if (def.byPrice && Math.abs(row[def.byPrice]) >= 1 && Math.abs(v) >= 0.005) def = Object.assign({}, def, { finer: false });
         var num = T.fmtNum(v, def, view.transposed ? 1e6 : 1e9), flat = !/[1-9]/.test(num);     // shown as zero: neither up nor down
         td.textContent = (def.signed && v > 0 && !flat ? "+" : "") + num;
         if (def.paren && v < 0 && !flat) cls += " neg";         // statements: (1,234) in red
@@ -1020,7 +1090,10 @@
           var rules = def.renderFnParams.colorRules;
           for (var i = 0; i < rules.length; i++) {
             var r = rules[i].range || {};
-            if (rules[i].condition === "between" && v >= r.min && v <= r.max) { td.style.background = rules[i].color; td.style.color = "#fff"; break; }
+            var how = rules[i].condition, lim = rules[i].value;
+            if (how === "between" ? v >= r.min && v <= r.max : how === "lt" ? v < lim : how === "lte" ? v <= lim : how === "gt" ? v > lim : how === "gte" ? v >= lim : how === "eq" && v === lim) {
+              td.style.background = rules[i].color; td.style.color = inkOn(rules[i].color); break;
+            }
           }
         }
       } else if (typeof v === "boolean") {
@@ -1038,8 +1111,8 @@
         var act = def.renderFn === "cellOnClick" && def.renderFnParams;
         if (act && act.groupBy && act.groupBy.valueField && !c.perRow && (row[act.groupBy.valueField] == null || row[act.groupBy.valueField] === "")) act = null;      // nothing to open: plain text
         if (act) {
-          cls += " click";
-          td.textContent = url ? "Open ↗" : said || s;
+          cls += " click"; td.tabIndex = -1;
+          td.textContent = url ? (opts.opensHere && opts.opensHere(act.groupByParamName || (act.groupBy && act.groupBy.paramName), url) ? "Open" : "Open ↗") : said || s;      // the arrow only where the terminal is left
           td.title = said ? "Filed as " + s : s;
           var p = act.groupByParamName || (act.groupBy && act.groupBy.paramName);
           var vf = act.groupBy && act.groupBy.valueField;
@@ -1064,9 +1137,12 @@
         } else {
           var isDate = type === "date" || DATE_RE.test(s);
           s = isDate ? T.fmtDate(s, c.clock) : s;
+          // a source that writes the level of a row as ">  >  gold": the level as an indent
+          var level = /^((?:>\s+)+)(?=\S)/.exec(s);
+          if (level) { s = s.slice(level[1].length); td.style.paddingLeft = 8 + 14 * level[1].match(/>/g).length + "px"; }
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
           td.textContent = said || coded || s;
-          if (said) td.title = "Filed as " + s;
+          if (said) td.title = "Filed as " + s; else if (coded) td.title = s;
           if (!c.perRow && def.tipField && row[def.tipField]) { td.title = td.textContent + " — " + row[def.tipField]; cls += " has-tip"; }
           if (def.nm && s === "NM") { cls += " n nm"; td.title = def.nm; }             // not meaningful: in line with the figures, said on hover
           // a text cell coloured by its value, or by another field of its row ({field, classes: {value: class}}): the
@@ -1164,6 +1240,34 @@
       }
       tbody.appendChild(frag);
       rendered = end;
+      if (!tbody.querySelector('td.click[tabindex="0"]')) enter(tbody.querySelector("td.click"));
+    }
+    /** Names that open something, by keyboard: Tab comes to one of them, the arrows go to the others, Enter opens. One stop a table, so a
+     *  list of 500 names does not stand between two cards. */
+    function enter(td) {
+      if (!td) return;
+      tbody.querySelectorAll('td.click[tabindex="0"]').forEach(function (x) { x.tabIndex = -1; });
+      td.tabIndex = 0;
+    }
+    tbody.addEventListener("focusin", function (e) { if (e.target.matches("td.click")) enter(e.target); });
+    tbody.addEventListener("keydown", function (e) {
+      var td = e.target;
+      if (!td.matches("td.click") || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); td.click(); return; }
+      var to = null, tr = td.parentNode, step = { ArrowDown: "nextElementSibling", ArrowUp: "previousElementSibling" }[e.key], side = { ArrowRight: "nextElementSibling", ArrowLeft: "previousElementSibling" }[e.key];
+      if (side) for (to = td[side]; to && !to.matches("td.click");) to = to[side];
+      else if (step) for (tr = tr[step]; tr && !to; tr = tr[step]) to = tr.cells[td.cellIndex] && tr.cells[td.cellIndex].matches("td.click") ? tr.cells[td.cellIndex] : tr.querySelector("td.click");
+      else return;
+      e.preventDefault();
+      if (to) to.focus();                                    // the browser brings it into view, and the next rows come with the scroll
+    });
+
+    /** What a row is about, to find it among newer ones: its symbol or names and dates, never its figures. */
+    function rowKey(r) {
+      if (r._section || r._node) return "";
+      if (r.__f) return String(r.__f);
+      var by = baseCols.filter(function (c) { return c.type !== "number" && r[c.field] != null && typeof r[c.field] !== "object"; }).slice(0, 6);
+      return (symField ? r[symField] + "|" : "") + by.map(function (c) { return r[c.field]; }).join("|");
     }
 
     function render() {
@@ -1245,6 +1349,31 @@
       isTransposed: function () { return state.transposed && canTranspose; },
       setTranspose: function (b) { state.transposed = !!b; render(); },
       setFilter: function (q) { state.filter = q || ""; render(); },
+      /** What the reader did to this table and where they are in it, for a table of newer rows that takes its place (setView). */
+      view: function () {
+        var td = document.activeElement, i = td && td.parentNode && td.parentNode.parentNode === tbody && !tbody.querySelector(".wl-empty") ? [].indexOf.call(tbody.children, td.parentNode) : -1, r = i >= 0 && view.rows[i];
+        return { field: state.sortField, dir: state.sortDir, then: state.then, out: excl.map(peerName), flip: state.transposed, drawn: rendered, top: wrap.scrollTop, left: wrap.scrollLeft,
+          at: r && { row: rowKey(r), i: i, cell: td.cellIndex, y: td.getBoundingClientRect().top - wrap.getBoundingClientRect().top } || null };
+      },
+      /** mark: the reader comes back from another page. The row they left from is shown where it was, and the keyboard goes on there; returns its cell. */
+      setView: function (v, mark) {
+        if (mark && canTranspose && v.flip != null) state.transposed = v.flip;
+        if (!v.field || baseCols.some(function (c) { return c.field === v.field; })) { state.sortField = v.field; state.sortDir = v.dir; state.then = v.then; }
+        excl = peerRows.filter(function (r) { return v.out.indexOf(peerName(r)) >= 0; });
+        if (excl.length) recomputeStats();
+        render();
+        while (rendered < v.drawn && rendered < view.rows.length) appendChunk();
+        wrap.scrollTop = v.top; wrap.scrollLeft = v.left;
+        if (!mark || !v.at) return null;
+        var i = view.rows[v.at.i] && rowKey(view.rows[v.at.i]) === v.at.row ? v.at.i : view.rows.findIndex(function (r) { return rowKey(r) === v.at.row; });
+        while (i >= rendered && rendered < view.rows.length) appendChunk();
+        var tr = i >= 0 && tbody.children[i], td = tr && (tr.cells[v.at.cell] || tr.cells[0]);
+        if (!td) return null;
+        wrap.scrollTop += td.getBoundingClientRect().top - wrap.getBoundingClientRect().top - v.at.y;
+        tr.classList.add("came");
+        td.addEventListener("blur", function () { if (document.hasFocus()) tr.classList.remove("came"); });
+        return td;
+      },
       redraw: function () { var y = wrap.scrollTop, x = wrap.scrollLeft; render(); wrap.scrollTop = y; wrap.scrollLeft = x; },
       filteredRows: filtered,
       /** "My list": the table has a symbol column; show only the rows of these symbols (null: all rows). Never a layout edit. */
@@ -1327,9 +1456,61 @@
     };
   }
 
+  // Every chart follows its own box, through one observer. Plotly's own way ("responsive") is a listener on the window for each chart:
+  // it stayed behind with the chart after a change of page, missed a box that changed alone, and drew twice when both changed.
+  var drawnAt = new WeakMap(), late = new Set(), lateTimer = null;
+  function sizeOf(node) { return node.clientWidth + "x" + node.clientHeight; }
+  var boxes = new ResizeObserver(function (seen) {
+    seen.forEach(function (e) {
+      if (!e.target.isConnected) { boxes.unobserve(e.target); late.delete(e.target); }
+      else late.add(e.target);
+    });
+    clearTimeout(lateTimer);
+    lateTimer = setTimeout(fitCharts, 120);                             // once, when an edge that is dragged stands still
+  });
+  /** Two charts a frame, so that a change of the page's width does not stop it. A hidden one is drawn when it has a size again. */
+  function fitCharts() {
+    var n = 0;
+    late.forEach(function (node) {
+      if (n >= 2) return;
+      late.delete(node);
+      if (!node.data || !node.clientWidth || !node.clientHeight || drawnAt.get(node) === sizeOf(node)) return;
+      n++;
+      drawnAt.set(node, sizeOf(node));
+      spareTicks(node.layout, node);
+      Promise.resolve().then(function () { return window.Plotly.Plots.resize(node); }).catch(function () { drawnAt.delete(node); });      // hidden or gone in between
+    });
+    if (late.size) requestAnimationFrame(fitCharts);
+  }
+  /** Named ticks (3M, 2Y, 10Y) that would run into each other: the ones that matter less give way. layout.meta.ticks: {vals, text, first: names by weight}. */
+  function spareTicks(layout, node) {
+    var all = layout && layout.meta && layout.meta.ticks, ax = layout && layout.xaxis, m = (layout && layout.margin) || {};
+    if (!all || !ax || !ax.range) return;
+    var room = node.clientWidth - (m.l == null ? 80 : m.l) - (m.r == null ? 80 : m.r), taken = [];
+    if (room <= 0) return;
+    all.first.forEach(function (name) {
+      var at = (Math.log10(all.vals[all.text.indexOf(name)]) - ax.range[0]) / (ax.range[1] - ax.range[0]) * room;
+      if (taken.every(function (t) { return Math.abs(t.at - at) >= 30; })) taken.push({ at: at, name: name });
+    });
+    ax.ticktext = all.text.filter(function (name) { return taken.some(function (t) { return t.name === name; }); });
+    ax.tickvals = ax.ticktext.map(function (name) { return all.vals[all.text.indexOf(name)]; });
+  }
+  T.followBox = function (node) { drawnAt.set(node, sizeOf(node)); boxes.observe(node); };
+
+  /** A second scale over the first gets round figures of its own (0, 1, 2), not those that happen to meet the lines of the first (0.771, 1.542). */
+  function ownTicks(layout) {
+    Object.keys(layout || {}).forEach(function (k) {
+      var ax = layout[k];
+      if (/^yaxis\d+$/.test(k) && ax && ax.overlaying && !ax.showgrid && !ax.tickmode && !ax.tickvals && ax.dtick == null) { ax.tickmode = "auto"; if (!ax.nticks) ax.nticks = 5; }
+    });
+  }
+  T.ownTicks = ownTicks;
   T.plot = function (node, data, layout) {
     if (!window.Plotly) { node.textContent = "Chart library failed to load."; return; }
-    return window.Plotly.react(node, data, layout, { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] });
+    ownTicks(layout);
+    T.followBox(node);
+    spareTicks(layout, node);
+    return window.Plotly.react(node, data, layout, { displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] });
   };
 
   /**
@@ -1397,7 +1578,7 @@
   }
 
   /** Render a Plotly figure produced by the backend, re-skinned for this surface. */
-  T.plotFigure = function (node, fig) {
+  T.plotFigure = function (node, fig, about) {     // about: what the figure answers; drawn again for the same, zoom and hidden lines stay
     printCaption(node, []);
     if (typeof fig === "string") { try { fig = JSON.parse(fig); } catch (e) { node.textContent = "Invalid chart payload."; return; } }
     if (!fig || !Array.isArray(fig.data) || !fig.data.length) { node.textContent = "No chart data returned for these settings."; return; }
@@ -1428,7 +1609,35 @@
       if (!layout.hovermode || layout.hovermode === "closest") layout.hovermode = layout.hovermode || "x unified";
       layout.spikedistance = -1;
     }
+    if (about) {
+      layout.uirevision = about;
+      var named = {};
+      fig.data.forEach(function (t) {              // a line is known by its name, so one more line does not hide another
+        var id = [t.type, t.name].join("|");
+        named[id] = (named[id] || 0) + 1;
+        // letters and digits only: Plotly puts it in CSS selectors (a colour bar), where any other character breaks the chart
+        if (!t.uid) t.uid = (id + "|" + named[id]).replace(/[^A-Za-z0-9]/g, function (c) { return "_" + c.charCodeAt(0).toString(36); });
+      });
+    }
     return T.plot(node, fig.data, layout);
+  };
+
+  /** Zoom and hidden lines of a drawn chart, and the same on a chart drawn anew (null: nothing was changed by hand). */
+  T.chartView = function (gd) {
+    var full = gd && gd._fullLayout, out = { axes: {}, off: [] };
+    if (!full) return null;
+    Object.keys(full).forEach(function (k) {
+      if (/^[xy]axis\d*$/.test(k) && full[k].autorange === false && Array.isArray(full[k].range)) { out.axes[k + ".range"] = full[k].range.slice(); out.axes[k + ".autorange"] = false; }
+    });
+    (gd._fullData || []).forEach(function (t) { if (t.visible === "legendonly") out.off.push(t.name); });
+    return Object.keys(out.axes).length || out.off.length ? out : null;
+  };
+  T.setChartView = function (gd, was) {
+    if (!was || !gd || !gd.data || !window.Plotly) return;
+    var off = [];
+    gd.data.forEach(function (t, i) { if (was.off.indexOf(t.name) >= 0) off.push(i); });
+    if (off.length) window.Plotly.restyle(gd, { visible: "legendonly" }, off);
+    if (Object.keys(was.axes).length) window.Plotly.relayout(gd, was.axes);
   };
 
   /** The data behind a rendered Plotly chart as CSV: one row per x value, one column per series. */
@@ -1610,7 +1819,7 @@
     function fold() {
       var said = cfg.ys.map(named).join(", ") + (cfg.x ? " by " + named(cfg.x) : "") + (cfg.split ? ", split by " + named(cfg.split) : "");
       return el("button", { type: "button", class: "chart-cfg-fold", "aria-expanded": String(open), title: "Choose the columns, the split and the type of the chart",
-        onclick: function () { open = !open; build(); draw(); bar.firstChild.focus(); } }, (open ? "▾ " : "▸ ") + (open ? "Chart" : said));
+        onclick: function () { open = !open; build(); draw(); bar.firstChild.focus(); }, icon: open ? "down" : "right" }, open ? "Chart" : said);
     }
     function build() {
       bar.textContent = "";

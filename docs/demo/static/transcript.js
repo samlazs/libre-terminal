@@ -86,12 +86,12 @@
       onChange: function (v) { keep.speaker = v || ""; keep.top = 0; draw(); } })]));
 
     var count = el("span", { class: "tr-count", role: "status" });
+    function on(i) { at = keep.hit = i; hits[i].classList.add("on"); count.textContent = (i + 1) + " of " + hits.length; }
     function step(by) {
       if (!hits.length) return;
       if (at >= 0) hits[at].classList.remove("on");
       at = at < 0 && by < 0 ? hits.length - 1 : (at + by + hits.length) % hits.length;
-      hits[at].classList.add("on");
-      count.textContent = (at + 1) + " of " + hits.length;
+      on(at);
       list.scrollTop += hits[at].getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;   // the list only, never the page
     }
     var find = el("input", { type: "search", class: "w-filter tr-find", placeholder: "Search this call", "aria-label": "Search this call", value: keep.q || "",
@@ -101,8 +101,8 @@
         e.preventDefault();
         if (keep.q !== find.value) { keep.q = find.value; draw(); step(1); } else step(e.shiftKey ? -1 : 1);
       } });
-    var prev = el("button", { type: "button", class: "icon-btn", title: "Previous match (Shift+Enter)", onclick: function () { step(-1); } }, "‹");
-    var next = el("button", { type: "button", class: "icon-btn", title: "Next match (Enter)", onclick: function () { step(1); } }, "›");
+    var prev = el("button", { type: "button", class: "icon-btn", title: "Previous match (Shift+Enter)", icon: "up", onclick: function () { step(-1); } });
+    var next = el("button", { type: "button", class: "icon-btn", title: "Next match (Enter)", icon: "down", onclick: function () { step(1); } });
     if (rows.length) bar.appendChild(el("div", { class: "tr-search" }, [find, prev, next, count]));
 
     bar.appendChild(el("span", { class: "tr-end" }, [
@@ -127,7 +127,7 @@
     }
     function draw() {
       var rx = pattern(keep.q), turn = null, last = null, section = null, box = null;
-      hits = []; at = -1;
+      hits = []; at = -1; keep.hit = null;
       list.textContent = "";
       shown = rows.filter(function (r) { return (!keep.part || r.section === keep.part) && (!keep.speaker || r.speaker === keep.speaker); });
       shown.forEach(function (r) {
@@ -153,8 +153,9 @@
 
     var box = el("div", { class: "tr" }, [bar, rows.length ? note : null, list]);
     host.appendChild(box);
+    var hit = keep.hit;
     draw();
-    if (pattern(keep.q)) list.scrollTop = keep.top || 0;
+    if (hit >= 0 && hits[hit]) on(hit);                                    // the passage the reader had found
 
     var FIELDS = ["turn", "section", "speaker", "role", "company", "at", "speech"];
     return {

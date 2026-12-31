@@ -251,6 +251,26 @@ window.__fcPromise = (async function (T) {
   ok(T.fmtNum(3.2e8, big) === "0.32B" && T.fmtNum(1.57e9, big) === "1.57B", "one unit per column (bn)");
   ok(T.fmtNum(1558059, settled("eventid", [1558059, 1558060])) === "1558059", "ids without separators");
   ok(T.fmtNum(-0.18, settled("change", [-0.18, 11.5, 0.63])) === "-0.18", "price changes at 2 decimals");
+  var penny = settled("price", [0.0134, 0.21, 12.5, 88.1, 0.0002]);
+  ok([0.0134, 0.21, 12.5, 0.0002].map(function (v) { return T.fmtNum(v, penny); }).join() === "0.0134,0.21,12.50,0.0002", "a penny price keeps the digits it trades in, a bid of 0.21 stays 0.21");
+  ok(["soft_commodities", "new_york", "most_active_share_volume", "district_of_columbia", "5_factors", "stocks", "etf", "annual_return"].map(function (v) { return T.sayWord(v, "asset_class"); }).join("|") ===
+    "Soft Commodities|New York|Most Active Share Volume|District of Columbia|5 Factors|Stocks|ETF|Annual Return", "a code word is read out as words");
+  ok(["AAPL", "A sentence.", "1d", "10-K", "", "FY"].every(function (v) { return T.sayWord(v, "x") === ""; }) && T.sayWord("usde", "currency") === "" && T.sayWord("cbo", "exchange") === "", "a code is not read out");
+  var told = { paramName: "transform", description: "Transformation\n   pch = Percent Change\n   log = Natural Log", options: [{ label: "pch", value: "pch" }, { label: "Own", value: "log" }] };
+  T.sayOptions(told);
+  ok(told.options[0].label === "Percent Change" && told.options[0].value === "pch" && told.options[1].label === "Own", "a choice is named by the source's own list of codes, its value stays");
+  var periods = T.buildColumns([{ item: "Cash", "2024-12-31": 1.2e12, "2025-12-31": 2.5e9 }, { item: "Debt", "2024-12-31": 2.4e12, "2025-12-31": 3.5e9 }], null).filter(function (c) { return /^20/.test(c.field); });
+  var score = { field: "large_specs_score", type: "number", def: { field: "large_specs_score", formatterFn: "none", decimalPlaces: 1 } };
+  T.settleColumn(score, [{ large_specs_score: 34.8 }, { large_specs_score: 100 }]);
+  ok(T.fmtNum(100, score.def) === "100.0" && T.fmtNum(34.8, score.def) === "34.8", "a score of 100 beside 34.8 reads 100.0");
+  var moves = T.buildColumns([{ price: 340.24, change: 0.2592, funding_to_date: 189069705216, fund: "N/A" }, { price: 0.0389, change: 0.0058, funding_to_date: 25551167488, fund: "N/A" }], null);
+  var by = {}; moves.forEach(function (c) { by[c.field] = c.def; });
+  ok(by.change.decimalPlaces === 2 && by.change.byPrice === "price" && by.funding_to_date.scaleUnit === "B" && !by.fund, "a change is written like its price, funding to date is an amount, a column of N/A is left out");
+  var report = T.buildColumns([{ label: "Net income", "2026-09-30": 26.88e9 }, { label: "Return", "2026-09-30": 2.59 }, { label: "Margin", "2026-09-30": 1.77 }], null)[1].def;
+  ok(T.fmtNum(26.88e9, report) === "26.88B" && T.fmtNum(2.59, report) === "2.59", "amounts and ratios in one report column: 26.88B above 2.59");
+  var twin = { yaxis: {}, yaxis2: { overlaying: "y", showgrid: false }, yaxis3: { overlaying: "y", tickmode: "sync" } }; T.ownTicks(twin);
+  ok(twin.yaxis2.tickmode === "auto" && twin.yaxis2.nticks === 5 && !twin.yaxis.tickmode && twin.yaxis3.tickmode === "sync", "a second scale has round figures of its own");
+  ok(periods.length === 2 && periods.every(function (c) { return c.def.scaleUnit === "B"; }), "the periods of one statement share one unit");
   ok(T.prettyField("percent_change") === "Change %" && T.prettyField("ma_200") === "200-day MA" && T.prettyField("year_10") === "10Y", "readable headers");
   var rows = []; for (var i = 0; i < 12; i++) rows.push({ date: "2026-01-" + (10 + i), symbol: "X", a: i, b: i * 2, c: i, d: i, e: i, f: i, g: i, h: i, k: i, l: i, url: "https://x.com/" + i });
   var tv = T.table(document.createElement("div"), { data: rows });
@@ -631,7 +651,7 @@ window.__fcPromise = (async function (T) {
       });
     });
     ok(seen === KINDS.length * MSGS.length * 2, "fault matrix covered (" + seen + ")");
-    ok(T.classifyKind("rate_limited", "Too many requests", { source: "Nasdaq" }, { retryAfter: 30 }).hint === "Try again in about 30 seconds (press ↻).", "Retry-After 30 s reaches the hint");
+    ok(T.classifyKind("rate_limited", "Too many requests", { source: "Nasdaq" }, { retryAfter: 30 }).hint === "Try again in about 30 seconds (press Reload).", "Retry-After 30 s reaches the hint");
     ok(/about 3 minutes/.test(T.classifyKind("rate_limited", "x", { source: "Nasdaq" }, { retryAfter: 150 }).hint), "Retry-After 150 s -> about 3 minutes");
     ok(/about 10 minutes/.test(T.classifyKind("rate_limited", "OECD limit", { source: "OECD" }, {}).hint), "no Retry-After from OECD -> 10 minutes");
     var ic = T.classifyKind("internal", MSGS[8], {}, {});
@@ -1599,7 +1619,7 @@ window.__fcPromise = (async function (T) {
       ok(T.classifyError("No answer after 45 seconds. The source is slow or not responding.", 0, { source: "OECD" }).cls === "upstream",
         "client request timeout classifies as upstream, never 'our bug'");
 
-      // needsKey card honors hasFreeOnTab + free-only alternatives even before scrolling into view
+      // needsKey card names a free source when there is one, even before scrolling into view
       var nkIt = { uid: "nk-1", widgetId: "eia_test", backend: "v5", params: {}, groups: [], needsKey: "eia_api_key" };
       var nkDef = { widgetId: "eia_test", name: "EIA Test", type: "table", endpoint: "/__eia", params: [], source: ["U.S. EIA"] };
       var hasFree = false;
@@ -1607,36 +1627,32 @@ window.__fcPromise = (async function (T) {
         item: nkIt, def: nkDef, backend: { id: "v5", name: "Test", url: "" }, scroller: stage4,
         groupOf: function () { return null; }, groupsOf: function () { return []; },
         setGroup: function () {}, broadcast: function () {}, siblings: function () { return []; },
-        alternatives: function () { return [{ label: "U.S. EIA", value: "v5:eia_test", current: true }, { label: "Cboe (needs a key)", value: "v5:x", current: false }]; },
-        hasFreeOnTab: function () { return hasFree; },
+        alternatives: function () { return [{ label: "U.S. EIA", value: "v5:eia_test", current: true }, { label: "Cboe (needs a key)", value: "v5:x", current: false }].concat(hasFree ? [{ label: "FRED", value: "v5:y", current: false }] : []); },
         onChange: function () {}, onRemove: function () {}, relayout: function () {}
       });
       stage4.appendChild(nkCard.node);
       nkCard.check();
       ok(!!nkCard.node.querySelector('[data-empty="key"]'), "missing optional key gets its own empty state");
-      ok(!nkCard.node.querySelector(".spin") && /Needs the free EIA API key/.test(nkCard.node.textContent || ""),
+      ok(!nkCard.node.querySelector(".spin") && /Needs the free EIA key\.Add the EIA key/.test(nkCard.node.textContent || ""),
         "needsKey card renders immediately on check() without waiting on spinner when off-screen");
       var nkHint1 = (nkCard.node.querySelector(".msg .hint") || {}).textContent || "";
-      ok(nkHint1.indexOf("Other cards") < 0 && nkHint1.indexOf("Switch to a free source") < 0,
-        "needsKey card omits tab & source promises when no free card or free alternative exists");
+      ok(!nkHint1, "needsKey card promises no other source when there is none without a key: " + nkHint1);
       hasFree = true;
       nkCard.refresh(true);
       var nkHint2 = (nkCard.node.querySelector(".msg .hint") || {}).textContent || "";
-      ok(/Other cards on this tab work without one\./.test(nkHint2),
-        "needsKey card mentions other cards on tab when a free card exists");
+      ok(/^Switch to a free source with the selector/.test(nkHint2), "needsKey card says that another source has the same without a key: " + nkHint2);
       nkCard.destroy();
 
-      // Help (?) modal reflects current features & V5-only default
+      // Help: the shortcut keys first, then how things are found, what the parts of a card are, and where faults go
       var helpBtn = document.getElementById("btn-help");
       ok(!!helpBtn, "help button present");
       helpBtn.click();
-      var helpText = (document.querySelector(".help-box") || {}).textContent || "";
-      ok(/CUSIP/.test(helpText) && /FRED:/.test(helpText) && /Bond Lookup/.test(helpText) && /CDS/.test(helpText)
-        && /Policy/.test(helpText) && /situation room/.test(helpText) && /Money & Banking/.test(helpText)
-        && /S&P 500/.test(helpText) && /↻ Refresh/.test(helpText) && /V5/.test(helpText) && /60 rows/.test(helpText),
-        "? Help modal documents Search/CUSIP/FRED:, Bond Lookup, CDS, Policy, situation room, Money & Banking, S&P 500, V5, Refresh, and Flip limit");
-      var closeHelp = document.querySelector(".help-box .icon-btn");
-      if (closeHelp) closeHelp.click();
+      var helpPane = document.getElementById("set-help"), helpText = helpPane.textContent;
+      ok(!helpPane.hidden && helpPane.querySelectorAll(".keys-list .help-row").length === T.shortcuts().length && T.shortcuts().length > 10, "help lists every shortcut key there is");
+      ok(/CUSIP/.test(helpText) && /FRED:/.test(helpText) && /TRACE/.test(helpText) && /CDS/.test(helpText) && /Reload/.test(helpText) && /60 rows/.test(helpText) && /as of/.test(helpText) && /MCP/.test(helpText),
+        "and says how to search, what the tools of a card do, and how scripts and assistants get the data");
+      ok(!/Setup-Keys|api_keys\.env/.test(document.body.textContent), "nobody is sent to a script or a file for a key");
+      document.querySelector(".ai-settings .modal-x").click();
 
       // v0.6.0 UX checks: Stage 3 requestTimeout 70s, / focuses goto, double-click header maximizes, chart footer note helper
       // (the Stage 3 70 s requestTimeout check runs after boot, with the per-route table)
@@ -1740,9 +1756,9 @@ window.__fcPromise = (async function (T) {
     var wBan = document.getElementById("warm-banner"), wSt = document.getElementById("warm-status");
     try {
       T.paintWarm({ phase: "landing", done: 2, total: 4, current: "Market news" });
-      ok(wBan && !wBan.classList.contains("hidden") && /2\/4/.test(wBan.textContent) && wSt && !wSt.classList.contains("hidden"), "paintWarm shows banner & sidebar status during landing phase");
+      ok(wBan && wBan.classList.contains("hidden") && wSt && !wSt.classList.contains("hidden") && /2\/4/.test(wSt.textContent), "paintWarm says in the sidebar only how far the first data is");
       T.paintWarm({ phase: "background", bg_done: 1, bg_total: 4 });
-      ok(wBan.classList.contains("hidden") && !wSt.classList.contains("hidden") && /1\/4/.test(wSt.textContent), "paintWarm hides banner and shows subtle sidebar pill in background phase");
+      ok(wBan.classList.contains("hidden") && !wSt.classList.contains("hidden") && /1\/4/.test(wSt.textContent), "paintWarm goes on in the sidebar while more data is loaded");
       T.paintWarm({ phase: "ready" });
       ok(wBan.classList.contains("hidden") && wSt.classList.contains("hidden"), "paintWarm clears indicators when ready");
       T.paintWarm({ phase: "idle" });
@@ -2177,7 +2193,7 @@ window.__fcPromise = (async function (T) {
       && /about 2 minutes/.test(T.classifyError("Too Many Requests", 429, { source: "Nasdaq", provider: "nasdaq" }).hint),
       "rate-limit hint uses the backend's ~Ns cooldown when given (480s -> 8 minutes, 45s -> 45 seconds)");
 
-    // Hidden-tab needPlotResize: ResizeObserver while 0x0 defers Plotly.Plots.resize until visible check()
+    // A chart follows its own box: nothing while it is 0x0, one resize when it is seen again with another size, none when the size is the same
     var rsStage = document.createElement("div");
     rsStage.style.cssText = "position:fixed;left:0;top:0;width:520px;height:360px;visibility:hidden";
     document.body.appendChild(rsStage);
@@ -2202,28 +2218,32 @@ window.__fcPromise = (async function (T) {
         hasFreeOnTab: function () { return false; }, onChange: function () {}, onRemove: function () {}, relayout: function () {}
       });
       rsStage.appendChild(rsCard.node);
-      rsCard.node.style.height = "300px";
+      rsCard.node.style.cssText += ";width:100%;height:300px";        // a box of its own; else it is as wide as what is in it
       rsCard.check();
       await new Promise(function (r) { setTimeout(r, 80); });
       var plotEl = rsCard.node.querySelector(".plot");
       ok(plotEl && plotEl.data && plotEl.data.length === 1, "chart rendered for hidden-tab resize test");
+      ok(!plotEl._responsiveChartHandler, "a chart leaves no listener on the window");
       if (window.Plotly && window.Plotly.Plots) {
         window.Plotly.Plots.resize = function (gd) { rsCalls++; return origPlotResize.call(window.Plotly.Plots, gd); };
       }
       // An observer speaks only after the browser has drawn a frame, and virtual time can run past a frame that a slow
       // computer has not drawn yet. Requests hold virtual time, so wait with them until a second observer has seen 0x0.
-      var rsHidden = false;
-      var rsProbe = new ResizeObserver(function (seen) { rsHidden = seen[seen.length - 1].contentRect.width === 0; });
-      rsProbe.observe(rsCard.node);
-      rsStage.style.display = "none";
-      for (var rsTry = 0; !rsHidden && rsTry < 1000; rsTry++) await (await origFetch("/api/config", { cache: "no-store" })).text();
-      rsProbe.disconnect();
-      ok(rsHidden, "the browser reported the hidden card as 0x0");
-      await new Promise(function (r) { setTimeout(r, 200); });       // the card's own observer waits 120 ms
-      var callsWhileHidden = rsCalls;
-      rsStage.style.display = "";
-      rsCard.check();
-      ok(callsWhileHidden === 0 && rsCalls >= 1, "hidden-tab 0x0 ResizeObserver defers Plotly resize until visible check()");
+      var rsBox = async function (width) {                           // hidden (0) or this wide; the resizes it made
+        var n = rsCalls, there = false, look = new ResizeObserver(function (seen) { there = (seen[seen.length - 1].contentRect.width > 0) === (width > 0); });
+        rsStage.style.display = width ? "" : "none";
+        if (width) rsStage.style.width = width + "px";
+        look.observe(rsCard.node);
+        for (var i = 0; !there && i < 1000; i++) await (await origFetch("/api/config", { cache: "no-store" })).text();
+        look.disconnect();
+        ok(there, "the browser reported the card as " + (width ? "in front" : "0x0"));
+        await new Promise(function (r) { setTimeout(r, 400); });     // the observer waits 120 ms, Plotly another 100
+        return rsCalls - n;
+      };
+      var callsWhileHidden = await rsBox(0), rsWide = await rsBox(700);
+      var rsSame = await rsBox(0) + await rsBox(700);
+      ok(callsWhileHidden === 0 && rsWide === 1 && rsSame === 0, "a hidden chart is fitted once when it is seen in another size, and not when nothing changed: " + [callsWhileHidden, rsWide, rsSame]);
+      ok(Math.abs(plotEl._fullLayout.width - plotEl.clientWidth) <= 1, "and fills its box: " + plotEl._fullLayout.width + " of " + plotEl.clientWidth);
       rsCard.destroy();
     } finally {
       if (window.Plotly && window.Plotly.Plots && origPlotResize) window.Plotly.Plots.resize = origPlotResize;
@@ -2327,7 +2347,7 @@ window.__fcPromise = (async function (T) {
       T.S.backends = keepBackends; T.S.byId = keepByIdS; T.S.widgets = keepWidgetsS; T.S.cards = keepCardsS;
       T.S.cur = keepCurS; T.S.tabId = keepTabS; T.S.state = keepStateS; T.S.grid = keepGridS;
       T.S.restarting = keepRestarting; T.S.booted = keepBooted; T.toast = keepToast;
-      if (btnRst) { btnRst.classList.remove("busy"); btnRst.disabled = false; btnRst.textContent = "Restart"; }
+      if (btnRst) { btnRst.classList.remove("busy"); btnRst.disabled = false; btnRst.querySelector(".lbl").textContent = "Restart"; }
       if (canvasEl2) { canvasEl2.textContent = ""; keepCanvas2.forEach(function (n) { canvasEl2.appendChild(n); }); }
     }
   } finally {
@@ -2399,7 +2419,7 @@ window.__fcPromise = (async function (T) {
         var popSymIn = document.querySelector('#groups input[data-group-param="symbol"]');
         ok(!!popSymIn, "paintGroups renders Symbol group input for suggest Escape check");
         if (popSymIn) {
-          T.sec.search = function () { return Promise.resolve([{ symbol: "NVDA", name: "NVIDIA Corp", type: "equity", type_label: "Stock" }]); };
+          T.sec.search = function () { throw new Error("typing asked elsewhere"); };
           popSymIn.focus();
           popSymIn.value = "NVD";
           popSymIn.dispatchEvent(new Event("input", { bubbles: true }));
@@ -2551,7 +2571,7 @@ window.__fcPromise = (async function (T) {
   })();
 
   // ---- mnemonic commands in the Go-To box: <TICKER> <CODE> and standalone codes
-  (function () {
+  await (async function () {                    // two choices of a reader are two events, so the page draws breath between them
     var at = function (q, dash, tab, group, value) {
       var m = T.parseMnemonic(q);
       ok(m && m.cmd === true && m.jump && m.jump.dash === dash && m.jump.tab === tab && m.jump.group === group && m.jump.value === value && m.remember === value,
@@ -2599,8 +2619,8 @@ window.__fcPromise = (async function (T) {
           { name: "RSSD", paramName: "rssd_id", value: "1039502", syncFrom: "Bank", syncUrl: "/x/bank_rssd" }
         ],
         tabs: [{ id: "bank-lookup", name: "Bank Lookup", items: [] }]
-      }];
-      T.S.cur = { id: "d:other", name: "Other", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
+      }, { id: "d:other", name: "Other", section: "macro", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] }];   // Back leads only to what is there
+      T.S.cur = T.S.generated[1];
       T.S.tabId = "main";
       T.saveState = function () {};
       var syncSignals = [];
@@ -2609,11 +2629,13 @@ window.__fcPromise = (async function (T) {
       ok(reqUrls.indexOf("/x/bank_rssd?symbol=BAC") >= 0, "jumpTo triggers dependent RSSD sync for BAC BANK");
       var back = document.getElementById("session-back");
       ok(T.S.cur.groups[1].value == null && back.textContent.includes("Back to Other"), "bank jump masks old RSSD before lookup");
+      await Promise.resolve();
       T.setGroup(T.S.cur.groups[0], "C");
+      await Promise.resolve();
       T.setGroup(T.S.cur.groups[0], "C");
       ok(syncSignals.length === 2 && syncSignals[0].aborted && !syncSignals[1].aborted, "new bank aborts obsolete RSSD lookup");
       back.click();
-      ok(T.S.cur.groups[0].value === "BAC" && back.textContent.includes("Back to Other"), "one Back per entity jump, no duplicate for same bank");
+      ok(T.S.cur.groups[0].value === "BAC" && back.textContent.includes("Back to Other"), "one Back per entity jump, no duplicate for same bank (" + T.S.cur.id + " " + T.S.cur.groups[0].value + ", " + back.textContent + ")");
       var opened, savedOpen = T.openSecurity;
       try {
         T.openSecurity = function (v) { opened = v; };
@@ -2842,7 +2864,7 @@ window.__fcPromise = (async function (T) {
   // ---- feedback and report-a-wrong-number links in the sidebar
   (function () {
     var links = [].slice.call(document.querySelectorAll("#sidebar .side-foot .side-links a"));
-    var bug = links.filter(function (a) { return /github\.com\/samlazs\/libre-terminal\/issues\/new/.test(a.href); })[0];
+    var bug = document.querySelector("#sidebar .side-foot .side-links button#side-report");
     var fb = links.filter(function (a) { return /github\.com\/samlazs\/libre-terminal\/discussions/.test(a.href); })[0];
     ok(bug && fb, "sidebar has report-a-wrong-number and feedback links");
     ok(links.every(function (a) { return a.getAttribute("target") === "_blank" && /noopener/.test(a.getAttribute("rel") || ""); }), "sidebar links open in a new tab with noopener");
@@ -2923,7 +2945,12 @@ window.__fcPromise = (async function (T) {
       cCard.refresh(true);
       await new Promise(function (r) { setTimeout(r, 40); });
       var allBtns = [].map.call(cCard.node.querySelectorAll(".w-strip button"), function (b) { return b.textContent; });
-      ok(allBtns.indexOf("GAAP") < 0 && allBtns.indexOf("Non-GAAP") < 0, "failed fetch clears stale controls-driven strip pills");
+      ok(allBtns.indexOf("GAAP") >= 0 && /Refresh failed/.test(cCard.node.textContent), "a refresh that fails keeps the answer and the pills it drives");
+      cCard.item.params.symbol = "8306.T"; failNext = true;
+      cCard.refresh(true);
+      await new Promise(function (r) { setTimeout(r, 40); });
+      allBtns = [].map.call(cCard.node.querySelectorAll(".w-strip button"), function (b) { return b.textContent; });
+      ok(allBtns.indexOf("GAAP") < 0 && allBtns.indexOf("Non-GAAP") < 0, "a failed fetch for another choice clears stale controls-driven strip pills");
     } finally {
       cCard.destroy(); cardStage.remove(); window.fetch = origFetch;
     }
@@ -3164,7 +3191,7 @@ window.__fcPromise = (async function (T) {
       chatBtn.click();
       await tick(20);
       ok(T.chat.isOpen() && drawer() && drawer().classList.contains("open"), "chat: #btn-chat opens #chat-drawer");
-      ok(chatBtn.getAttribute("aria-expanded") === "true" && chatBtn.querySelector("svg.chat-ico") && chatBtn.querySelector(".chat-btn-label").textContent === "Chat"
+      ok(chatBtn.getAttribute("aria-expanded") === "true" && chatBtn.querySelector("svg[data-icon=chat]") && chatBtn.querySelector(".chat-btn-label").textContent === "Chat"
         && document.getElementById("chat-live").classList.contains("hidden") && /off/.test(chatBtn.title), "chat: the Chat button has an icon, says expanded when open, and shows no live dot while chat is off");
       // b. disabled view: explanation, standing notice and one Enable button, no feed polling
       ok(qa(".chat-enable").length === 1 && shown(q(".chat-notice-block")) && /public and permanent/.test(q(".chat-notice-block").textContent)
@@ -4520,7 +4547,7 @@ window.__fcPromise = (async function (T) {
       ok(jumps[jumps.length - 1].param === "document_url" && jumps[jumps.length - 1].value === stories[3].document, "news: a filing opens in the terminal's reader");
       places = card.place(); delete item.news;
       await make();
-      ok(card.node.querySelectorAll(".news-more-box").length === 1 && places.open.length === 1, "news: back again, the story that was open is open");
+      ok(card.node.querySelectorAll(".news-more-box").length === 1 && places.news.open.length === 1, "news: back again, the story that was open is open");
       places = null; item.news = { age: "12" };
       await make();
       ok(/hours=12/.test(urls[urls.length - 1]) && shown().length === 2, "news: an age also asks for that many hours; an undated or older story is not in it");
@@ -4926,9 +4953,9 @@ window.__fcPromise = (async function (T) {
       ok(add.disabled && !p.watchlists[2].symbols.length, "create waits for matching receipt");
       allow(true); await Promise.resolve();
       ok(!add.disabled && !add.value && document.activeElement === add, "fresh membership input after create");
-      add.value = "Z,Y"; enter(add);
-      ok(p.watchlists[2].symbols.join() === "Z,Y" && first.symbols.join() === "A,B", "new symbols go only to the new list");
-      var remove = document.querySelector('.le button[title="Remove Y"]');
+      await T.sec.ready(); add.value = "KO,PEP"; add.dispatchEvent(new Event("input")); enter(add);
+      ok(p.watchlists[2].symbols.join() === "KO,PEP" && first.symbols.join() === "A,B", "new symbols go only to the new list");
+      var remove = document.querySelector('.le button[title="Remove PEP"]');
       S.state = { private: { v: 1, watchlists: [first] } };
       remove.click();
       ok(first.symbols.join() === "A,B", "old editor cannot mutate a fallback list");
@@ -5135,7 +5162,7 @@ window.__fcPromise = (async function (T) {
     ok(line.querySelectorAll("polyline").length === 2 && line.getAttribute("data-tone") === "flat" && /^FY2024: 30x → LTM: 38x · no figure: FY2025 \(NM\)$/.test(line.querySelector("title").textContent), "a gap is no line, a multiple has no better side: " + line.querySelector("title").textContent);
     ok(T.historyLine([1.9, 1.3, 0.7], { better: "down" }).getAttribute("data-tone") === "good" && T.historyLine([0.7, 1.9], { better: "down" }).getAttribute("data-tone") === "bad" && T.historyLine([24, 28], { better: "up" }).getAttribute("data-tone") === "good"
       && T.historyLine([5, 5], { better: "up" }).getAttribute("data-tone") === "flat" && !T.historyLine([null, 5], {}).querySelector("polyline"), "less debt is better, more margin is better; one figure is no trend");
-    ok(g.host.querySelectorAll("tr.rg-row")[2].querySelector("svg").getAttribute("data-tone") === "good" && pe.querySelector("svg").getAttribute("data-tone") === "flat" && g.host.querySelectorAll("tr.rg-row")[1].querySelector("svg") === null, "in the grid too; a ratio without figures has no trend");
+    ok(g.host.querySelectorAll("tr.rg-row")[2].querySelector("svg:not(.ic)").getAttribute("data-tone") === "good" && pe.querySelector("svg:not(.ic)").getAttribute("data-tone") === "flat" && g.host.querySelectorAll("tr.rg-row")[1].querySelector("svg:not(.ic)") === null, "in the grid too; a ratio without figures has no trend");
     // forward multiples: a table of their own in the Valuation group
     var fw = g.host.querySelector(".rg-fwd");
     ok(fw && [].map.call(fw.querySelectorAll("th"), function (t) { return t.textContent; }).join() === "At the latest price,FY+1E (Sep 2027),FY+2E (Sep 2028),Analysts,Basis"
@@ -5250,7 +5277,7 @@ window.__fcPromise = (async function (T) {
       ok(host.querySelectorAll("mark").length === 3 && count.textContent === "1 of 3" && host.querySelector("mark.on").textContent === "margin", "matches in any case, the first one current (" + count.textContent + ")");
       press(true);
       ok(count.textContent === "3 of 3" && host.querySelector("mark.on").textContent === "MARGIN", "Shift+Enter goes back, around the end");
-      click("›");
+      host.querySelector('button[title^="Next match"]').click();
       ok(count.textContent === "1 of 3" && host.querySelectorAll("mark.on").length === 1, "and the button forward");
       find.value = "it's a  second"; press();
       ok(host.querySelectorAll("mark").length === 1, "straight or curly quotes, any spacing");
@@ -5385,7 +5412,7 @@ window.__fcPromise = (async function (T) {
       ok(await until(function () { return it.call === null; }) && card.node.querySelectorAll(".tr").length === 1, "one reader in the card");
       ctx.setPref = plain; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q4 2026-11-02" };
       card.refresh(true);
-      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");
+      ok(await until(function () { return it.call === null && /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");   // the words stay while they are asked again
       ok(it.call === null, "which ends the pick");
       report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0; answer = yahoo;
       card.refresh(true);
@@ -5433,7 +5460,7 @@ window.__fcPromise = (async function (T) {
       async function settle() { await new Promise(function (r) { setTimeout(r, 550); }); }                 // a list whose button is gone closes within 400 ms
       it.call = { symbol: "TST", report: "", call: "2026Q4 2026-11-02", newest: "2026Q2 2026-04-30" };
       answer = none; T.clearAllCaches(); card.refresh(true); await until(wordless);
-      ok(!Array.prototype.some.call(card.node.querySelectorAll(".w-tools button"), function (b) { return b.textContent === "⤓"; }), "nothing to export without words");
+      ok(!Array.prototype.some.call(card.node.querySelectorAll(".w-tools button"), function (b) { return b.getAttribute("aria-label") === "Export"; }), "nothing to export without words");
       card.node.querySelector(".tr-bar .dd-btn").click(); await hour(); await settle();
       ok(opened() === 2, "an hourly refresh leaves the list open on a call without words"); T.closePop();
       answer = Object.assign({}, yahoo, { quarters: [post, "2026Q4 2026-11-02", "2026Q2 2026-04-30"] }); await hour();
@@ -5450,9 +5477,11 @@ window.__fcPromise = (async function (T) {
       ok(opened() === 4, "and an open list of calls stays open, with the new call in it"); T.closePop();
       status = 404; answer = { error: { kind: "not_covered", message: "No earnings call transcript for TST." }, sources: [] };
       card.refresh(true);
+      ok(await until(function () { return /Refresh failed/.test(card.node.textContent); }) && card.node.querySelector(".tr-turn"), "a refusal by hand leaves the call that is being read");
+      report.value = "2026-04-30"; card.refresh(true);              // another report: there is no answer to keep
       ok(await until(function () { return card.node.querySelector(".msg .tr-listen a"); }) && card.node.querySelectorAll(".msg .tr-listen a").length === 2 && /No earnings call transcript/.test(card.node.textContent), "without an answer, the links to listen stay");
       ok(!card.node.querySelector(".msg .btn"), "nothing to go back to without a pick");
-      it.call = { symbol: "TST", report: "", call: "abc" }; card.refresh(true);
+      report.value = ""; it.call = { symbol: "TST", report: "", call: "abc" }; card.refresh(true);
       ok(await until(function () { return card.node.querySelector(".msg .btn"); }), "a pick that fails offers the way back");
       status = 200; answer = yahoo; T.clearAllCaches();
       card.node.querySelector(".msg .btn").click();
@@ -5915,20 +5944,27 @@ window.__fcPromise = (async function (T) {
       ok(statePuts >= 1, "Save as Dashboard writes the layout");
 
       // Settings: masked keys, never pre-filled, restart banner, AI connection modes
-      T.ai.openSettings("keys");
+      T.settings.open("keys");
       var modal = document.querySelector(".ai-settings");
       ok(await until(function () { return modal.querySelectorAll(".key-row").length === 5; }), "settings: data and AI key rows");
-      ok(/Configured ••••1234/.test(modal.textContent) && /Not set/.test(modal.textContent), "settings: configured keys show only the last four characters");
-      ok([].every.call(modal.querySelectorAll("input[type=password]"), function (i) { return i.value === "" && i.getAttribute("autocomplete") === "off"; }) && modal.querySelectorAll("input[type=password]").length === 4, "settings: secret inputs are masked and empty");
-      ok(modal.querySelector(".key-row select").value === "sandbox", "settings: the account type is a sandbox / live choice");
-      ok(/Restart data services now/.test(modal.querySelector(".ai-banner").textContent), "settings: restart banner when a key needs a restart");
-      ok(!modal.querySelector("a[href^='javascript']") && modal.querySelectorAll("a.key-link").length === 1, "settings: only the https sign-up link is a link");
-      var fredRow = modal.querySelector(".key-row");
-      fredRow.querySelector("input").value = "abcd";
-      fredRow.querySelector(".key-ctl .btn").click();
+      function rowOf(name) { return modal.querySelector('.key-row[data-key="' + name + '"]'); }
+      ok(/Saved ••••1234/.test(modal.textContent) && /Not set/.test(modal.textContent), "settings: saved keys show only the last four characters");
+      ok(!modal.querySelector("input"), "settings: no field until a row is opened");
+      var links = 0;
+      ["FRED_API_KEY", "FMP_API_KEY", "ai:openrouter"].concat([].map.call(modal.querySelectorAll(".key-row"), function (n) { return n.dataset.key; })).filter(function (n, i, all) { return rowOf(n) && all.indexOf(n) === i; }).forEach(function (n) {
+        rowOf(n).querySelector(".key-line .btn").click();
+        var f = rowOf(n).querySelector(".key-edit .key-input"), a = rowOf(n).querySelectorAll("a");
+        ok(modal.querySelectorAll(".key-row.open").length === 1 && (f.tagName === "SELECT" || f.type === "password" && f.value === "" && f.getAttribute("autocomplete") === "off"), "settings: one row open, its field masked and empty (" + n + ")");
+        if (f.tagName === "SELECT") ok(f.value === "sandbox", "settings: the account type is a sandbox / live choice");
+        [].forEach.call(a, function (x) { links++; ok(/^https:/.test(x.href), "settings: a sign-up link is https: " + x.href); });
+      });
+      ok(links >= 1, "settings: where to get a key");
+      if (!rowOf("FRED_API_KEY").classList.contains("open")) rowOf("FRED_API_KEY").querySelector(".key-line .btn").click();
+      rowOf("FRED_API_KEY").querySelector(".key-input").value = "abcd";
+      [].filter.call(rowOf("FRED_API_KEY").querySelectorAll(".key-foot .btn"), function (b) { return /^Save/.test(b.textContent) && !b.classList.contains("primary") || b.textContent === "Save"; })[0].click();
       ok(await until(function () { return posts["/api/keys"]; }) && JSON.parse(posts["/api/keys"]).updates.FRED_API_KEY === "abcd", "settings: Save posts only that key");
-      ok(await until(function () { return modal.querySelectorAll(".key-row").length === 5 && modal.querySelector("input[type=password]").value === ""; }), "settings: after saving, the value is not shown again");
-      modal.querySelectorAll(".ai-tab")[1].click();
+      ok(await until(function () { return !modal.querySelector(".key-row.open") && !modal.querySelector(".key-input"); }), "settings: after saving, the value is not on the page any more");
+      document.getElementById("set-tab-ai").click();
       ok(await until(function () { return modal.querySelectorAll(".ai-mode").length === 3; }), "AI connection: three modes rendered");
       ok(calls.indexOf("POST /api/ai/tools") < 0 && modal.querySelector(".ai-check input").checked, "AI connection: no tool is started while another mode is chosen; local-only private mode on");
       ok(await until(function () { return /m-large/.test(modal.textContent); }), "AI connection: the allowed local server's models are listed without a click");
@@ -6101,12 +6137,13 @@ window.__fcPromise = (async function (T) {
   })();
 
   // Federal Spending: an award opens with its own recipient; the source's own lists open an agency, a recipient and an award by name
-  (function () {
+  await (async function () {
     var keepCur = T.S.cur, keepTab = T.S.tabId, rid = function (n) { return "0000000" + n + "-0000-0000-0000-000000000000-C"; }, got = [], host = document.createElement("div");
     T.S.state.dashboards["user:award"] = { id: "user:award", name: "Award", source: "user", tabs: [{ id: "main", name: "Main", items: [] }],
       groups: [{ name: "Recipient", paramName: "recipient_id", value: rid(1) }, { name: "Award", paramName: "award_id", value: "CONT_AWD_1", optionsParams: { recipient_id: "$recipient_id" } }] };
     try {
       T.openDashboard("user:award", null, true);
+      await Promise.resolve();
       var vals = function () { return T.S.cur.groups.map(function (g) { return g.value; }).join(); };
       T.broadcast({}, "award_id", "CONT_AWD_2", { recipient_id: rid(2), award: "X2" });
       ok(vals() === rid(2) + ",CONT_AWD_2", "an award of someone else brings its recipient along (" + vals() + ")");
@@ -6189,6 +6226,7 @@ window.__fcPromise = (async function (T) {
   await (async function () {
     var keepCur = T.S.cur, keepTab = T.S.tabId, keepReq = T.request, keepTimer = window.setTimeout, again = 0;
     var open = async function (recipient) {
+      T.where.forget("user:own");                         // made anew below, so nothing chosen on the one before is left
       T.S.state.dashboards["user:own"] = { id: "user:own", name: "Own", source: "user", tabs: [{ id: "main", name: "Main", items: [] }],
         groups: [{ name: "Recipient", paramName: "recipient_id", value: recipient, startUrl: "/x/__own" }, { name: "Award", paramName: "award_id", value: null, startUrl: "/x/__own", optionsParams: { recipient_id: "$recipient_id", award_id: "$award_id" } }] };
       T.openDashboard("user:own", null, true);
@@ -6318,7 +6356,7 @@ window.__fcPromise = (async function (T) {
 
   // the top bar fits its own width with every control reachable (2560, 1920, 1440 and 1024 px windows beside the sidebar)
   (function () {
-    var bar = document.getElementById("topbar"), back = document.getElementById("session-back"), stop = document.getElementById("btn-stop");
+    var bar = document.getElementById("topbar"), back = document.getElementById("session-back"), stop = document.getElementById("btn-stop"), side = document.getElementById("sidebar"), keepSide = side.className;
     var keepCur = T.S.cur, keepTab = T.S.tabId, keepStyle = bar.getAttribute("style"), keepBack = back.className, keepText = back.textContent;
     T.S.state.dashboards["user:bar"] = { id: "user:bar", name: "Economy by Country and Region", description: "", source: "user", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
     try {
@@ -6355,16 +6393,20 @@ window.__fcPromise = (async function (T) {
       groups.innerHTML = '<div class="group"><label>Symbol</label><input type="text" value="AAPL"></div><div class="jumps">' +
         ["Options", "Filings", "Bonds", "News"].map(function (l) { return '<button class="btn jump">' + l + " ↗</button>"; }).join("") + '<button class="btn jump jump-menu">Open in ▾</button></div>';
       back.className = "btn"; back.innerHTML = '←<span class="tb-lbl"> Back to</span> Economy by Country › Country Monitor';
-      [[2312, "", true], [1672, "tb-l", true], [1192, "tb-l tb-m", false], [776, "tb-l tb-m tb-s", false]].forEach(function (c) {
+      [[2312, ""], [1672, "tb-l"], [1192, "tb-l tb-m"], [776, "tb-l tb-m tb-s"]].forEach(function (c) {
         bar.style.cssText = "width:" + c[0] + "px;flex:none;box-sizing:border-box";
         T.fitTopbar();
         links = groups.querySelectorAll(".btn.jump");
         ok(bar.className === c[1] && !cut().length && title.offsetWidth >= 100, "top bar fits " + c[0] + " px with its title (" + [bar.className, bar.scrollWidth, title.offsetWidth, cut()] + ")");
-        ok(!!links[0].offsetParent === !c[1] && !!links[4].offsetParent === !!c[1] && !!stop.offsetParent === c[2], "top bar at " + c[0] + " px: links or their menu, Stop on the bar or in the menu");
-        document.getElementById("btn-more").click();
-        var menu = document.getElementById("pop-root").textContent;
-        ok(/Stop Libre Terminal/.test(menu) === !c[2] && /Restart the data services/.test(menu) === !c[2], "the ... menu has Restart and Stop only when the bar leaves them out");
-        T.closePop();
+        ok(!!links[0].offsetParent === !c[1] && !!links[4].offsetParent === !!c[1], "top bar at " + c[0] + " px: links or their menu");
+        [false, true].forEach(function (closed) {
+          side.classList.toggle("collapsed", closed);
+          document.getElementById("btn-more").click();
+          var menu = document.getElementById("pop-root").textContent;
+          ok(!!stop.offsetParent === !closed && /Stop Libre Terminal/.test(menu) === closed && /Restart the data services/.test(menu) === closed,
+            "Restart and Stop stand in the sidebar, and in the menu of the bar while it is closed (" + c[0] + " px, " + closed + ")");
+          T.closePop();
+        });
       });
       // a second group with a long name (Company > Estimates with a report picked) takes the next step instead of pushing buttons out
       groups.insertAdjacentHTML("afterbegin", '<div class="group"><label>Report</label><button class="dd-btn group-dd">2026-11-02 after the close, quarter ended Sep 2026</button><span>Nasdaq · USD</span></div>');
@@ -6374,6 +6416,7 @@ window.__fcPromise = (async function (T) {
       });
     } finally {
       if (keepStyle == null) bar.removeAttribute("style"); else bar.setAttribute("style", keepStyle);
+      side.className = keepSide;
       T.fitTopbar();
       if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
       delete T.S.state.dashboards["user:bar"];
@@ -6666,7 +6709,7 @@ window.__fcPromise = (async function (T) {
         backend: { id: "x", url: "http://127.0.0.1:6950" }, scroller: stage, groupOf: function () { return null; }, groupsOf: function () { return []; }, overrides: function () { return {}; }, setView: function () {}, setGroup: function () {},
         broadcast: function () { return false; }, siblings: function () { return []; }, alternatives: function () { return []; }, hasFreeOnTab: function () { return false; }, onChange: function () {}, onRemove: function () {}, relayout: function () {} });
       stage.appendChild(card.node);
-      var said = function () { var b = card.node.querySelector(".chart-cfg-fold"); return b ? b.textContent.replace(/^\S+ /, "") : ""; };
+      var said = function () { var b = card.node.querySelector(".chart-cfg-fold"); return b ? b.textContent : ""; };
       var lines = function () { var p = card.node.querySelector(".plot"); return ((p && p.data) || []).map(function (t) { return t.name + ":" + t.y.filter(function (v) { return v != null; }).length; }).join(); };
       var show = async function (ids) { card.setParamValue("symbol", ids); await tick(60); return said() + " | " + lines(); };
       card.refresh(true); await tick(60);
@@ -6710,23 +6753,26 @@ window.__fcPromise = (async function (T) {
     var box = function () { return document.querySelector('#groups input[data-group-param="symbol"]'); };
     var type = async function (v, ms) { box().focus(); box().value = v; box().dispatchEvent(new Event("input", { bubbles: true })); await tick(ms || 180); };
     var press = function (k) { box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); };
-    var opts = function () { return [].map.call(document.querySelectorAll("#pop-root .goto-list .opt"), function (o) { return o.querySelector(".gl").textContent; }).join(); };
+    var opts = function () { return [].map.call(document.querySelectorAll("#pop-root .goto-list .opt .gl"), function (o) { return o.textContent; }).join(); };
     try {
       open(group, ["economy_fred_search_fred_obb", "economy_fred_series_fred_obb"]);
       await type("DGS2");
-      ok(opts() === "DGS2,DGS20" && asked.indexOf("search") < 0, "series box: series are suggested, never listings (" + opts() + " asked " + asked.join() + ")");
+      ok(opts() === "DGS2,Search FRED for “DGS2”" && !asked.length, "series box: typing asks nobody (" + opts() + " asked " + asked.join() + ")");
       press("Enter"); await tick();
       ok(group.value === "DGS2" && box().value === "DGS2", "series box: Enter keeps what was typed (" + group.value + ")");
       await type("DGS2"); press("ArrowDown"); press("Enter"); await tick();
+      ok(opts() === "DGS2,DGS20" && asked.indexOf("search") < 0 && group.value === "DGS2", "series box: asked for, FRED's series follow, never listings, and the list stays (" + opts() + " asked " + asked.join() + ")");
+      press("ArrowDown"); press("Enter"); await tick();
       ok(group.value === "DGS20", "series box: a suggestion chosen by hand is taken (" + group.value + ")");
-      await type("NEWID"); ok(opts() === "NEWID,DGS2MO", "series box: an ID nobody suggests stands first (" + opts() + ")"); press("Enter"); await tick();
+      await type("NEWID"); ok(/^NEWID,/.test(opts()), "series box: an ID nobody suggests stands first (" + opts() + ")"); press("Enter"); await tick();
       ok(group.value === "NEWID", "series box: and is taken as typed (" + group.value + ")");
-      hold = new Promise(function () {}); await type("SLOWID", 10); press("Enter"); await tick(); hold = null;
+      hold = new Promise(function () {}); await type("SLOWID", 10); press("ArrowDown"); press("Enter"); press("ArrowUp"); press("Enter"); await tick(); hold = null;
       ok(group.value === "SLOWID", "series box: Enter does not wait for the search (" + group.value + ")");
       await type("DGS10, dgs2"); ok(opts() === "DGS10,DGS2" || /DGS10,DGS2/.test(opts()), "series box: several IDs are one entry (" + opts() + ")"); press("Enter"); await tick();
       ok(group.value === "DGS10,DGS2", "series box: several IDs as typed (" + group.value + ")");
       await type("2-year treasury"); press("Enter"); await tick();
-      ok(group.value === "DGS2", "series box: words take the best match (" + group.value + ")");
+      ok(opts() === "DGS2" && group.value === "DGS10,DGS2", "series box: words are looked up at FRED, and set nothing by themselves (" + opts() + ")"); press("ArrowDown"); press("Enter"); await tick();
+      ok(group.value === "DGS2", "series box: what FRED found is taken (" + group.value + ")");
       await type("two words"); box().blur(); box().dispatchEvent(new Event("change")); await tick();
       ok(group.value === "DGS2" && box().value === "DGS2", "series box: words left behind are no ID, the last one stays (" + group.value + ")");
       await type("DE10Y"); press("Enter"); await tick();
@@ -6737,7 +6783,10 @@ window.__fcPromise = (async function (T) {
       ok(group.value === "ETH-PERPETUAL" && !asked.length, "code box: taken as typed, nothing searched (" + group.value + " " + asked.join() + ")");
       group.value = "AAPL";
       open(group, ["x_chart", "economy_fred_series_fred_obb"]);
-      await type("DGS2 turbo"); ok(asked.join() === "search" && opts() === "DGS2B.NX", "security box: still searches securities (" + asked.join() + " " + opts() + ")");
+      await type("DGS2 turbo"); press("Enter"); await tick();
+      ok(!asked.length, "security box: typing asks nobody, nor Enter with nothing chosen (" + asked.join() + ")");
+      press("ArrowUp"); press("Enter"); await tick();
+      ok(asked.join() === "search" && /DGS2B\.NX$/.test(opts()), "security box: still searches securities when asked (" + asked.join() + " " + opts() + ")");
       press("Escape");
       // the other ID boxes have no suggestions at all: Enter keeps the entry
       var cusip = { name: "Bond", paramName: "cusip", value: "037833EH9" }, rssd = { name: "Bank", paramName: "rssd_id", value: "852218" }; asked = [];

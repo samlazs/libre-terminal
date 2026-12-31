@@ -6,6 +6,8 @@
   var dataCache = new Map();   // url -> {t, json}
   var optCache = new Map();    // url -> Promise<options>
   var TTL = 120000, MAX_INLINE_PARAMS = 5;
+  // switches about how the source is asked, not about what the card shows: behind "more", unless one was set by hand
+  var PLUMBING = /^(use_cache|is_symbol|is_workspace|is_series_group|include_code_map|fetch_body|raw|raw_html)$/;
 
   function pick(obj, path) {
     if (!path) return obj;
@@ -132,28 +134,7 @@
 
 
 
-  // At most a few requests at a time per backend: bursts make upstream sources (Yahoo especially) return nothing.
-  var slots = {}, MAX_PARALLEL = 5;
-  function acquire(host, signal) {
-    if (signal && signal.aborted) { var ab = new Error("aborted"); ab.name = "AbortError"; return Promise.reject(ab); }
-    var s = slots[host] = slots[host] || { n: 0, q: [] };
-    if (s.n < MAX_PARALLEL) { s.n++; return Promise.resolve(); }
-    return new Promise(function (res, rej) {
-      var entry = { run: function () { if (signal) signal.removeEventListener("abort", onAbort); res(); } };
-      function onAbort() {
-        var i = s.q.indexOf(entry);
-        if (i >= 0) s.q.splice(i, 1);
-        var ab2 = new Error("aborted"); ab2.name = "AbortError"; rej(ab2);
-      }
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
-      s.q.push(entry);
-    });
-  }
-  function release(host) {
-    var s = slots[host];
-    var next = s.q.shift();
-    if (next) next.run(); else s.n--;
-  }
+  var acquire = T.places.acquire, release = T.places.release;       // one queue for every request of a card (request.js)
   function wait(ms, signal) {
     return new Promise(function (res, rej) {
       if (signal && signal.aborted) { var ab = new Error("aborted"); ab.name = "AbortError"; return rej(ab); }
@@ -204,7 +185,7 @@
     // timeout 0: getJSON and postText bound the wait themselves (T.requestTimeout per route)
     return force && !scheduled ? { signal: signal, headers: { "X-Terminal-Refresh": "1" }, timeout: 0 } : { signal: signal, timeout: 0 };
   }
-  T._reqSlots = { acquire: acquire, release: release, slots: slots, rateLimitKey: rateLimitKey, isRateLimited: isRateLimited, fetchOptions: fetchOptions, max: MAX_PARALLEL };
+  T._reqSlots = { acquire: acquire, release: release, slots: T.places.slots, rateLimitKey: rateLimitKey, isRateLimited: isRateLimited, fetchOptions: fetchOptions, max: T.places.max };
   // Server CACHE_POLICY is now the sole authoritative persistent cache; remove any legacy browser Cache API store once on boot.
   try {
     if (typeof caches !== "undefined" && caches && typeof caches.delete === "function") {
@@ -222,9 +203,8 @@
    * POST (document viewers ask for files this way) under the same rules as getJSON: a few requests per backend at a
    * time and a 90 s limit. Returns the response text; throws with the readable error otherwise.
    */
-  async function postText(url, bodyObj, outerSignal) {
-    var host = /^https?:\/\/[^/]+/.exec(url); host = host ? host[0] : "self";
-    await acquire(host, outerSignal);
+  async function postText(url, bodyObj, outerSignal, rank) {
+    var host = T.places.hostOf(url), lease = await acquire(host, outerSignal, rank);
     try {
       var r = await T.request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyObj),
         signal: outerSignal, timeout: T.requestTimeout(url, true) });
@@ -232,20 +212,19 @@
       if (!r.ok) throw T.httpError(r.status, txt, errText(r.status, txt));
       return txt;
     } finally {
-      release(host);
+      release(host, lease);
     }
   }
   T._postText = postText;
 
-  async function getJSON(url, force, outerSignal, scheduled, listBody) {
+  async function getJSON(url, force, outerSignal, scheduled, listBody, rank) {
     var c = !listBody && dataCache.get(url);
     if (!force && c && Date.now() - c.t < TTL) return c.json;
     var rlKey = rateLimitKey(url), slow = !!rlKey;
     var limKey = rlKey === "nasdaq" ? "nasdaq|" + url : rlKey;
     var lim = rlKey && limitedBy[limKey];
     if (lim && Date.now() < lim.until) throw new Error(lim.msg);
-    var host = /^https?:\/\/[^/]+/.exec(url); host = host ? host[0] : "self";
-    await acquire(host, outerSignal);
+    var host = T.places.hostOf(url), lease = await acquire(host, outerSignal, rank);
     var timeoutMs = T.requestTimeout(url, false);
     var json;
     // Never wait forever: give up after the route's bounded timeout so the card shows a message and a retry instead of a spinner.
@@ -285,8 +264,8 @@
       }
       if (!r.ok) {
         var etxt = await r.text();
-        var isUserMsg = false;
-        try { isUserMsg = JSON.parse(etxt).user_message === true; } catch (e0) { /* not JSON */ }
+        var isUserMsg = false;                   // its own words, or it says when to come back: the card does
+        try { var said = JSON.parse(etxt); isUserMsg = said.user_message === true || !!(said.error && said.error.retry_after > 0); } catch (e0) { isUserMsg = false; }
         // Yahoo's client library trips over itself when two requests land at once, or a transient gateway/upstream error occurred: one retry clears it.
         // Rate limits, OECD URLs, and explicit user messages are not retried (that only prolongs them).
         var shouldRetry = !slow && (/database is locked|RemoteDisconnected|Invalid Crumb|ConnectionReset|TimeoutError/i.test(etxt)
@@ -349,7 +328,7 @@
     } finally {
       clearTimeout(timer);
       if (outerSignal) outerSignal.removeEventListener("abort", relay);
-      release(host);
+      release(host, lease);
     }
     if (json && typeof json === "object") receivedAt.set(json, new Date());
     if (!listBody && json != null) dataCache.set(url, { t: Date.now(), json: json });
@@ -495,7 +474,7 @@
 
   T.SLOW_RETRY_DELAYS = [15, 20, 25, 30];
   T.slowRetryMessage = function (delayS) {
-    return "Building in the background — checking again automatically in " + delayS + " s (or press ↻ now).";
+    return "Building in the background — checking again automatically in " + delayS + " s (or press Reload now).";
   };
 
   // A chart template describes the analysis only. Never copy request parameters or a response into it.
@@ -543,6 +522,21 @@
     return out;
   };
 
+  // The pointer is down on this element: nothing under it is drawn anew before it is up.
+  var pressed = null;
+  document.addEventListener("pointerdown", function (e) { pressed = e.target; }, true);
+  ["pointerup", "pointercancel", "dragend"].forEach(function (n) { document.addEventListener(n, function () { pressed = null; }, true); });
+  window.addEventListener("blur", function () { pressed = null; });
+
+  /** What an answer says, apart from when and from where it came: two answers with the same mark draw the same card. */
+  var ASIDE = ["as_of", "as_of_na", "cached", "stale", "delayed", "sources", "status", "fallback", "fetched_at"];
+  function contentOf(json) {
+    var c = json, h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    if (c && typeof c === "object" && !Array.isArray(c)) { c = Object.assign({}, c); ASIDE.forEach(function (k) { delete c[k]; }); }
+    var s = JSON.stringify(c) || "";
+    for (var i = 0; i < s.length; i++) { var k = s.charCodeAt(i); h1 = Math.imul(h1 ^ k, 2654435761); h2 = Math.imul(h2 ^ k, 1597334677); }
+    return s.length + ":" + (h1 >>> 0) + ":" + (h2 >>> 0);
+  }
   T.widget = function (ctx) {
     var item = ctx.item, def = ctx.def, base = ctx.backend.url;
     item.params = item.params || {};
@@ -551,7 +545,7 @@
       item, def, ctx, eff, own, newsListOn,
       empty, changeChart, clearBody, nonUSNote, SCATTER, receivedAt,
       pickList, drawParams, invalidate, refresh, FUNDAMENTAL, cur,
-      renderData, columnPicker, exportItems, stripParams, pdef,
+      renderData, columnPicker, exportItems, stripParams, pdef, facts,
       get live() { return live; },
       get narrowNow() { return narrowNow; },
       get research() { return research; },
@@ -569,6 +563,9 @@
       rz } = cardFrame;
 
     var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, gridMemo = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
+    var came = ctx.initialPlace || null;                       // where the reader was in this card when they left it: used once, for the first figures
+    if (came) { filterVal = came.filter || ""; wlFilter = !!came.wl; gridMemo = came.grid || {}; reading = came.reading || {}; }
+    var shown = null, content = null, heldTimer = null;   // the choice whose answer is on screen, else null: only that answer outlives a refresh that fails
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
     var lastFileSig = null;          // the other parameters the current document pick was made for
     var isFrame = def.type === "iframe" || def.type === "html";
@@ -638,12 +635,12 @@
       if (depth > 4) return false;
       return anchors(name).some(function (a) { return moved(a, depth); });
     }
-    function eff() {
-      var out = {};
-      def.params.forEach(function (p) { out[p.paramName] = T.resolveParam(cur(p.paramName)); });
+    function eff(asPicked) {                       // asPicked: "30 days ago" as it was chosen, not as the date it stands for today
+      var out = {}, value = asPicked === true ? function (v) { return v; } : T.resolveParam;
+      def.params.forEach(function (p) { out[p.paramName] = value(cur(p.paramName)); });
       // Some widget definitions omit a parameter the endpoint still needs (e.g. the ticker):
       // pass through values the dashboard pinned on the item, and the values of groups it follows.
-      Object.keys(item.params).forEach(function (k) { if (!(k in out) && !empty(item.params[k]) && !masked(k)) out[k] = T.resolveParam(item.params[k]); });
+      Object.keys(item.params).forEach(function (k) { if (!(k in out) && !empty(item.params[k]) && !masked(k)) out[k] = value(item.params[k]); });
       Object.keys(live).forEach(function (k) { if (!(k in out) && !empty(live[k])) out[k] = live[k]; });
       (ctx.groupsOf ? ctx.groupsOf(item) : []).forEach(function (g) { if (!(g.paramName in out) && !empty(g.value)) out[g.paramName] = g.value; });
       var ov = ctx.overrides ? ctx.overrides(item) : {};                 // chart strip and source picks (remembered per card)
@@ -840,30 +837,32 @@
       return function () {
         var q = T.optionsQuery(p.optionsParams, eff());
         var url = (/^https?:/.test(p.optionsEndpoint) ? "" : base) + p.optionsEndpoint + qs(q);
-        if (!optCache.has(url)) {
-          optCache.set(url, getJSON(url, false).then(function (j) { return Array.isArray(j) ? j : (j && j.results) || []; }).catch(function (e) {
+        var kept = optCache.get(url);
+        if (!kept || Date.now() - kept.at > 600000) {                 // a list opened in the morning is asked again later
+          kept = { at: Date.now(), list: getJSON(url, false).then(function (j) { return Array.isArray(j) ? j : (j && j.results) || []; }).catch(function (e) {
             optCache.delete(url); throw e;
-          }));
+          }) };
+          optCache.set(url, kept);
         }
-        return optCache.get(url);
+        return kept.list;
       };
     }
     function control(p, v) {
       var label = p.label || pretty(p.paramName);
       var wrap = el("div", { class: "p" + (p.optional === false ? " req" : ""), "data-param": p.paramName, title: p.description || label });
-      var lab = el("label", null, label);
+      var lab = el("label", { id: "p-" + item.uid + "-" + p.paramName }, label);
       var c;
       if (p.type === "tabs" && p.options) {
-        c = el("div", { class: "ptabs" });
+        c = el("div", { class: "ptabs", role: "group", "aria-label": label });
         p.options.forEach(function (o) {
-          c.appendChild(el("button", { type: "button", class: String(o.value) === String(v) ? "on" : "", onclick: function () { setParam(p, o.value); } }, o.label));
+          c.appendChild(el("button", { type: "button", class: String(o.value) === String(v) ? "on" : "", "aria-pressed": String(String(o.value) === String(v)), onclick: function () { setParam(p, o.value); } }, o.label));
         });
         wrap.appendChild(c);
         return wrap;
       }
       if (p.type === "boolean") {
         c = el("input", { type: "checkbox", onchange: function () { setParam(p, c.checked); } });
-        c.checked = v === true || v === "true";
+        c.checked = v === true || v === "true"; c.setAttribute("aria-labelledby", lab.id);
         wrap.appendChild(c); wrap.appendChild(lab);
         return wrap;
       }
@@ -899,21 +898,24 @@
       } else if (p.type === "date") {
         c = el("input", { type: "date", value: v ? String(v).slice(0, 10) : "", onchange: function () { setParam(p, c.value || null); } });
       } else if (p.type === "number") {
-        c = el("input", { type: "number", value: v == null ? "" : v, step: "any", onchange: function () { setParam(p, c.value === "" ? null : Number(c.value)); } });
+        c = el("input", { type: "number", value: v == null ? "" : v, step: "any", placeholder: p.optional === false ? "" : "any", onchange: function () { setParam(p, c.value === "" ? null : Number(c.value)); } });
       } else {
         // a format hint, not "a,b,c": examples from the parameter's own options or description when it has them
         var ex = (p.options || []).slice(0, 2).map(function (o) { return o.value; }).filter(function (x) { return x != null && x !== ""; });
         var dm = !ex.length && /\b(?:e\.g\.|for example|such as)[:,]?\s*['"`]?([^'"`;)]{1,40})/i.exec(p.description || "");
-        var hint = p.multiple ? (ex.length ? "comma-separated, e.g. " + ex.join(",") : dm ? "e.g. " + dm[1].trim() : "one or more, comma-separated") : "";
+        var hint = p.multiple ? (ex.length ? "e.g. " + ex.join(",") : dm && /^[A-Z0-9][\w.,:-]*$/.test(dm[1].trim()) ? "e.g. " + dm[1].trim() : "any") : p.optional === false ? "" : "any";
+        if (p.multiple) wrap.title += "\nSeveral: separate them with commas";
         c = el("input", { type: "text", value: v == null ? "" : Array.isArray(v) ? v.join(",") : v, placeholder: hint, spellcheck: "false",
           onchange: function () { setParam(p, c.value === "" ? null : c.value); },
           onkeydown: function (e) { if (e.key === "Enter") c.blur(); } });
       }
+      if (c.tagName === "BUTTON" && !c.id) c.id = lab.id + "-v";                // a dropdown says its label, then its value
+      c.setAttribute("aria-labelledby", lab.id + (c.id ? " " + c.id : ""));
       wrap.appendChild(c);
       return wrap;
     }
     var TF_LABELS = { level: "Level", yoy: "YoY %", index: "Indexed", seasonal: "Seasonal" };
-    function chip(label, on, fn, tip) { return el("button", { type: "button", class: on ? "on" : "", title: tip || label, onclick: fn }, label); }
+    function chip(label, on, fn, tip) { return el("button", { type: "button", class: on ? "on" : "", "aria-pressed": String(!!on), title: tip || label, onclick: fn }, label); }
     function drawStrip() {
       strip.textContent = "";
       if (research) {
@@ -1005,21 +1007,30 @@
       vis = vis.filter(function (p) { return !ctx.groupOf(item, p.paramName) && stripParams().indexOf(p.paramName) < 0; });
       // a choice that only works with another one (the monitor's feeds) shows with it
       vis = vis.filter(function (p) { return !p.when || Object.keys(p.when).every(function (k) { return String(cur[k]) === String(p.when[k]); }); });
-      var shown = showAllParams ? vis : vis.slice(0, MAX_INLINE_PARAMS);
+      var plumbing = vis.filter(function (p) { return PLUMBING.test(p.paramName) && !(item.params && item.params[p.paramName] != null); });
+      var main = vis.filter(function (p) { return plumbing.indexOf(p) < 0; }), inline = main.slice(0, MAX_INLINE_PARAMS);
+      var shown = showAllParams ? main.concat(plumbing) : inline;
       shown.forEach(function (p) {
         var c = control(p === fileParam ? Object.assign({ label: "Document" }, p) : p, cur[p.paramName]);
         pbar.appendChild(c);
       });
-      if (vis.length > MAX_INLINE_PARAMS) {
-        pbar.appendChild(el("span", { class: "w-more", onclick: function () { showAllParams = !showAllParams; drawParams(); } }, showAllParams ? "fewer" : "+" + (vis.length - MAX_INLINE_PARAMS) + " more"));
+      if (vis.length > inline.length) {
+        pbar.appendChild(el("button", { class: "w-more", type: "button", "aria-expanded": String(showAllParams), onclick: function () { showAllParams = !showAllParams; drawParams(); } }, showAllParams ? "Fewer" : (vis.length - inline.length) + " more"));
       }
     }
 
     // ---------- body states ----------
     // A news card's list, filters and stories: static/news.js.
-    var news = newsBar ? T.newsCard({ item: item, def: def, bar: newsBar, eff: eff, pref: pref, place: ctx.initialPlace, reload: function () { invalidate(); paintTitle(); refresh(false); } }) : null;
+    var news = newsBar ? T.newsCard({ item: item, def: def, bar: newsBar, eff: eff, pref: pref, place: came && came.news, reload: function () { invalidate(); paintTitle(); refresh(false); } }) : null;
     function newsListOn() { return !!news && news.asksList(); }
     if (newsListOn()) paintTitle();
+    /** The data service starts or restarts (why: the terminal's own words for it): the same words in every card that waits for it. */
+    function waitForStart(why) {
+      message("load", "The data service is " + (T.starting() || (/restarting/.test(why) ? "restarting" : "starting")) + ".", "This card fills by itself as soon as it is ready.");
+      body.querySelector(".msg").classList.add("wait");
+    }
+    /** Stop a page inside a card. Replaced, not opened: each one opened is a step in the browser's own history. */
+    function emptyFrame(f) { try { f.contentWindow.location.replace("about:blank"); } catch (e) { /* it is gone already */ } }   // lt-allow: nothing left to stop
     function clearBody() {
       if (news) news.clear();
       if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; }
@@ -1028,8 +1039,8 @@
       if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
       if (plotNode && window.Plotly) { try { window.Plotly.purge(plotNode); } catch (e) { /* ignore */ } }
-      plotNode = null; tv = null; reader = null;
-      Array.prototype.forEach.call(body.querySelectorAll("iframe"), function (f) { try { f.src = "about:blank"; } catch (e) { /* ignore */ } });
+      plotNode = null; tv = null; reader = null; shown = null;
+      Array.prototype.forEach.call(body.querySelectorAll("iframe"), emptyFrame);
       blobUrls.forEach(function (u) { URL.revokeObjectURL(u); }); blobUrls = [];
       body.textContent = "";
     }
@@ -1062,7 +1073,7 @@
       var chartShown = plotNode && ((def.type === "chart" && item.view !== "table") || item.view === "chart");
       if (chartShown) {
         out.push({ label: "Download chart (PNG)", onClick: function () { T.exportPNG(plotNode, name, T.fileName(name, "png"), srcLine, { attribution: attrOn }); } });
-        out.push({ label: (attrOn ? "✓ " : "") + "Include Libre Terminal footer", onClick: function () {
+        out.push({ label: "Include Libre Terminal footer", on: attrOn, onClick: function () {
           if (T.setPngAttribution) T.setPngAttribution(!attrOn);
           T.toast(!attrOn ? "Chart PNG footer enabled" : "Chart PNG footer hidden");
         } });
@@ -1155,6 +1166,7 @@
         spec: T.colSpec ? T.colSpec(def.widgetId) : null, itemCols: item.cols, cols: ctx.colsel ? ctx.colsel(item) : null,
         curated: ctx.backend.id === "x", calendar: /calendar|upcoming/i.test(def.widgetId || ""),
         sourceCard: item, onAction: function (param, value, row) { return ctx.broadcast(item, param, value, row); },
+        opensHere: function (param, value) { return T.opensHere(item, param, value); },
         onCount: function (t, m) {
           var conv = balanceNote || (lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "");
           // a board that came back mostly empty says so (review C4), rather than a table of dashes
@@ -1329,16 +1341,62 @@
       stamp({ details: [list.length + (list.length === 1 ? " document" : " documents")] });
     }
 
-    function renderData() {
-      clearBody();
+    var drawFailed = false;
+    /** Is the reader doing something on this card that a new drawing would take from their hands? */
+    function inUse() {
+      if (pressed && node.contains(pressed) || T.popFrom(node)) return true;
+      var sel = window.getSelection && window.getSelection();
+      return !!(sel && !sel.isCollapsed && sel.anchorNode && body.contains(sel.anchorNode));
+    }
+    /** An answer nobody asked for just now waits until the card is not in use. */
+    function untilFree() {
+      return new Promise(function (go) {
+        (function look() {
+          heldTimer = null;
+          if (alive && inUse()) heldTimer = setTimeout(look, 300); else go();
+        })();
+      });
+    }
+    /** Where the reader is in the card: scrolled how far, on which element, sorted and zoomed how. Call the result after drawing. */
+    function readerPlace() { var now = placeNow(); return function () { placeBack(now); }; }
+    function placeNow() {
+      function path(n) { var p = []; for (; n !== body; n = n.parentNode) p.unshift([].indexOf.call(n.parentNode.children, n)); return p; }
+      var spots = [], at = document.activeElement, table = tv && tv.view && tv.view(), chart = T.chartView(plotNode);
+      if (body.scrollTop) spots.push([[], body.scrollTop, 0]);
+      [].forEach.call(body.querySelectorAll("div,pre,section"), function (n) { if (n.scrollTop || n.scrollLeft) spots.push([path(n), n.scrollTop, n.scrollLeft]); });
+      var focus = at && at !== body && body.contains(at) ? { path: path(at), tag: at.tagName } : null;
+      return { spots: spots, focus: focus, table: table, chart: chart };
+    }
+    /** back: the reader comes back to this page, so the row they left from is marked. */
+    function placeBack(was, back) {
+      function follow(p) { return p.reduce(function (n, i) { return n && n.children[i]; }, body); }
+      var row = was.table && tv && tv.setView ? tv.setView(was.table, back) : null, now = document.activeElement;
+      if (was.chart && plotNode) T.setChartView(plotNode, was.chart);
+      was.spots.forEach(function (s) { var n = follow(s[0]); if (n && !(row && n.contains(row))) { n.scrollTop = s[1]; n.scrollLeft = s[2]; } });
+      var f = row || was.focus && follow(was.focus.path);
+      if (f && (row || f.tagName === was.focus.tag) && !body.contains(now) && (!back || !now || now === document.body || now === T.parked)) f.focus({ preventScroll: true });
+    }
+    function figureOf(d) {
+      var fig = def.type === "chart" && item.view !== "table" ? pick(d, pick(def, "data.dataKey") || "") : null;
+      return fig && fig.content && !fig.data ? fig.content : fig;
+    }
+    /** stay: newer figures for the choice on screen; the reader keeps their place, and a chart its zoom. */
+    function renderData(stay) {
+      var was = shown, back = null, next = stay === true && figureOf(lastJson);
+      drawFailed = false;
+      if (next && plotNode && plotNode.data && Array.isArray(next.data) && next.data.length) {       // the same chart, moved on
+        if (plotNode.removeAllListeners) plotNode.removeAllListeners("plotly_click");
+      } else {
+        if (stay === true) back = readerPlace();
+        else if (came) { var left = came; came = null; if (left.at) back = function () { placeBack(left.at, true); }; }
+        clearBody();
+      }
       var d = lastJson;
       try {
         if (def.type === "chart" && item.view !== "table") {
-          var fig = pick(d, pick(def, "data.dataKey") || "");
-          if (fig && fig.content && !fig.data) fig = fig.content;
-          plotNode = el("div", { class: "plot" });
-          body.appendChild(plotNode);
-          T.plotFigure(plotNode, fig);
+          var fig = figureOf(d);
+          if (!plotNode) { plotNode = el("div", { class: "plot" }); body.appendChild(plotNode); }
+          T.plotFigure(plotNode, fig, def.endpoint + JSON.stringify(eff(true)));
           // a figure whose points carry an id (layout.meta.clickParam, ids in customdata): a click sets that group,
           // as a table cell does (Issuer Yield Curve: a point loads the bond's trade history)
           var clickParam = fig && fig.layout && fig.layout.meta && fig.layout.meta.clickParam;
@@ -1367,7 +1425,10 @@
         var rc = T.classifyError("render: " + T.errDetail(e), 0, {});
         reportBug(rc);
         message("err", rc.text, rc.hint);
+        drawFailed = true;
       }
+      if (back && !drawFailed) back();
+      shown = drawFailed ? null : was;
       drawTools();
     }
 
@@ -1378,18 +1439,132 @@
     }
 
     // ---------- loading ----------
+    /** An answer without a single figure and without a word on why: a source that is throttling says it like this. */
+    function cameEmpty(json) {
+      if (json == null) return true;
+      var rows = Array.isArray(json) ? json : json.results;
+      if (!Array.isArray(rows) || rows.length || json.empty || /^No /.test(json.as_of_na || "")) return false;
+      return !(Array.isArray(json.notes) && json.notes.length);
+    }
+    function nothingCame() { var e = new Error("no data"); e.cameEmpty = true; return e; }
+    function classified(e, msg) {
+      var cctx = {
+        userMessage: !!(e && e.userMessage), source: T.sourceLabel(asked(e)) || srcName(), provider: provName(),
+        hasFreeOnTab: ctx.hasFreeOnTab ? ctx.hasFreeOnTab(item) : false,
+        symbol: def.params.some(function (p) { return p.paramName === "symbol"; }) ? String(eff().symbol || "").toUpperCase().split(",")[0] : null,
+        param: function (n) { var np = def.params.filter(function (x) { return x.paramName === n; })[0]; return np ? (np.label || pretty(n)) : pretty(n); }
+      };
+      // the terminal's own views name the kind; only raw backend answers are still read by T.classifyError
+      return e && e.errorKind ? T.classifyKind(e.errorKind, msg, cctx, e) : T.classifyError(msg, e && e.status, cctx);
+    }
+    /** Seconds until the card asks again by itself, 0 when it waits for the next refresh or for the user. A few times only. */
+    function nextTry(e, c) {
+      if (slowRetries >= T.SLOW_RETRY_DELAYS.length) return 0;
+      if (c.cls === "slow") return T.SLOW_RETRY_DELAYS[slowRetries++];
+      if (!e || !(e.retryAfter > 0) || e.retryAfter > 600 || !/^(unavailable|rate_limited|timeout)$/.test(e.errorKind || "")) return 0;
+      slowRetries++;
+      return Math.max(2, Math.ceil(e.retryAfter));
+    }
+    function askAgain(seconds, my, quietly) {
+      retryAt = Date.now() + seconds * 1000;
+      slowTimer = setTimeout(function () {
+        slowTimer = null;
+        if (!alive || my !== seq) return;
+        if (!seen() && !visible) { wants(quietly); return; }                // asked again when it is seen
+        repeating = quietly;
+        load(quietly, quietly);
+      }, seconds * 1000);
+    }
+    function clockTime(at) { return T.mtlParts(new Date(at)).slice(11, 16); }
+    // ---------- a source that is down, said once for all its cards (sourceFault in app.js) ----------
+    /** The one source that did not answer, "" when it was something else or cannot be told. */
+    /** Whom a failed request asked: the source its own words begin with, else those named for it. Not the sources of the answer on screen:
+     * that one can come from a substitute. */
+    function asked(e) {
+      var who = /^(.{2,40}?) (?:did not answer|answered with|is not answering|refused|is limiting)/.exec(String(e && e.message || "")), known = ((T.S || {}).widgets || {}).x || {};
+      if (who && Object.keys(known).some(function (k) { return [].concat(known[k].source || []).indexOf(who[1]) >= 0; })) return [{ name: who[1] }];
+      return e && Array.isArray(e.sources) && e.sources.length ? e.sources : cardFrame.sources();
+    }
+    function faultSource(e, c) {
+      if (!/^(upstream|ratelimit|message)$/.test(c.cls) || e && (e.errorKind === "unavailable" || e.waitsFor)) return "";
+      var names = Array.from(new Set(asked(e).map(function (s) { return s.name; }))).filter(Boolean), msg = String(e && e.message || "");
+      if (names.length > 1) names = names.filter(function (n) { return msg.indexOf(n) >= 0; });
+      return names.length === 1 ? names[0] : "";
+    }
+    /** say(said) writes what failed on this card; said: a line above the cards names the source already. */
+    function tellFault(e, c, my, say) {
+      var name = c && ctx.sourceFault ? faultSource(e, c) : "";
+      if (!name) { clearFault(); return say(false); }
+      ctx.sourceFault(node, { source: name, limited: c.cls === "ratelimit", kept: shown !== null, retry: function () { refresh(true); },
+        say: function (said) { if (alive && my === seq) say(said); } });
+    }
+    function clearFault() { if (ctx.sourceFault) ctx.sourceFault(node, null); }
+    /** The answer on screen matches the choice and stays, with its own time; the footer says what failed and what happens next. */
+    async function keepAnswer(e, msg, silent, my) {
+      var why, next, c = null, down = !!(e && e.backendDown);
+      failed = true;                                          // asked again as soon as the service, the network or the computer is back
+      if (!down && /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+        down = !await T.request(base + "/", { mode: "no-cors", timeout: 5000 }).then(function () { return true; }, function () { return false; });
+        if (my !== seq || !alive) return;
+        if (!down) msg = "upstream failed: the source did not answer (Bad Gateway)";
+      }
+      if (down) {
+        if (ctx.backendDown) ctx.backendDown(ctx.backend.id);
+        why = base ? "the data service is not answering" : "the terminal is not answering"; next = "Asked again when it is back.";
+      } else if (e && e.cameEmpty) why = srcName() + " returned nothing";
+      else if (msg === "TOO_LARGE") why = "the new answer is very large (" + Math.round(e.size / 1e6) + " MB)";
+      else {
+        c = classified(e, msg);
+        var delay = nextTry(e, c);
+        if (c.cls === "bug") reportBug(c);
+        why = String(c.text || "no answer").replace(/\.$/, "");
+        if (delay) { askAgain(delay, my, true); next = "Next try " + clockTime(retryAt) + "."; }
+      }
+      if (!next) next = every ? "Next try " + clockTime(nextTick()) + ", or press ↻." : "Press ↻ to try again.";
+      tellFault(e, c, my, function (said) {
+        cardFrame.hourly = (silent ? "Auto-refresh failed" : "Refresh failed") + (said ? ". " : ": " + why + ". ") + next;
+        stamp(cardFrame.stampInfo);
+      });
+    }
+    var repeating = false, retryAt = 0; // the card asks again by itself: that does not start its count over; when it will
     var loading = 0;                    // loads the user is waiting for: the hourly refresh does not cut into one
+    var inFlight = null, askedAt = 0;    // the request under way, for a card that has to give it up; when it was last asked
     async function load(force, silent) {
-      if (silent) return loading ? undefined : fetchNow(force, true);
-      loading++;
-      try { return await fetchNow(force, false); } finally { loading--; }
+      if (silent && loading) return;
+      var mine = inFlight = { force: !!force, silent: !!silent };
+      if (!silent) { loading++; node.classList.toggle("asking", shown !== null); }      // the answer on screen stays, so ↻ says that it is asked again
+      askedAt = Date.now();
+      try { return await fetchNow(force, !!silent); }
+      finally {
+        if (!silent && !--loading) node.classList.remove("asking");
+        if (inFlight === mine) { inFlight = null; if (!failed) clearFault(); }
+      }
+    }
+    /** Nobody sees the card any more: the request ends here and in the server, and the card asks again when it is seen. */
+    function giveUp() {
+      var was = inFlight;
+      inFlight = null; ++seq;
+      if (abort) { abort.abort(); abort = null; }
+      if (was.silent) { askedAt = 0; return; }
+      pending = true;
+      if (was.force) pendingForce = true;
+      if (shown === null) message("load", "Loads when scrolled into view…");
     }
     async function fetchNow(force, silent) {
-      pending = false;
-      if (force) slowRetries = 0;
+      pending = pendingQuiet = failed = false; faultRef = null;
+      if (force && !repeating) slowRetries = 0;
+      repeating = false;
+      retryAt = 0;
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
-      var quiet = !!(silent && lastJson !== null && !isFrame);
-      var my = ++seq;
+      if (heldTimer) { clearTimeout(heldTimer); heldTimer = null; }
+      var my = ++seq, choice = null, keep = false, quiet = false, rank = function () { return silent ? 2 : onScreen ? 0 : 1; };
+      /** What this request is for. The answer on screen stays while it is asked again for the same choice (keep). */
+      function chosen(more) {
+        choice = JSON.stringify([def.endpoint, eff(true), more || null]);
+        keep = shown !== null && (shown === choice || !!(silent && reader));       // a call being read is compared by its own key below
+        quiet = !!(silent && keep && lastJson !== null && !isFrame);
+        if (!keep && !isFrame) lastJson = lastEnvelope = null;                  // nothing draws it, exports it or keeps it under another choice
+      }
       if (abort) abort.abort();
       abort = new AbortController();
       var p = eff();
@@ -1407,14 +1582,10 @@
       var waiting = (ctx.groupsOf ? ctx.groupsOf(item) : []).filter(function (g) { return (g.prompt || g.syncFrom) && empty(g.value); })[0];
       if (waiting) { drawTools(); clearFoot(); return message("info", waiting.prompt || "Select a matching " + waiting.name + " for this " + waiting.syncFrom + "."); }
       delete item._keyBlocked;
-      if (item.needsKey) {                        // the dashboard builder knows this key is not set: say so without a doomed request
-        item._keyBlocked = true;
-        var kc = T.classifyError("Missing credential '" + item.needsKey + "'", 400, {
-          source: srcName(), provider: provName(), hasFreeOnTab: ctx.hasFreeOnTab ? ctx.hasFreeOnTab(item) : false
-        });
-        var ksh = sibsHint(true);
+      lockedBy = null;
+      if (keyless()) {                            // the dashboard builder knew this key was not set, and it still is not: no doomed request
         drawTools(); clearFoot();
-        return message("info", kc.text, ksh ? kc.hint + " " + ksh : kc.hint, kc.cls);
+        return sayKey(item.needsKey);
       }
       var missing = missingParams(p);
       if (missing.length) {
@@ -1428,38 +1599,41 @@
       var endpoint = (/^https?:/.test(def.endpoint) ? "" : base) + def.endpoint;
       try {
         if (isFrame) {
+          chosen();
           var unsup = T.frameUnsupported(def, p);
           if (unsup) { clearBody(); drawTools(); clearFoot(); return message("info", unsup.text, unsup.hint); }
           var frameSrc = endpoint + qs(p);
           // Cross-origin frame load events do not expose HTTP errors. Read the
           // award summary once and isolate its formatting script in an opaque origin.
           if (!T.DEMO && def.widgetId === "ustreasury_award_info_us_treasury_obb") {
-            message("load", "Loading award summary…");
-            var summary = await T.request(frameSrc, Object.assign(fetchOptions(force, abort.signal, silent),
-              { timeout: T.requestTimeout(frameSrc, false) }));
-            var html = await summary.text();
+            if (!keep) message("load", "Loading award summary…");
+            var asked1 = await T.inTurn(frameSrc, Object.assign(fetchOptions(force, abort.signal, silent),
+              { timeout: T.requestTimeout(frameSrc, false) }), rank);
+            var summary = asked1.response, html = asked1.text;
             if (my !== seq || !alive) return;
             if (!summary.ok) throw T.httpError(summary.status, html);
             clearBody();
             var frame = el("iframe", { title: def.name, sandbox: "allow-scripts allow-popups", referrerpolicy: "no-referrer" });
             frame.srcdoc = html;
             body.appendChild(frame);
-            drawTools(); stamp();
+            cardFrame.hourly = ""; drawTools(); stamp();
+            shown = choice;
             return;
           }
           if (ctx.backend.id === "x") {
             // a terminal view picks the document ({frame} or {message}); the frame then loads the backend's viewer directly,
             // since Firefox calls a redirected frame load cross-site and the backend's request guard refuses it
-            message("load", "Loading…");
+            if (!keep) message("load", "Loading…");
             var frameHeaders = Object.assign({ Accept: "application/json" }, fetchOptions(force, abort.signal, silent).headers);
-            var fr = await T.request(frameSrc, { headers: frameHeaders, signal: abort.signal, timeout: T.requestTimeout(frameSrc, false) });
-            var ftxt = await fr.text().catch(function () { return ""; }), fj = null;
+            var asked2 = await T.inTurn(frameSrc, { headers: frameHeaders, signal: abort.signal, timeout: T.requestTimeout(frameSrc, false) }, rank);
+            var fr = asked2.response, ftxt = asked2.text, fj = null;
             try { fj = JSON.parse(ftxt); } catch (fe) { /* not JSON */ }
             if (my !== seq || !alive) return;
             if (!fr.ok || !fj) throw T.httpError(fr.status, ftxt, fj ? null : "The terminal could not pick a document (HTTP " + fr.status + ").");
             lastEnvelope = fj;
             if (Array.isArray(fj.sources)) cardFrame.answerSources = fj.sources;
             var demoFrameOk = T.DEMO && /^\.\/demo\/frames\/[A-Za-z0-9._-]+\.html$/.test(fj.frame || "");
+            cardFrame.hourly = "";
             if (!demoFrameOk && !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/api\/v1\/sec\/filing_viewer_app\?/.test(fj.frame || "")) {
               clearBody(); drawTools(); stamp();
               return message("info", fj.message || "Nothing to show for this choice.");
@@ -1474,7 +1648,14 @@
             }
             frameSrc = demoFrame;
           }
+          // a page of the data service that is gone would replace a good view with the browser's own error page
+          if (keep && base && /^http:/.test(frameSrc)) {
+            var there = await T.request(base + "/", { mode: "no-cors", timeout: 5000, signal: abort.signal }).then(function () { return true; }, function () { return false; });
+            if (my !== seq || !alive) return;
+            if (!there) { var gone = new Error("BACKEND_DOWN"); gone.backendDown = true; throw gone; }
+          }
           clearBody();
+          cardFrame.hourly = "";
           // sandboxed: the embedded page (a backend tool or a provider widget) cannot navigate the terminal itself
           // a frame shows nothing until its page has loaded (the rotation graph stayed black for 30 s+, review C4): say so
           var waitMsg = el("span", null, "Loading…");
@@ -1514,7 +1695,7 @@
               if (frameHardTimer) { clearTimeout(frameHardTimer); frameHardTimer = null; }
               window.removeEventListener("message", onChartMsg);
               if (chartMsgHandler === onChartMsg) chartMsgHandler = null;
-              try { fr2.src = "about:blank"; } catch (e) { /* ignore */ }
+              emptyFrame(fr2);
             }, { once: true });
           }
           fr2.addEventListener("load", function () {
@@ -1542,30 +1723,38 @@
           body.appendChild(waitBox);
           body.appendChild(fr2);
           drawTools(); stamp();                         // frames too: sources and as-of in the footer
+          shown = choice;
           return;
         }
-        if (item.manual && !force) {
+        if (item.manual && !force && shown === null) {
           // the dashboard marked this dataset as too heavy to fetch automatically
           clearBody(); clearFoot(); drawTools();
           var ask = el("div", { class: "msg center" }, [el("span", null, item.manual), el("button", { class: "btn", type: "button", onclick: function () { load(true); } }, "Load it")]);
           body.appendChild(ask);
           return;
         }
-        if (!quiet) {
-          message("load", "Loading…");
-          loadTimer = setTimeout(function () {
+        /** Say that it loads, unless an answer to the same question is on screen: that one stays until the next is there. */
+        function begin() {
+          if (keep || silent) return;
+          if (!(T.starting() && body.querySelector(".msg.wait"))) message("load", "Loading…");       // else its words stay as they are
+          var steps = 0;
+          loadTimer = setTimeout(function tell() {
             if (!alive || my !== seq) return;
+            steps++;
             // Which of several sources is the slow one is not known here, so all that the card reads are named.
-            var sp = body.querySelector(".msg span"), from = T.sourceLabel(expectedSources()) || "the source";
-            if (sp) sp.textContent = "Waiting for " + from + "…";
-            loadTimer = setTimeout(function () {
-              if (!alive || my !== seq) return;
-              var sp2 = body.querySelector(".msg span");
-              if (sp2) sp2.textContent = "Still waiting for " + from + ". The card fills by itself when the answer is there.";
-            }, 10000);
+            // While the data service starts, none of them is: the card waits for the service, or cannot know.
+            var from = T.sourceLabel(expectedSources()) || "the source", one = body.querySelector(".msg");
+            if (T.starting()) { if (!one || !one.classList.contains("wait")) waitForStart(); }
+            else {
+              var words = steps < 3 ? (def.waits || "Waiting for " + from) + "…" : (def.waits || "Still waiting for " + from) + ". The card fills by itself when the answer is there.";
+              if (one && one.classList.contains("wait")) message("load", words);
+              else if (one && one.querySelector("span")) one.querySelector("span").textContent = words;
+            }
+            loadTimer = setTimeout(tell, 5000);
           }, 5000);
         }
         if (isFiles) {
+          chosen(); begin();
           var files;
           if (fileParam) {
             var sel = p[fileParam.paramName];
@@ -1584,6 +1773,7 @@
               sel = [real[0].value];
               live[fileParam.paramName] = sel;
               drawParams();
+              chosen();
             }
             var selList = (Array.isArray(sel) ? sel : [sel]).filter(function (v) { return v != null && v !== ""; });
             if (!selList.length) return message("info", "No documents available for these settings.");
@@ -1591,15 +1781,17 @@
                 !selList.every(function (url) { return T.billDocument(p.bill_id, url); }))
               return message("info", "No verified PDF for this bill ID.");
             var bodyObj = {}; bodyObj[fileParam.paramName] = selList;
-            var ft = await postText(endpoint, bodyObj, abort.signal);
+            var ft = await postText(endpoint, bodyObj, abort.signal, rank);
             if (!ft) throw new Error("The source returned nothing for this document. It may have moved; try another one from the list.");
             files = JSON.parse(ft);
           } else {
-            files = await getJSON(endpoint + qs(p), force, abort.signal, silent);
+            files = await getJSON(endpoint + qs(p), force, abort.signal, silent, null, rank);
           }
           if (my !== seq) return;
+          if (keep && ![].concat(files || []).some(function (f) { return f && f.content != null; })) throw nothingCame();
           slowRetries = 0; cardFrame.hourly = "";
           clearBody(); renderFiles(files); drawTools();
+          shown = choice;
           return;
         }
         var list = def.symbolList && T.lists && T.lists.request(def, item, p);
@@ -1614,9 +1806,25 @@
           list = news.request(p);
           if (!list) { drawTools(); clearFoot(); return message("info", "This watchlist has no symbols yet.", "Add some in the watchlist editor, or choose another list above."); }
         } else if (news) p = news.params(p);
-        var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
-          : await getJSON(endpoint + qs(p), force, abort.signal, silent);
+        chosen([list || null, news ? p : null]); begin();
+        var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body, rank)
+          : await getJSON(endpoint + qs(p), force, abort.signal, silent, null, rank);
         if (my !== seq || !alive) return;
+        if (keep && !body.querySelector(":scope > .msg") && cameEmpty(json)) throw nothingCame();
+        if (quiet && !reader) {
+          await untilFree();
+          if (my !== seq || !alive) return;
+        }
+        var now0 = contentOf(json);
+        if (quiet && !reader && now0 === content) {                              // nothing new: only the footer has another time
+          var had = T.sourceLabel(sources());
+          lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
+          if (lastEnvelope && Array.isArray(json.sources)) cardFrame.answerSources = json.sources;
+          if (T.sourceLabel(sources()) !== had) paintSource();
+          failed = false; slowRetries = 0; cardFrame.hourly = "";
+          return stamp(cardFrame.stampInfo);
+        }
+        content = now0;
         cardFrame.hourly = "";
         // The hourly refresh never touches a page with words on it: the list of calls, the notes and the footer say what is new.
         // A page without words has none to lose, and is drawn again when there is something else to show.
@@ -1647,27 +1855,26 @@
         failed = false;
         slowRetries = 0;
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
-        if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
+        if (json == null) { drawTools(); clearFoot(); message("info", noData(), sibsHint()); shown = choice; return; }
         if (unchanged) { reader.setNotes(json); return stamp(cardFrame.stampInfo); }
         if (def.reader === "transcript" && !quiet) known = json.quarters || [];
         if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(force);
-        renderData();
+        renderData(keep);
+        shown = drawFailed ? null : choice;
       } catch (e) {
         if (e && e.name === "AbortError") return;
         if (my !== seq || !alive) return;
-        if (!quiet && e && Array.isArray(e.sources) && e.sources.length) { cardFrame.answerSources = e.sources; paintSource(); }
+        if (e && e.waitsFor && ctx.backendDoubt) ctx.backendDoubt(e.waitsFor);
+        if (!keep && e && Array.isArray(e.sources) && e.sources.length) { cardFrame.answerSources = e.sources; paintSource(); }
         var msg = e && e.message || String(e);
-        if (quiet) {
-          cardFrame.hourly = STALE;
-          return stamp(cardFrame.stampInfo);
-        }
+        if (keep) return keepAnswer(e, msg, silent, my);
         if (def.widgetId === "ustreasury_award_info_us_treasury_obb" && e.status === 400) {
           clearFoot(); return message("info", "USAspending rejected this award summary (400).", "Use Award detail for the same ID or pick another award.");
         }
         if (msg === "TOO_LARGE") {
           clearFoot(); drawTools();
           if (item.compact) { item.compact = false; drawParams(); }
-          return message("info", "This result is very large (" + Math.round(e.size / 1e6) + " MB).", "Narrow it with the filters above, or press ↻ to load all of it anyway.");
+          return message("info", "This result is very large (" + Math.round(e.size / 1e6) + " MB).", "Narrow it with the filters above, or press Reload to load all of it anyway.");
         }
         lastJson = null; lastEnvelope = null;
         if (def.strip) drawStrip();
@@ -1684,29 +1891,29 @@
           if (ctx.backendDown) ctx.backendDown(ctx.backend.id);
           return message("info", "The data backend is restarting.", "This card reloads by itself as soon as it is back (usually within a minute).");
         }
-        var cctx = {
-          userMessage: !!(e && e.userMessage), source: srcName(), provider: provName(),
-          hasFreeOnTab: ctx.hasFreeOnTab ? ctx.hasFreeOnTab(item) : false,
-          symbol: def.params.some(function (p) { return p.paramName === "symbol"; }) ? String(eff().symbol || "").toUpperCase().split(",")[0] : null,
-          param: function (n) { var np = def.params.filter(function (x) { return x.paramName === n; })[0]; return np ? (np.label || pretty(n)) : pretty(n); }
-        };
-        // the terminal's own views name the kind; only raw backend answers are still read by T.classifyError
-        var c = e && e.errorKind ? T.classifyKind(e.errorKind, msg, cctx, e) : T.classifyError(msg, e && e.status, cctx);
+        var c = classified(e, msg);
         failed = true;
-        if (c.cls === "slow" && slowRetries < T.SLOW_RETRY_DELAYS.length) {
-          var delayS = T.SLOW_RETRY_DELAYS[slowRetries++];
-          message("load", c.text || "This dataset is still building in the background.", T.slowRetryMessage(delayS));
-          slowTimer = setTimeout(function () {
-            slowTimer = null;
-            if (alive && my === seq) load(false);
-          }, delayS * 1000);
+        var delayS = nextTry(e, c);
+        if (delayS) {
+          if (e.waitsFor || T.starting() && c.cls === "slow") waitForStart(msg);
+          else if (c.cls === "slow") message("load", c.text || "This dataset is still building in the background.", T.slowRetryMessage(delayS));
+          else message("info", c.text, "This card asks again by itself in " + delayS + " s (or press ↻ now).", c.cls);
+          askAgain(delayS, my, false);
+          tellFault(e, c, my, function (said) { reword(said ? "The line above the cards says why." : c.text); });
           return;
         }
-        if (c.cls === "key" || c.cls === "paid") item._keyBlocked = true;
+        if (c.cls === "paid") item._keyBlocked = true;
+        if (c.cls === "key") return sayKey(c.key, c.keyName);
         if (c.cls === "input" && c.param && item.compact) { item.compact = false; drawParams(); }
         if (c.cls === "bug") reportBug(c);
-        var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid" || c.cls === "key") ? sibsHint(c.cls === "paid" || c.cls === "key") : null;
+        var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid") ? sibsHint(c.cls === "paid") : null;
         message(c.kind, c.text, sh ? (c.hint || "") + " " + sh : c.hint, c.cls);
+        if (c.cls === "denied" && c.key && T.keys.state(c.key) === "on") body.firstChild.append(el("button", { class: "btn", type: "button", onclick: function () {
+          var name = c.key.toUpperCase();
+          T.settings.open("keys", { key: name, card: ctx.about ? Object.assign({ id: c.key, key: name }, ctx.about(item)) : null });
+        } }, "Check the " + c.keyName + " key"));
+        if (c.cls === "bug") { faultRef = c.ref; body.firstChild.append(el("button", { class: "btn", type: "button", onclick: function () { T.report(facts()); } }, "Report this…")); }
+        tellFault(e, c, my, function (said) { reword(said ? "The line above the cards says why." : c.text, said ? sh || "" : sh ? (c.hint || "") + " " + sh : c.hint); });
         if (def.reader === "transcript") {
           body.firstChild.appendChild(T.transcriptLinks(eff().symbol));
           // the picker went with the answer: a remembered pick that cannot be read must not hold the card
@@ -1714,25 +1921,71 @@
         }
       }
     }
+    /** The key this card was built without, as long as it is not there. */
+    function keyless() { return !!item.needsKey && T.keys.lacks(item.needsKey); }
+    var lockedBy = null, faultRef = null;          // the key the card asks for right now: {id, name, state}; the reference of a fault of ours
+    function sayKey(id, name) {
+      var before = lockedBy, held = body.contains(document.activeElement);
+      name = name || T.classifyError("Missing credential '" + id + "'", 400, {}).keyName;
+      item._keyBlocked = true;
+      lockedBy = { id: id, name: name, state: T.S.restarting && before ? before.state : T.keys.state(id) };
+      var s = T.keys.say(id, name, ctx.about ? function () { return ctx.about(item); } : null, sibsHint(true));
+      message("info", s.text, s.hint, "key");
+      if (s.act) body.firstChild.insertBefore(el("button", { class: "btn", type: "button", onclick: s.act.run }, s.act.label), body.querySelector(".hint"));
+      if (held && s.act) body.querySelector(".btn").focus({ preventScroll: true });
+      if (!T.keys.list()) T.keys.load().catch(function () { /* the card says what it needs without it */ });      // lt-allow: only finer words would come of it
+    }
+    /** A key was saved, cleared or taken in: the card says what holds now, and asks once for its figures when the key is there. */
+    function keysChanged() {
+      if (!alive) return document.removeEventListener("keys", keysChanged);
+      if (!lockedBy) return;
+      if (!T.S.restarting && !T.keys.lacks(lockedBy.id) && lockedBy.state !== "on") { lockedBy.state = "on"; return refresh(true); }
+      sayKey(lockedBy.id, lockedBy.name);
+    }
+    document.addEventListener("keys", keysChanged);
+    /** What the card says of itself for a report: its built-in name, never a name, note or row of the reader's. */
+    function facts() {
+      var at = ctx.about ? ctx.about(item).built : null, p = cardFrame.provenance || {}, sym = eff().symbol;
+      return { name: at && at.name || def.name, page: at && at.page, id: at && at.id || def.widgetId, source: String(p.source || srcName()).replace(/^Source: /, ""), asOf: p.asOf || (p.meta || {}).undated || null,
+        ref: faultRef, symbol: !def.symbolList && typeof sym === "string" && sym ? sym : "" };
+    }
+    /** Other words in the message that is on the card. */
+    function reword(text, hint) {
+      var s = body.querySelector(".msg > span"), h = body.querySelector(".msg > .hint");
+      if (s) s.textContent = T.redact(text);
+      if (h && hint !== undefined) h.textContent = hint || "";
+    }
+    var onScreen = false, far = false;
+    /** Is something else over the whole page: the Agent Workspace, or another card that is maximized? */
+    function covered() {
+      var over = document.querySelector(".ai-ws") || document.querySelector(".w.max");
+      return !!over && over !== node && !over.contains(node);
+    }
+    /** Would the user see a change on this card now? */
+    function seen() { measure(); return onScreen && !document.hidden; }
     function measure() {
-      var r = node.getBoundingClientRect(), s = ctx.scroller.getBoundingClientRect();
+      var r = node.getBoundingClientRect(), s = ctx.scroller.getBoundingClientRect(), hid = covered();
       // terminal views (/x/) answer from the server's warmed cache, so they load a screen ahead; data services, 300 px ahead
       var ahead = ctx.backend && ctx.backend.id === "x" ? 900 : 300;
-      visible = node.classList.contains("max") || (r.width > 0 && r.bottom > s.top - ahead && r.top < s.bottom + ahead);
+      function within(px) { return !hid && (node.classList.contains("max") || (r.width > 0 && r.bottom > s.top - px && r.top < s.bottom + px)); }
+      visible = within(ahead); onScreen = within(0); far = !within(ahead + 600);
     }
     // A forced reload of a card that is off screen waits until it is near the viewport, and then still bypasses the
     // memory and browser caches for this card only (other cards keep their cached answers).
-    var pendingForce = false;
+    var pendingForce = false, pendingQuiet = false;
+    /** Ask when the card is next seen. quietly: an answer is on screen, and stays while the newer one is fetched. */
+    function wants(quietly) { pending = true; if (quietly) pendingForce = pendingQuiet = true; }
     function refresh(force) {
       if (!alive) return;
       measure();
       if (!visible) {
-        if (node.isConnected && (item.needsKey || item.manual || missingParams(eff()).length)) return load(false);
+        if (node.isConnected && (keyless() || item.manual || missingParams(eff()).length)) return load(false);
         pending = true;
+        pendingQuiet = false;
         if (force) { pendingForce = true; dropCached((/^https?:/.test(def.endpoint) ? "" : base) + def.endpoint + qs(eff())); }
         return;
       }
-      pendingForce = false;
+      pendingForce = pendingQuiet = false;
       return load(force);
     }
 
@@ -1753,30 +2006,25 @@
       node.classList.toggle("narrow", n);
       drawTools();
     }
-    var needPlotResize = false;
     function check() {
       if (!alive) return;
       checkNarrow();
       measure();
-      if (visible && needPlotResize && plotNode && window.Plotly && plotNode.data) {
-        try { window.Plotly.Plots.resize(plotNode); needPlotResize = false; } catch (e) { /* ignore */ }
-      }
-      if ((visible || item.needsKey || item.manual) && pending) { var f = pendingForce; pendingForce = false; load(f); }
+      if (far && inFlight) giveUp();
+      if ((visible || keyless() || item.manual) && pending) { var f = pendingForce, q = pendingQuiet; pendingForce = pendingQuiet = false; load(f, q); }
+      else if (every && !inFlight && !slowTimer && askedAt !== null && Date.now() - askedAt >= every && seen()) { caughtUp = Date.now(); load(true, true); }      // due while nobody looked
     }
-    var ro = new ResizeObserver(T.debounce(function () {
-      if (!alive) return;
-      checkNarrow();
-      if (plotNode && window.Plotly && plotNode.data) {
-        var br = body.getBoundingClientRect();
-        if (br.width > 0 && br.height > 0) {
-          try { window.Plotly.Plots.resize(plotNode); needPlotResize = false; } catch (e) { /* ignore */ }
-        } else {
-          needPlotResize = true;
-        }
-      }
-    }, 120));
+    var ro = new ResizeObserver(T.debounce(function () { if (alive) checkNarrow(); }, 120));       // a chart follows its own box (T.followBox)
     ro.observe(body);
-    if (typeof def.refetchInterval === "number" && def.refetchInterval >= 30000) timer = setInterval(function () { if (visible && !document.hidden) load(true, true); }, def.refetchInterval);
+    var every = typeof def.refetchInterval === "number" && def.refetchInterval >= 30000 ? def.refetchInterval : 0, ticked = Date.now(), caughtUp = 0;      // caughtUp: when check() last asked for a card that was due
+    function nextTick() { return ticked + Math.max(1, Math.ceil((Math.max(Date.now() + 1000, caughtUp && caughtUp + every / 2) - ticked) / every)) * every; }
+    if (every) timer = setInterval(function () {
+      ticked = Date.now();
+      if (ticked - caughtUp < every / 2) return;                       // asked a moment ago, when the page came back
+      if (!seen()) return;                                             // due: check() asks when the card is seen again
+      if (inFlight && inFlight.silent) return;
+      load(true, true);
+    }, every);
 
     // A hidden card may defer load() indefinitely. Retire the old request and
     // response immediately so a late completion cannot repaint the new entity.
@@ -1785,6 +2033,7 @@
       if (abort) { abort.abort(); abort = null; }
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
       slowRetries = 0;
+      clearFault();
       lastJson = lastEnvelope = cardFrame.answerSources = null;
       clearFoot();
       message("load", "Waiting…");
@@ -1815,9 +2064,14 @@
         var fr = body.querySelector("iframe");
         return !!(alive && win && fr && fr.contentWindow === win && (!origin || new URL(fr.src, location.href).origin === origin));
       },
-      check: check,
+      check: check, facts: facts,
       /** Reload only if the last attempt failed (used when a backend comes back). */
-      retryIfFailed: function () { if (failed && alive) { failed = false; pending = true; check(); } },
+      retryIfFailed: function () {
+        if (!failed || !alive) return;
+        failed = false; slowRetries = 0;
+        if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
+        wants(shown !== null); check();
+      },
       backend: ctx.backend.id,
       redrawParams: function (changedParam) {      // the dashboard ticker changed: row picks no longer apply
         slowRetries = 0;
@@ -1825,7 +2079,11 @@
       },
       clearLive: clearLive,
       liveParams: function () { return Object.assign({}, live); },
-      place: function () { return news ? news.place() : null; },          // where the reader is in the stories, for Back
+      /** Where the reader is in this card, for Back: the list, sort, row, zoom, scroll and the words of its own filter. Plain data. */
+      place: function () {
+        if (came) return came;                             // nothing was drawn yet: where they were before still holds
+        return JSON.parse(JSON.stringify({ news: news ? news.place() : null, filter: filterVal, wl: wlFilter, grid: gridMemo, reading: reading, max: node.classList.contains("max"), at: tv || plotNode || reader || body.scrollTop || lastJson ? placeNow() : null }));
+      },
       effParams: function () { return eff(); },    // the parameters the next request sends (checks read them)
       hasParam: function (name) {
         return def.params.some(function (p) {
@@ -1849,7 +2107,7 @@
         drawParams(); paintTitle(); paintSource();
         if ((isFrame || isFiles) && node.isConnected) load(false); else refresh(false);
       },
-      destroy: function () { alive = false; ++seq; if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }
+      destroy: function () { alive = false; document.removeEventListener("keys", keysChanged); ++seq; clearFault(); if (heldTimer) clearTimeout(heldTimer); if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }
     };
   };
 })(window.T);

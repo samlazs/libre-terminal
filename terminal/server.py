@@ -251,11 +251,7 @@ def load_state():
             continue
         if any(doc.get("rev", -1) > good.get("_rev", 0) for doc in state_store.snapshots(STATE_DIR, "")):
             raise StateUnreadable(f"Your saved layout {problem}. A newer copy than the daily one exists. Choose a recovery option.")
-        aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
-        damaged = state_store.read(STATE_FILE)
-        state_store.preserve(aside, damaged)
-        if aside.read_bytes() != damaged:
-            raise OSError("damaged copy mismatch")
+        aside = state_store.keep_damaged(STATE_DIR, state_store.read(STATE_FILE))
         good["_generation"] = str(time.time_ns())
         if "_op" in good:
             _carry(good, max(good.get("_rev", 0) + 1, time.time_ns() // 1_000_000))
@@ -516,10 +512,7 @@ def repair_state(scope, action, expected, op, best):
     restored.update(_op=op, _generation=op)
     raw = json.dumps(restored, ensure_ascii=False, allow_nan=False)
     if STATE_FILE.exists():
-        aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
-        state_store.preserve(aside, damaged := state_store.read(STATE_FILE))
-        if aside.read_bytes() != damaged:
-            raise OSError("damaged copy mismatch")
+        state_store.keep_damaged(STATE_DIR, state_store.read(STATE_FILE))
     atomic_write(STATE_FILE, raw, durable=True)
     if state_store.read(STATE_FILE, state_store.WAIT) != raw.encode():
         raise OSError("Recovery could not be verified")
@@ -1229,21 +1222,21 @@ class Handler(BaseHTTPRequestHandler):
             refused = not restarting and kind in ("upstream", "timeout", "not_covered") and cause == "refused"
             if refused and not _started_lately("v5"):
                 return self._json(502, contract.error_body("upstream", "The data service is not running, and this card needs it.",
-                                                           sources=_safe_sources(name, params), user_message=True))
+                                                           sources=_safe_sources(name, params), user_message=True, waits_for="v5"))
             if refused and _started_lately("v5"):
                 # the data service was not there yet, whatever the view made of it ("Yahoo returned no prices"). The page asks
                 # again by itself for this kind and wording only, and shows these words (widgets.js T.classifyKind "slow")
                 return self._json(504, contract.error_body(
                     "timeout", "The data service is starting; this card keeps loading in the background.", retry_after=X_RETRY_AFTER,
-                    sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
-            if restarting or (kind in ("upstream", "timeout") and v5_starting(str(e))):
+                    sources=_safe_sources(name, params), user_message=True, waits_for="v5"), headers={"Retry-After": str(X_RETRY_AFTER)})
+            if restarting or (kind in ("upstream", "timeout") and (cause == "local" and _started_lately("v5") and not _service_there("v5") or v5_starting(str(e)))):
                 # the data service is being restarted on purpose, or is still starting: say so, and let the card retry,
                 # instead of a source or connection error
                 msg = ("The data service is restarting; this card retries shortly." if restarting
                        else "The data services are starting; this card retries shortly.")
                 return self._json(503, contract.error_body(
                     "unavailable", msg, retry_after=X_RETRY_AFTER,
-                    sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
+                    sources=_safe_sources(name, params), user_message=True, waits_for="v5"), headers={"Retry-After": str(X_RETRY_AFTER)})
             code = e.status or contract.STATUS_BY_KIND[kind]
             return self._json(code, contract.error_body(kind, redact(str(e)), retry_after=e.retry_after,
                                                         sources=_safe_sources(name, params), user_message=True))
