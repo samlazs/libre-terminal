@@ -24,6 +24,38 @@
   function keys(a, b) { return Array.from(new Set(Object.keys(a || {}).concat(Object.keys(b || {})))); }
 
   // ---------- what a change does, from the work before and after it ----------
+  /** Everything `a` holds is in `b` as it was: something was added at most. */
+  function grows(a, b) {
+    return a === undefined || text(a) === text(b) || record(a) && record(b) && Object.keys(a).every(function (k) { return grows(a[k], b[k]); });
+  }
+  /** The tabs and cards a saved dashboard adds, and the shipped ones it takes off. */
+  function inside(d) {
+    var out = { tabs: new Map(), cards: new Map(), offTabs: new Set((d || {}).hiddenTabs), off: new Set() };
+    ((d || {}).tabs || []).forEach(function (t) {
+      out.tabs.set(t.id, t.name);
+      (t.items || []).forEach(function (i) { out.cards.set(i.uid, t.id); });
+    });
+    Object.keys((d || {}).overrides || {}).forEach(function (tid) {
+      var o = d.overrides[tid] || {};
+      (o.added || []).forEach(function (i) { out.cards.set(i.uid, tid); });
+      Object.keys(o.cards || {}).forEach(function (uid) { if (o.cards[uid].hidden) out.off.add(uid); });
+      (o.hidden || []).forEach(function (uid) { out.off.add(uid); });
+    });
+    return out;
+  }
+  /** What `x` shows and `y` does not, by name: tabs with their cards, then single cards. */
+  function lost(id, x, y, docs) {
+    var a = inside(x), b = inside(y), tabs = [], cards = [];
+    a.tabs.forEach(function (name, tid) { if (!b.tabs.has(tid)) tabs.push(tid); });
+    b.offTabs.forEach(function (tid) { if (!a.offTabs.has(tid)) tabs.push(tid); });
+    a.cards.forEach(function (tid, uid) { if (!b.cards.has(uid) && tabs.indexOf(tid) < 0) cards.push(uid); });
+    b.off.forEach(function (uid) { if (!a.off.has(uid)) cards.push(uid); });
+    return some(tabs.map(function (tid) {
+      var n = Array.from(a.cards.values()).filter(function (t) { return t === tid; }).length;
+      return "the tab " + T.quote(T.names.tab(id, tid, docs)) + (n ? " with " + count(n, "card") : "");
+    }).concat(cards.map(function (uid) { return "the card " + T.quote(T.names.item(T.names.card(id, uid, docs))); })));
+  }
+
   /** {replaced, removed, added, stays}: one line in plain words for everything that differs or stays. */
   T.changesOf = function (before, after) {
     var out = { replaced: [], removed: [], added: [], stays: [] }, a = before.private || {}, b = after.private || {}, q = T.quote;
@@ -35,8 +67,10 @@
     }
     each(before.dashboards, after.dashboards, function (id, x, y, kind) {
       var now = q(T.names.desk(id, [before, after])), then = q(T.names.desk(id, [after, before]));
-      if (id.slice(0, 2) === "d:") return "Your changes to " + now;
-      return "Dashboard " + now + (kind === "replaced" && now !== then ? ", which is called " + then + " in the copy" : "");
+      var own = id.slice(0, 2) !== "d:", less = kind === "replaced" || kind === "removed" && !own ? lost(id, x, y, [before, after]) : "";
+      var more = kind === "replaced" ? lost(id, y, x, [after, before]) : "";
+      return (own ? "Dashboard " : "Your changes to ") + now + (own && kind === "replaced" && now !== then ? ", which is called " + then + " in the copy" : "") +
+        (less ? ", loses " + less : "") + (more ? ", gets " + more : "");
     });
     var rows = function (p) { return (p.watchlists || []).reduce(function (o, l) { o[l.id] = l; return o; }, {}); };
     each(rows(a), rows(b), function (id, x, y, kind) {
@@ -57,10 +91,14 @@
     });
     Object.keys(boards).forEach(function (id) {
       if (text(before.dashboards[id]) !== text(after.dashboards[id])) return;      // said with the dashboard itself
-      out.replaced.push("Card settings and picks on " + q(T.names.desk(id, [before, after])));
+      var more = BAGS.every(function (k) { return grows((before[k] || {})[id], (after[k] || {})[id]); });
+      out[more ? "added" : "replaced"].push("Card settings and picks on " + q(T.names.desk(id, [before, after])));
     });
-    if (text(before.ui) !== text(after.ui) || text(before.order) !== text(after.order)) out.replaced.push("Display settings");
-    if (text(a.wlsel) !== text(b.wlsel) || text(a.watchlist) !== text(b.watchlist)) out.replaced.push("Which list is active and which one a card shows");
+    var was = before.order || [], order = (after.order || []).slice(0, was.length);
+    if (text(before.ui) !== text(after.ui) || text(was) !== text(order)) out[grows(before.ui, after.ui) && text(was) === text(order) ? "added" : "replaced"].push("Display settings");
+    if (text(a.wlsel) !== text(b.wlsel) || text(a.watchlist) !== text(b.watchlist)) {
+      out[grows(a.wlsel, b.wlsel) && grows(a.watchlist, b.watchlist) ? "added" : "replaced"].push("Which list is active and which one a card shows");
+    }
     if (text(a.recent) !== text(b.recent)) out.replaced.push("Recent companies");
     return out;
   };
@@ -260,6 +298,7 @@
       function review() { return preview(data, kind, what); }
       try { ok = await writer.commit(plan.state, tag, action, review, what); } finally { block.close(); }
       if (ok) {
+        app.settled(kind !== "import");
         T.toast("Done: " + join([done.added.length ? done.added.length + " added" : "", done.replaced.length ? done.replaced.length + " replaced" : "",
           done.removed.length ? done.removed.length + " removed" : ""]) + ". The work before this is in " + T.quote(w.title) + ".", false, 8000);
         return true;

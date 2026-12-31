@@ -45,7 +45,7 @@ CASES = r"""
     a.openDashboard("user:gone"); assert(await a.deleteOwned("user:gone"), "a copy is made");
     a.S.state.dashboards["user:r"].name = "Rates 2027"; a.S.state.dashboards["user:later"] = own("user:later", "Later");
     a.S.state.private.notes = {NVDA: "new text"}; a.S.state.private.watchlists[0].symbols.push("NEW"); a.saveState(); await save(a);
-    a.more("Restore saved work"); const list = await until(() => a.$(".rs-list"), "copies");
+    a.settings.open("data"); a.press("Restore saved work", a.dialog()); const list = await until(() => a.$(".rs-list"), "copies");
     const newest = a.$(".rs-copy", list).textContent;
     assert(/^Today \d\d:\d\d, before you deleted the dashboard “Morning” · 3 dashboards, 2 lists, 1 note/.test(newest), "name: " + newest);
     assert(/Holds what is missing today: the dashboard “Morning”/.test(newest) && a.$(".rs-copy", list).classList.contains("rs-lost"), "marked: " + newest);
@@ -75,10 +75,41 @@ CASES = r"""
       assert(await a.deleteOwned(id, true), "deleted");
       if (id !== "a3") a.press("Undo", a.$(".toast.offer")); await save(a);
     }
-    a.more("Restore saved work"); const list = await until(() => a.$(".rs-list"), "copies");
+    a.settings.open("data"); a.press("Restore saved work", a.dialog()); const list = await until(() => a.$(".rs-list"), "copies");
     const open = a.all(":scope > .rs-copy", list), folded = a.all("details .rs-copy", list);
     assert(open.length === 2 && open[1].textContent.includes("the list “La3”") && folded.length >= 3, "open " + open.map(x => x.textContent) + " folded " + folded.length);
     assert(/more from the same session, today \d\d:\d\d( to \d\d:\d\d)?/.test(a.$("summary", list).textContent), a.$("summary", list).textContent);
+  });
+  await scenario("Replace names the tabs and cards that go, and adding settings replaces nothing", async () => {
+    const [a] = pages = [await page()];
+    const board = id => a.S.state.dashboards[id], base = JSON.parse(a.serializeState()), copy = () => structuredClone(base);
+    const row = (uid, w) => ({uid, widgetId: w, backend: "x", x: 0, y: 0, w: 20, h: 14, params: {}});
+    const now = copy(), then = copy(), mine = now.dashboards["user:fresh"];
+    mine.tabs.push({id: "plan", name: "Plan", items: [row("p1", "x_one"), row("p2", "x_two")]});
+    mine.tabs[0].items.push(row("w3", "x_three"));
+    then.dashboards["user:fresh"].tabs[0].items.push(row("w4", "x_one"));
+    now.dashboards["d:semis"] = {id: "d:semis", mode: "override", tabs: [{id: "own", name: "Own", items: [row("o1", "x_one")]}], overrides: {main: {added: [row("a1", "x_three")]}}};
+    let said = a.changesOf(now, then);
+    assert(said.replaced.join() === "Dashboard “Fresh”, loses the tab “Plan” with 2 cards, the card “Bond prices”, gets the card “Insider buys”", "replaced: " + said.replaced);
+    assert(said.removed.join() === "Your changes to “Semis”, loses the tab “Own” with 1 card, the card “Bond prices”", "removed: " + said.removed);
+    now.cardview = {"d:company": {c1: {view: "chart"}}}; then.cardview = {"d:company": {c1: {view: "table"}, c2: {view: "chart"}}};
+    said = a.changesOf(now, a.importPlan(now, a.migrateCandidate(then), true, true).state);
+    assert(!said.replaced.length && said.added.some(x => x === "Card settings and picks on “Company”"), "adding: " + JSON.stringify(said));
+    assert(a.changesOf(now, then).replaced.includes("Card settings and picks on “Company”"), "another value is a replacement");
+  });
+  await scenario("a restore ends the offer to undo what came before it", async () => {
+    const [a] = pages = [await page()];
+    assert(await a.deleteOwned("beta", true), "deleted"); await save(a);
+    const offers = () => { let labels; const menu = a.menu; a.menu = (x, items) => { labels = items.map(i => i.label || ""); }; a.$("#btn-more").click(); a.menu = menu; return labels.filter(l => l.startsWith("Undo")).join(); };
+    assert(offers() === "Undo: deleted the list “Beta”", "on offer: " + offers());
+    a.settings.open("data"); a.press("Restore saved work", a.dialog()); await until(() => a.$(".rs-list"), "copies");
+    a.press("Preview", a.dialog());
+    const box = await until(() => a.$(".rs-preview"), "preview");
+    a.all("input[type=checkbox]", box)[1].click();
+    a.press("Apply", a.dialog());
+    await until(() => a.said.some(m => /^Done: /.test(m)), "restored"); await save(a);
+    assert((await read()).private.watchlists.some(l => l.id === "beta"), "the list is back");
+    assert(!offers() && !a.$(".toast.offer"), "still offers " + offers());
   });
   async function broken() {
     const f = document.createElement("iframe");
@@ -121,9 +152,12 @@ CASES = r"""
     assert(/^Not saved, retrying/.test(line.textContent) && top() === at && look() !== saved, "moved or looks the same");
     a.request = request; await a.writer.flush();
     const backup = JSON.stringify(a.privateBackup()), layouts = JSON.stringify(a.portableLayouts());
-    assert(a.validateLayoutImport(backup, false).error.includes("“Restore private backup (JSON)…”") && a.validateLayoutImport(layouts, true).error.includes("“Import layouts (JSON)…”"), "names the menu line");
+    assert(a.validateLayoutImport(backup, false).error.includes("“Restore…” next to Private backup in Settings › Data") &&
+      a.validateLayoutImport(layouts, true).error.includes("“Import…” next to Layouts in Settings › Data"), "names the button");
+    const strange = JSON.stringify({name: "left-pad", version: "1.0.0", private: true, dependencies: {}});
+    for (const kind of [true, false]) assert(/^This file was not made by Libre Terminal/.test(a.validateLayoutImport(strange, kind).error), "a stranger's file: " + a.validateLayoutImport(strange, kind).error);
   });
 """
-check((got := run(CASES)) == "passed 6", f"going back to saved work (got {got})")
+check((got := run(CASES)) == "passed 8", f"going back to saved work (got {got})")
 print("CASE restore")
 done("test_state_restore")

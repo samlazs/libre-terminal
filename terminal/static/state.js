@@ -194,6 +194,7 @@
       base = copy(other); token = tag;
       decided.state._rev = other._rev;
       adopt(copy(decided.state), decided.answers["dashboards." + (S.cur && S.cur.id)] ? "own" : "sync");
+      if (decided.said && api.notNow) api.notNow(decided.said);
       return true;
     }
     function received(st, job, tag) {
