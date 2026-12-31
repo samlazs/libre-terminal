@@ -333,6 +333,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "sec_filed": ("date", "day a Form 8-K with item 2.02 (results) was filed; blank: none found near the report date, or not looked for"),
     },
 }
+COLUMNS["filing"] = {"n": ("count", "the line's place in its section"), "level": ("count", "level of a heading, 1 = highest")}
 COLUMNS["fundamental_chart"] = {
     "period_ending": ("date", "end of the reported period"),
     "period_label": ("text", "fiscal period or latest twelve months"),

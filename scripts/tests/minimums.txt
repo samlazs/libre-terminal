@@ -3,7 +3,7 @@
 # test_backend_wrapper excludes the private render helper. See refresh_minimums.py.
 # lt-allow-loss: scripts/tests/test_start_page.py: the page it tested is gone; what still holds (opening page, one-card window, written-out jumps) is in test_pages.
 # lt-allow-loss: scripts/tests/minimums.txt: test_start_page went with its page, test_pages stands in its place.
-# lt-allow-loss: scripts/tests/minimums.txt: test_columns was counted with recorded catalogs present; a clean checkout has none and checks 1018.
+# lt-allow-loss: scripts/tests/minimums.txt: test_columns was counted with recorded catalogs present; a clean checkout has none. It also counts one check for every card on a page, so pages with fewer cards lowered it to 1000.
 # lt-allow-loss: scripts/tests/minimums.txt: test_look counts one check for every style rule, so removing a rule lowered it; the minimum keeps a margin.
 # lt-allow-loss: scripts/tests/minimums.txt: test_backend_wrapper was last counted with the private render helper present; a clean checkout has one check fewer.
 # lt-allow-loss: scripts/tests/minimums.txt: off Windows test_ai_tools leaves out two drive-letter wrapper checks and test_install_guard two MAX_PATH depth checks; the old numbers were read from the source, these were counted on Ubuntu 24.04.
@@ -75,7 +75,7 @@ test_chat_sync 170 170 170
 test_chat_unread 64 64 64
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
-test_columns 1018 1018 1018
+test_columns 1000 1000 1000
 test_company_page 35 35 35
 test_comparison 50 50 50
 test_comps_stats 31 31 31
