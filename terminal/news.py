@@ -290,7 +290,7 @@ def _refresh(url, hit, gnews):
     try:
         items = parse_feed(_get(url, gnews=gnews))
     except Exception as e:  # noqa: BLE001 - a feed down or malformed must not take the card with it
-        # A 429 already stops every Google search for 10 minutes (composite/core/http.py): blocking this one search again
+        # A 429 already stops every Google search for a while (composite/core/http.py): blocking this one search again
         # would outlast it. A search that timed out may only have waited behind the others, so it is asked again sooner.
         kind = getattr(e, "kind", None)
         google = urllib.parse.urlsplit(url).netloc == "news.google.com"
@@ -310,6 +310,12 @@ def _refresh(url, hit, gnews):
             for k in sorted(_FEED_CACHE, key=lambda k: _FEED_CACHE[k][0])[:60]:
                 _FEED_CACHE.pop(k, None)
     return items
+
+
+def unanswered(url):
+    """Whether this feed's last request brought nothing at all: an empty card must then not say that there is no news."""
+    with _lock:
+        return url not in _FEED_CACHE and (url in _FEED_ERR or time.monotonic() < _FEED_FAIL.get(C.lane(url), 0.0))
 
 
 def gnews_url(q, lang="en-US", country="US"):
