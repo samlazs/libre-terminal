@@ -56,7 +56,7 @@ def history(symbols, start, interval="1d"):
     return hist
 
 
-with patch.object(C, "history", history):
+with patch.object(C, "history", history), patch.object(C, "moves", history):          # the contract behind a future: test_contracts.py
     custom = C.board(symbols="^GDAXI,^GSPC,^NDX,AAPL")
     check([r.get("basis") for r in custom["results"]] == ["Gross TR", "Price", "Price", "Price"], "custom mixed board labels")
     check("basis" not in C.board(preset="global_indices", symbols="SPY")["results"][0], "custom symbols override preset")
@@ -91,15 +91,15 @@ with patch.object(C, "history", history):
     gross = C.board(symbols="^GDAXI,^BVSP")
     check("gross" in gross["convention"].lower() and not gross.get("warning"), "gross-only board")
     check("basis" not in C.board(preset="us_equity")["results"][1], "ordinary boards keep their columns")
-    # Yahoo's continuous futures: returns over more than a day are changes in a stitched price, and say so
-    said = "stitched front-month price change, roll jumps included"
-    check(C.board(symbols="CL=F,NG=F")["convention"] == "Futures 1W–1Y: " + said, "all-futures board")
+    # a future's changes are those of one contract, and the board says so
+    said = "price change of today's front-month contract"
+    check(C.board(symbols="CL=F,NG=F")["convention"] == "Futures: " + said, "all-futures board")
     both = C.board(symbols="CL=F,^GSPC,^TNX")["convention"]
-    check(both == "Price return; futures 1W–1Y: " + said, f"futures beside an index keep the index's own convention ({both})")
-    check("stitched" not in C.board(symbols="^GSPC,AAPL")["convention"] and "convention" not in C.board(symbols="^TNX"), "no futures, no roll note")
+    check(both == "Price return; futures: " + said, f"futures beside an index keep the index's own convention ({both})")
+    check("utures" not in C.board(symbols="^GSPC,AAPL")["convention"] and "convention" not in C.board(symbols="^TNX"), "no futures, no roll note")
     for view in (C.performance, C.perf_bars):
-        notes = {p: view(symbols="CL=F,GC=F", period=p)["layout"]["annotations"][0]["text"] for p in ("1D", "1M")}
-        check(notes["1M"] == "Futures: " + said and "stitched" not in notes["1D"], f"{view.__name__}: rolls named beyond one day ({notes})")
+        notes = {p: view(symbols="CL=F,GC=F", period=p)["layout"]["annotations"][0]["text"] for p in ("1D", "1M", *(("5Y",) if view is C.performance else ()))}
+        check(notes["1M"] == "Futures: " + said and "jumps" not in notes["1D"] and "jumps" in notes.get("5Y", "jumps"), f"{view.__name__}: whose price it is, beyond one day ({notes})")
 
 with patch.object(C, "history", return_value={"^GSPC": bars}):
     warning = C.board(preset="global_indices").get("warning", "")

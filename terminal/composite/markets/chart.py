@@ -206,6 +206,9 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         notes.append("Total return (distributions reinvested)" + (f"; price only (no distributions): {', '.join(price_only)}" if price_only else ""))
     elif asked == "total":
         notes.append("Prices: total return applies to the % change and drawdown views")
+    joined = [s for s in series if s.upper().endswith("=F")]
+    if joined:                                       # the boards' changes are of one contract (contracts.py); a picture of years is of the front month's price
+        notes.append(f"{', '.join(joined)}: price of the front month, which jumps where one contract follows another")
     bounds = {}
     for s, bars in series.items():
         pts = window(bars)

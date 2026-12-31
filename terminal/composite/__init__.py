@@ -43,7 +43,7 @@ from .core.figures import (  # noqa: F401
 )
 from .markets.prices import (  # noqa: F401
     PriceHistory, day_base, day_return, unknown_day_base, no_day_change, futures_prev_from_chart, _fetch_futures_prev, _fetch_history, HIST_TTL, HIST_STALE_TTL, PARTIAL_TTL, _HIST_REVALIDATING,
-    _HIST_LOCKS, _hist_lock, _sym_hist_path, _sym_hist_load, _sym_hist_pc, _sym_hist_save, _sym_hist_get, _bg_refresh_history, history,
+    _HIST_LOCKS, _hist_lock, _sym_hist_path, _sym_hist_load, _sym_hist_pc, _sym_hist_save, _sym_hist_get, _bg_refresh_history, history, moves, no_contract,
     PRICE_ONLY, INDEX_BASIS, is_security, returns_basis, CONVENTION, CONVENTION_SHORT, YIELD_SYMBOLS, is_yield,
     fx_pair, fx_pair_label, _invert, _usd_rates, _ohlc,
 )

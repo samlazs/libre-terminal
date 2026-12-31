@@ -25,6 +25,7 @@ class PriceHistory(dict):
         super().__init__(*a, **kw)
         self.divs = {}
         self.prev_close = {}
+        self.fronts = {}             # moves(): {"NG=F": "Feb 2027"}, the contract a future's closes are of; None when Yahoo does not say
         self.stale_ts = None
         self.swr_ts = None
 
@@ -32,6 +33,7 @@ class PriceHistory(dict):
         self.update(part)
         self.divs.update(getattr(part, "divs", {}))
         self.prev_close.update(getattr(part, "prev_close", {}))
+        self.fronts.update(getattr(part, "fronts", {}))
 
 
 def futures_prev_from_chart(payload, last_close=None, last_date=None):
@@ -144,13 +146,13 @@ def _gaps_named(out, interval):
 
 def no_day_change(hist, syms):
     """Why some of the symbols show no one-day change, in plain words; None when all have one."""
-    pcs, lost = getattr(hist, "prev_close", {}), {}
+    pcs, lost, no_month = getattr(hist, "prev_close", {}), {}, no_contract(hist, syms)
     for s in syms:
         ser, pc = hist.get(s) or [], pcs.get(s)
         if len(ser) > 1 and pc and C.day_base(ser, pc) is None:
             lost.setdefault((ser[-1][0], ser[-2][0]), []).append(C.fx_pair_label(s) or s)
     text = [f"No 1D change for {', '.join(names[:6])}{f' and {len(names) - 6} more' if len(names) > 6 else ''}: the close before {last} could not be confirmed (Yahoo Finance's last one is of {before})"
-            for (last, before), names in lost.items()]
+            for (last, before), names in lost.items()] + ([no_month] if no_month else [])
     return "; ".join(text) or None
 
 
@@ -474,6 +476,133 @@ def history(symbols, start: dt.date, interval="1d"):
     if getattr(out, "swr_ts", None):
         C._note_swr_ts(out.swr_ts)
     return out
+
+
+def _own_key(sym):
+    return sym + "@contract"
+
+
+def _own_save(sym, start_iso, front):
+    """A future's own contract is kept apart from the continuous history, and never joined to an earlier copy: that can be another contract."""
+    entry = {"v": HIST_CACHE_VERSION, "t": time.time(), "start": start_iso, "rows": [[d, float(v)] for d, v in front.closes if d >= start_iso], "divs": {},
+             "contract": front.contract, "month": front.month}
+    if entry["rows"]:
+        with C._guard:
+            C._cache[("hsym", _own_key(sym), "1d")] = (C._mono(entry["t"]), entry)
+        C._write_json(C._sym_hist_path(_own_key(sym)), entry)
+    return entry
+
+
+def _own_contracts(syms, start_iso):
+    """PriceHistory of futures, each by the closes of the contract at the front now (contracts.py). Kept and refreshed like history()."""
+    from . import contracts
+    out, need, late = C.PriceHistory({s: [] for s in syms}), [], []
+    kept = {s: C._sym_hist_load(_own_key(s), "1d") or {} for s in syms}
+    known = {s: k.get("contract") for s, k in kept.items()}
+
+    def take(s, entry):
+        out[s] = [(d, float(v)) for d, v in entry["rows"] if d >= start_iso]
+        out.fronts[s] = entry.get("month")
+
+    for s in syms:
+        entry = kept[s]
+        age = time.time() - entry["t"] if entry.get("rows") and entry.get("start", "9") <= start_iso else None
+        if age is not None and age <= (C.HIST_TTL if REFRESH_SINCE.get() is None else 0):
+            take(s, entry)
+        elif age is not None and age <= C.HIST_STALE_TTL and REFRESH_SINCE.get() is None:
+            take(s, entry)
+            late.append(s)
+            out.swr_ts = min(entry["t"], out.swr_ts or entry["t"])
+        else:
+            need.append(s)
+    if late:
+        with C._guard:
+            todo = [s for s in late if (_own_key(s), "1d") not in C._HIST_REVALIDATING]
+            for s in todo:
+                C._HIST_REVALIDATING.add((_own_key(s), "1d"))
+
+        def again():
+            try:
+                for s, f in contracts.read(todo, known=known).items():
+                    _own_save(s, start_iso, f)
+            except C.CompositeError:                # lt-allow: the kept copy stands and says its age; the next request asks again
+                pass
+            finally:
+                with C._guard:
+                    for s in todo:
+                        C._HIST_REVALIDATING.discard((_own_key(s), "1d"))
+        if todo:
+            C.background(again)
+    if need:
+        try:
+            got = contracts.read(need, known=known)
+        except C.CompositeError as e:
+            if not any(kept[s].get("rows") for s in need):
+                raise
+            C.partial_from(e, "Yahoo Finance futures")
+            got = {}
+        for s in need:
+            if s in got:
+                take(s, _own_save(s, start_iso, got[s]))
+            elif kept[s].get("rows") and kept[s]["start"] <= start_iso:
+                take(s, kept[s])
+                out.stale_ts = min(kept[s]["t"], out.stale_ts or kept[s]["t"])
+    if out.stale_ts:
+        C._note_stale_ts(out.stale_ts)
+    if out.swr_ts:
+        C._note_swr_ts(out.swr_ts)
+    out.partial = bool(late)
+    return out
+
+
+def moves(symbols, start: dt.date):
+    """history() for figures of change: a future comes by the closes of one dated contract, the one at the front now, so that no change
+    runs from one contract to the next. .fronts names the contract. Daily, two years at most; a longer picture of a future is a picture
+    of the front month's price (history), not of a move."""
+    from . import contracts
+    symbols = list(dict.fromkeys(s.strip() for s in symbols if s and s.strip()))
+    futures = [s for s in symbols if contracts.is_future(s)]
+    if not futures:
+        return C.history(symbols, start)
+    rest, failed = [s for s in symbols if s not in futures], None
+    out = C.PriceHistory({s: [] for s in symbols})
+    out.partial, out.missing = False, []
+
+    def own():
+        try:
+            return _own_contracts(futures, start.isoformat())
+        except C.CompositeError as e:
+            return e
+    with C.cf.ThreadPoolExecutor(max_workers=1) as ex:
+        job = ex.submit(own)
+        if rest:
+            try:
+                got = C.history(rest, start)
+                out.merge(got)
+                out.partial, out.missing = bool(getattr(got, "partial", False)), list(getattr(got, "missing", []))
+            except C.CompositeError as e:
+                failed = e
+        mine = job.result()
+    if isinstance(mine, C.CompositeError):
+        if failed or not rest:
+            raise failed or mine
+        C.partial_from(mine, "Yahoo Finance futures")
+        out.partial = True
+        out.fronts.update(dict.fromkeys(futures))
+        return out
+    if failed and not any(mine.values()):
+        raise failed
+    if failed:
+        C.partial_from(failed, "Yahoo Finance prices")
+    out.merge(mine)
+    out.partial = out.partial or mine.partial or bool(failed)
+    return out
+
+
+def no_contract(hist, syms):
+    """Why some futures show no change at all, in plain words; None when every one has its contract."""
+    lost = [s for s in syms if hist.get(s) and s in getattr(hist, "fronts", {}) and not hist.fronts[s]]
+    return f"No changes for {', '.join(lost)}: Yahoo Finance's price fits none of its delivery months, and a change from one contract to another is not a price move" if lost else None
 
 
 PRICE_ONLY = {"000001.SS", "FTSEMIB.MI", "OBX.OL"}          # indices that Yahoo lists without a caret

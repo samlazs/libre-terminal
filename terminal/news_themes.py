@@ -15,6 +15,7 @@ import news
 import news_companies
 import news_rank
 import news_story
+from composite.markets import contracts
 
 # key: (name, the prices shown beside it as (symbol, label)). A yield moves in basis points, everything else in percent.
 SECTIONS = {
@@ -105,12 +106,13 @@ def themes(hours=""):
 def _move(sym):
     """One symbol's price now against its previous close, from the header of Yahoo's one-day chart; None without both."""
     def run():
+        if contracts.is_future(sym):               # a change of one contract, as on the boards
+            f = contracts.read([sym]).get(sym)
+            return {"last": f.closes[-1][1], "prev": f.closes[-2][1], "as_of": f.closes[-1][0]} if f and len(f.closes) > 1 else {}
         j = C.fetch(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym, safe='')}?range=1d&interval=1d", provider="yahoo_chart", parse="json", timeout=8)
         meta = (((j.get("chart") or {}).get("result") or [{}])[0] or {}).get("meta") or {}
         last, prev, at = C.num(meta.get("regularMarketPrice")), C.num(meta.get("chartPreviousClose")), C.num(meta.get("regularMarketTime"))
-        if sym.endswith("=F"):                     # between two sessions Yahoo gives a future's own settlement as its previous one
-            prev = (C.futures_prev_from_chart(j) or (None, None))[1]
-        elif not day_close.around_the_clock(sym) and (q := day_close.quoted(meta)) and q[2]:
+        if not day_close.around_the_clock(sym) and (q := day_close.quoted(meta)) and q[2]:
             prev = q[2]                            # the close the quote's own change counts from: chartPreviousClose can be an older one
         if last is None or not prev or not at or time.time() - at > 12 * 86400:         # no price beyond the longest holiday: a listing that no longer trades
             return {}

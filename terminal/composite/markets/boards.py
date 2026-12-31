@@ -207,7 +207,7 @@ def board(preset="us_equity", symbols=None, **_):
     """Quote board with multi-horizon performance and a 3-month sparkline."""
     sections = C._resolve_board(preset, symbols)
     syms = [s for _, items in sections for _, s in items]
-    hist = C.history(syms, dt.date.today() - dt.timedelta(days=410))
+    hist = C.moves(syms, dt.date.today() - dt.timedelta(days=410))
     basis, divs = C.returns_basis(syms), getattr(hist, "divs", {})
     prev_closes = getattr(hist, "prev_close", {})
     rows = []
@@ -216,6 +216,7 @@ def board(preset="us_equity", symbols=None, **_):
             rows.append({"_section": title})
         for label, s in items:
             row = C._quote_row(label, s, hist.get(s) or [], divs.get(s) if basis == "total" else None, prev_closes.get(s))
+            _name_month(row, hist)
             if preset == "fx" and not symbols and row.get("price") is not None:
                 _fx_columns(row, s, hist[s], prev_closes.get(s))
             rows.append(row)
@@ -289,16 +290,24 @@ def _mark_stale(rows):
 MIXED_WARNING = "Mixed return bases. Gross TR includes reinvested dividends. Price returns exclude them."
 
 
-def _basis_text(syms, basis, short=True):
-    """The return convention of the horizons longer than a day. Yahoo's =F history joins one front month to the next without
-    adjusting for the price gap between them, so a futures move over any roll is a change in that stitched price."""
+def _basis_text(syms, basis, short=True, stitched=False):
+    """The return convention of the horizons longer than a day. A future's changes are those of one contract, the one named in its row.
+    stitched: a picture of years joins one front month to the next, and says so."""
     names = C.CONVENTION_SHORT if short else C.CONVENTION
     priced = [s for s in syms if not C.is_yield(s)]
     futures = [s for s in priced if str(s).upper().endswith("=F")]
     if not futures:
         return names[basis]
-    text = f"utures{'' if short else ' 1W–1Y'}: stitched front-month price change, roll jumps included"
+    text = "utures: price of the front month, which jumps where one contract follows another" if stitched else "utures: price change of today's front-month contract"
     return "F" + text if len(futures) == len(priced) else f"{names[basis]}; f{text}"
+
+
+def _name_month(row, hist):
+    """A future's row says which delivery month its price and changes are of: "WTI Crude Feb 27"."""
+    month = getattr(hist, "fronts", {}).get(row["symbol"])
+    if month and row.get("price") is not None:
+        row["_contract"] = month
+        row["name"] = f"{row['name']} {month[:3]} {month[-2:]}"
 
 
 def _with_convention(out, syms, basis, short=False):
@@ -375,6 +384,10 @@ def _quote_row(label, s, ser, divs=None, prev_close=None):
     Yields (^TNX...) report changes in basis points (row-level "_fmt" tells the table). A currency row whose Yahoo
     quote is USD/XXX reports XXX's own move (+ = currency stronger); "price" stays the market quote, shown with
     "quote" (e.g. USD/JPY)."""
+    if len(ser) == 1 and s.endswith("=F"):          # a price whose contract is not known: nothing to count a change from
+        dp = C.price_decimals(ser[-1][1], s)
+        return {"name": label, "symbol": s, "price": ser[-1][1], "chg": None, "chg_pct": None, **{f: None for f, _ in HORIZONS}, "spark": None, "range52": None, "low52": None, "high52": None,
+                "as_of": ser[-1][0], "_fmt": {"price": {"decimalPlaces": dp, **({"suffix": " " + FUTURES_UNITS[s]} if s in FUTURES_UNITS else {})}}}
     if len(ser) < 2:
         return {"name": label, "symbol": s, "price": None, "note": "no data"}
     last, prev = ser[-1][1], C.day_base(ser, prev_close)          # None: no known close for the session before
@@ -445,7 +458,9 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
     today = dt.date.today()
     start = C.horizon_date(today, period) - dt.timedelta(days=7)
     interval = "1W" if period in ("5Y", "10Y") else "1d"
-    hist = C.history(syms, start, interval)
+    # a line over more than a year of a future is its front month's price; up to a year it is one contract's own move, like the boards'
+    longer = period not in ("1D", "1W", "1M", "3M", "6M", "YTD", "1Y")
+    hist = C.history(syms, start, interval) if longer else C.moves(syms, start)
     data, notes = [], []
     all_yields = all(C.is_yield(s) for s in syms)
     basis, divs = C.returns_basis([s for s in syms if not C.is_yield(s)]), getattr(hist, "divs", {})   # yields plot in bp
@@ -495,7 +510,7 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
     if any(t.get("yaxis") == "y2" for t in data):
         lay["yaxis2"] = {"overlaying": "y", "side": "right", "ticksuffix": " bp", "showgrid": False, "zeroline": False, "automargin": True}
         lay["margin"]["r"] = 48
-    text = "; ".join(([] if all_yields else [C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text(syms, basis)]) + (["No data: " + ", ".join(notes)] if notes else []))
+    text = "; ".join(([] if all_yields else [C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text(syms, basis, stitched=longer)]) + (["No data: " + ", ".join(notes)] if notes else []))
     if text:
         lay["annotations"] = [C._note(text.replace("; ", "<br>"))]
     out = {"data": data, "layout": lay}
@@ -512,7 +527,7 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
     vs_usd = preset == "fx" and not symbols          # one measure only: DXY and the crosses are not a currency against the dollar
     if vs_usd:
         items = [(label, s) for label, s in items if "USD" in (C.fx_pair(s) or ())]
-    hist = C.history([s for _, s in items], dt.date.today() - dt.timedelta(days=410))
+    hist = C.moves([s for _, s in items], dt.date.today() - dt.timedelta(days=410))
     yields = [(label, s) for label, s in items if C.is_yield(s)]
     bp = bool(yields) and len(yields) == len(items)          # a board of yields ranks changes in basis points
     basis, divs = C.returns_basis([s for _, s in items if not C.is_yield(s)]), getattr(hist, "divs", {})
@@ -607,7 +622,7 @@ def watchlist(symbols=None, list=None, **_):  # noqa: A002
     syms = C._syms(STARTER_WATCHLIST if symbols is None and not list else symbols, 80)
     if not syms:
         raise C.CompositeError("This watchlist is empty. Press Edit on the card to add symbols.")
-    hist = C.history(syms, dt.date.today() - dt.timedelta(days=410))
+    hist = C.moves(syms, dt.date.today() - dt.timedelta(days=410))
     meta = C._meta(syms)
     basis, divs = C.returns_basis(syms), getattr(hist, "divs", {})
     prev_closes = getattr(hist, "prev_close", {})
@@ -615,7 +630,8 @@ def watchlist(symbols=None, list=None, **_):  # noqa: A002
     for s in syms:
         m = meta.get(s) or {}
         # an FX symbol is named as its pair (Yahoo's own name "USD/JPY", or derived): the row then shows the pair as quoted
-        row = C._quote_row(C.fx_pair_label(s) or m.get("name") or BOARD_LABELS.get(s) or s, s, hist.get(s) or [], divs.get(s) if basis == "total" else None, prev_closes.get(s))
+        row = C._quote_row(C.fx_pair_label(s) or (BOARD_LABELS.get(s) if s.endswith("=F") else None) or m.get("name") or BOARD_LABELS.get(s) or s, s, hist.get(s) or [], divs.get(s) if basis == "total" else None, prev_closes.get(s))
+        _name_month(row, hist)
         row["currency"] = m.get("currency")
         rows.append(row)
     return _quote_output(rows, syms, basis, unknown=C.no_day_change(hist, syms))

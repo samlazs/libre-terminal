@@ -2,6 +2,7 @@
 
 import datetime as dt
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from _common import check, done
 
@@ -9,6 +10,7 @@ import composite as C
 import news
 import news_story as S
 import news_themes as T
+from composite.markets import contracts
 
 UTC = dt.timezone.utc
 NOW = dt.datetime(2026, 12, 23, 18, 0, tzinfo=UTC)
@@ -86,14 +88,18 @@ with patch.object(news, "collect", return_value=([], set())):
     out = C.dispatch("news", {"mode": "themes"})
 check(out["results"] == [] and "No market news" in out["empty"], "nothing found is said")
 
-# ---- moves: percent, basis points for a yield; a settled future has no previous settlement here, so no move
+# ---- moves: percent, basis points for a yield; a future counts from the settlement of its own contract (test_contracts.py)
 T0 = int(dt.datetime.now(UTC).timestamp())
 
 
 def quote(url, **_):
+    if "/spark?" in url:
+        asked.append(url)
+        front = [m for m in unquote(url.split("symbols=")[1].split("&")[0]).split(",")][:3]          # GC=F stands at the second month
+        return {s: {"timestamp": [T0 - 4 * 86400, T0], "close": c} for s, c in zip(front, ([3500.0, 3600.0], [3500.0, 3580.0], [3564.0, 3600.0]), strict=True)}
     sym = url.split("/chart/")[1].split("?")[0]
     asked.append(url)
-    price, prev, at, bar = {"AAPL": (103.0, 100.0, T0, T0), "%5ETNX": (5.024, 5.01, T0, T0), "GC%3DF": (3619.1, 3619.1, T0, T0 - 50000), "NATH": (90.0, 90.0, T0 - 60 * 86400, T0 - 60 * 86400)}.get(sym) or (None, None, 0, 0)
+    price, prev, at, bar = {"AAPL": (103.0, 100.0, T0, T0), "%5ETNX": (5.024, 5.01, T0, T0), "NATH": (90.0, 90.0, T0 - 60 * 86400, T0 - 60 * 86400)}.get(sym) or (None, None, 0, 0)
     return {"chart": {"result": [{"meta": {"regularMarketPrice": price, "chartPreviousClose": prev, "regularMarketTime": at, "gmtoffset": -18000}, "timestamp": [bar]}]}}
 
 
@@ -101,8 +107,8 @@ asked, DAY = [], dt.datetime.fromtimestamp(T0 - 18000, UTC).date().isoformat()
 C._cache.clear()
 with patch.object(C, "fetch", side_effect=quote), patch.object(C, "history", side_effect=AssertionError("the data service logs and stores the symbols it is asked for")):
     out = T.moves("AAPL,^TNX,ZZZZ,GC=F,NATH")["results"]
-check([(m["symbol"], round(m["chg_pct"] or 0, 4), m["chg_bp"], m["as_of"]) for m in out] == [("AAPL", 0.03, None, DAY), ("^TNX", 0, 1.4, DAY)], f"moves, none for a listing last priced two months ago: {out}")
-check(len(asked) == 5 and not any("," in u or "%2C" in u for u in asked), "a private list is never one request: each symbol is asked alone")
+check([(m["symbol"], round(m["chg_pct"] or 0, 4), m["chg_bp"], m["as_of"]) for m in out] == [("AAPL", 0.03, None, DAY), ("^TNX", 0, 1.4, DAY), ("GC=F", 0.0101, None, contracts.session_day(T0))], f"moves, none for a listing last priced two months ago: {out}")
+check(len(asked) == 5 and all("/spark?symbols=GC%3DF%2CGC" in u for u in asked if "," in u or "%2C" in u) and not any(s in u for u in asked if "spark" in u for s in ("AAPL", "TNX", "ZZZZ", "NATH")), "a private list is never one request: each symbol is asked alone")
 check(not news.QUOTE_PAGE.search("SEC warns on contingent income notes after fraud") and not news.QUOTE_PAGE.search("Barrier Notes Marked Down")
       and news.QUOTE_PAGE.search("Royal Bank of Canada Capped Point to Point Buffer Note ACDIFXX (ACDIFXX)"), "a structured note's page is no news; a story about such notes is")
 check("moves" not in C.ROUTES, "a private list's moves are asked by POST only: no address carries the symbols")
