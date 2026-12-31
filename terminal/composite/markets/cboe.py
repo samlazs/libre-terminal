@@ -34,7 +34,7 @@ def _read(name):
         try:
             day = dt.datetime.strptime(str(r.get("DATE") or "").strip(), "%m/%d/%Y").date().isoformat()
         except ValueError:
-            continue
+            continue  # lt-allow: a line of the file without a day is no price
         bar = [C.num(r.get(k)) for k in ("OPEN", "HIGH", "LOW", "CLOSE")]
         if bar[3] and bar[3] > 0:
             rows.append([day, *bar])

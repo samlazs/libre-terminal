@@ -26,7 +26,7 @@ def _day(v):
     try:
         return dt.date.fromisoformat(str(v or "")[:10]).isoformat()
     except ValueError:
-        return None
+        return None  # lt-allow: a text that is no date, so there is no day to show
 
 
 def _amount(v, ccy):
