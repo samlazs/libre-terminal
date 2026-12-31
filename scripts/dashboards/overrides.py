@@ -343,8 +343,9 @@ KEY_SIGNUP = {"fred": "https://fredaccount.stlouisfed.org/apikeys", "bls": "http
 # work keyless. These still need the key (search, release tables, GeoFRED maps are not in the public download).
 FRED_KEY_ONLY = {"economy/fred_search", "economy/fred_release_table", "economy/fred_regional", "economy/pce", "economy/survey/nonfarm_payrolls",
                  "fixedincome/corporate/hqm", "fixedincome/government/tips_yields"}
-# ... and for these, a keyless build shows the same series as a curated chart (composite.MACRO_SETS) instead.
-FRED_KEYLESS_SUB = {"fixedincome/government/tips_yields": "real_yields", "fixedincome/corporate/hqm": "hqm_yields", "economy/pce": "pce_report"}
+# A keyless build fills these slots with curated charts (composite.MACRO_SETS).
+# US rates already shows real yields. Pair them with breakevens when the TIPS table needs a key.
+FRED_KEYLESS_SUB = {"fixedincome/government/tips_yields": "breakevens", "fixedincome/corporate/hqm": "hqm_yields", "economy/pce": "pce_report"}
 
 # The dashboard whose last tab, "Data status", holds everything broken upstream.
 STATUS_DASH = "explorers"

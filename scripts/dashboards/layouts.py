@@ -189,7 +189,7 @@ DASHBOARDS = [
                                      W("equity/estimates/price_target", h=14, title="Latest analyst actions", **ANALYST_ACTIONS)])],
           rows=[[X("comps", 40, 18, title="Comparable companies")]]),
         # the peers' multiples and their risk together, then the three record cards (metrics, quote, profile) side by side
-        T("Price & Peers", rows=[[X("chart", 40, 24, compare="^GSPC", view="pct", period="1Y")],
+        T("Price & Peers", cols=1, rows=[[X("chart", 40, 24, compare="^GSPC", view="pct", period="1Y")],
                                  [X("comps", 40, 18)], [W("x:risk_stats", 40, 13, wid="x_peer_risk")],
                                  [W("equity/fundamental/metrics", 14, 16), W("equity/price/quote", 13, 16), W("equity/profile", 13, 16, title="Company profile")],
                                  [W("equity/price/historical", 20, 20), W("yfinance/asset_info/view", 20, 20)]],
