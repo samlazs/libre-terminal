@@ -1082,6 +1082,8 @@ button.ai-figure::after { position: absolute; content: ""; inset: -.3em 0; }
 .ai-md .ai-figure:is(:hover, :focus-visible) { color: var(--accent); background: var(--wash); }
 .ai-proof-summary, .ai-proof-links { display: flex; align-items: center; flex-wrap: wrap; font-size: var(--t-sm); color: var(--text-2); }
 .ai-proof-summary button { padding: 0 .4em; font-size: inherit; }
+:root:not([data-style]) .ai-proof-summary button { background: none; color: var(--text-2); min-height: 24px; border: none; cursor: pointer; }
+:root:not([data-style]) .ai-proof-summary button:hover { background: var(--surface-3); }
 .ai-proof-summary button:is(.conflict, .missing), .ai-proof-head :is(.conflict, .missing) { color: var(--warn); }
 .modal.ai-evidence, .modal.ai-share { width: min(38rem, 94vw); line-height: 1.5; }
 .modal-bg.ai-beside { justify-content: flex-end; padding-right: min(calc(var(--chat-edge) + 1em), max(0px, 100vw - 40rem)); background: color-mix(in srgb, var(--scrim) 34%, transparent); }

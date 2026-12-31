@@ -79,7 +79,7 @@
   function flag(str, uv) {
     var s = document.createElement("span");
     s.className = "ai-unverified";
-    s.title = "Not traced to any tool answer in this turn";
+    s.title = "Flag from an earlier check. No source row saved.";
     s.appendChild(txt(str, uv));
     return s;
   }
@@ -356,7 +356,7 @@
       inline(para, line, at, uv, allowedUrls);
     }
     if (uv.count > 0) {
-      root.insertBefore(el("div", { class: "ai-verify-note", title: "These numbers were not found in any tool answer of this turn: check them before relying on them" },
+      root.insertBefore(el("div", { class: "ai-verify-note", title: "Old flags are based on text alone" },
         uv.count + " old figure flag" + (uv.count === 1 ? "" : "s") + " · No row evidence saved."), root.firstChild);
     }
     return root;
@@ -654,6 +654,7 @@
   function deleteDesk(key) {
     if (!key || isBusy(key)) return Promise.resolve(false);
     function drop() {
+      reviews.delete(key);
       delete A.chats[key]; delete A.wsCache[key]; delete A.unread[key]; delete A.drafts[key]; delete A.unsent[key];
       A.list = A.list.filter(function (w) { return w.id !== key; });
       var si = A.settled.indexOf(key);
@@ -924,7 +925,7 @@
     }
     function refresh() {
       var token = ++seq;
-      submit.disabled = true;
+      submit.disabled = true; // lt-allow: the previous preview no longer describes the selected fields
       details.textContent = "Updating preview…";
       preview(screen.checked, !history.checked).then(function (j) {
         if (token === seq) fill(j);
@@ -950,7 +951,7 @@
   function joinedTarget(dest) {
     return [dest.provider.replace(":", " · "), dest.model || "Default model", dest.endpoint].filter(Boolean).join(" · ");
   }
-  function send(text, withCtx, keyArg, force, onSent) {
+  function send(text, withCtx, keyArg, force, onSent, stillCurrent) {
     text = String(text || "").trim();
     if ((!text && !force) || reviewing) return;
     var key = keyArg || ensureKey();
@@ -971,7 +972,7 @@
     }
     function scope(j) { return JSON.stringify([j.destination, j.evidence]); }
     function valid() {
-      return key === activeKey() && !A.turns[key] && JSON.stringify(context().obj) === snapshot;
+      return key === activeKey() && !A.turns[key] && (!stillCurrent || stillCurrent()) && JSON.stringify(context().obj) === snapshot;
     }
     function accept(j, include, skip) {
       reviewing = false;
@@ -1322,9 +1323,9 @@
       var original = input.value;
       send(original, withCtx, null, force === true, function () {
         if (input.value === original) { input.value = ""; input.style.height = ""; keep(); }
-      });
+      }, function () { return input.isConnected && input.value === original; });
     }
-    var shareBtn = el("button", { type: "button", class: "ai-review", onclick: function () { doSend(true); } }, "Review sharing");
+    var shareBtn = el("button", { type: "button", class: "btn ai-review", onclick: function () { doSend(true); } }, "Review sharing");
     var hooks = {
       onRetry: function (m) {
         var msgs = msgsFor(activeKey()), i = msgs.indexOf(m);

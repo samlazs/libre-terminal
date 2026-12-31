@@ -10,6 +10,7 @@
     sign: "The signs differ.", scale: "The scales differ.", scope: "The reporting scope differs.",
     period: "The periods differ.", entity: "The companies differ.", metric: "The items differ.",
     currency: "The currencies differ.", unit: "The units differ.", absent: "No matching figure in the data shown to the AI.",
+    excerpt: "The figure appears in text without a supporting data row.",
     ambiguous: "The data does not identify one clear match.", typed: "A typed value has no source row.",
     formula: "The calculation could not be traced to its inputs.", context: "The wording is ambiguous.",
     identity: "The row lacks enough detail to identify a match.", transformation: "The conversion could not be traced."
@@ -35,7 +36,7 @@
       ["As of", joined([c.as_of, ctx.as_of, c.stale && "Stale"])]);
     if (ctx.reported_currency || ctx.presentation_currency) rows.push(["Currency", joined([
       ctx.reported_currency && "Reported in " + ctx.reported_currency, ctx.presentation_currency && "Shown in " + ctx.presentation_currency])]);
-    if (c.dataset != null && Number.isInteger(c.row)) rows.push(["Row", joined([c.dataset, "Row " + (c.row + 1), c.field])]);
+    if (c.dataset != null && Number.isInteger(c.row)) rows.push(["Row", joined([c.dataset, String(c.row + 1), c.field])]);
     return rows;
   }
   function sources(c, safe) {
@@ -91,7 +92,7 @@
       body.scrollTop = 0;
     }
     function button(label, by) {
-      return el("button", { type: "button", disabled: figures.length < 2, onclick: function () { move(by); } }, label);
+      return el("button", { type: "button", class: "btn", disabled: figures.length < 2, onclick: function () { move(by); } }, label);
     }
     var box = el("div", { class: "modal ai-evidence" }, [
       T.modalTitle("Figure evidence", function () { modal.close(); }, [button("Previous", -1), count, button("Next", 1)]), body,
@@ -110,9 +111,12 @@
     }
   }
   T.aiEvidence = function (text, rows, safe, copy) {
+    var last = 0;
     var figures = rows.filter(function (f) {
-      return f && Object.hasOwn(states, f.state) && f.raw && Number.isInteger(f.start) && f.start >= 0 &&
-        Number.isInteger(f.end) && text.slice(f.start, f.end) === f.raw;
+      if (!f || !Object.hasOwn(states, f.state) || !f.raw || !Number.isInteger(f.start) || f.start < last ||
+          !Number.isInteger(f.end) || f.end > text.length || text.slice(f.start, f.end) !== f.raw) return false;
+      last = f.end;
+      return true;
     });
     function show(i) { open(figures, i, safe, copy); }
     function mark(i, str) {
@@ -130,8 +134,16 @@
     if (figures.length !== rows.length) summary.appendChild(el("span", null, "Some figure evidence is unavailable."));
     return { ranges: figures.map(function (f, i) { return [f.start, f.end, i]; }), mark: mark, raws: [],
       summary: summary.childElementCount ? summary : null,
-      cited: function () { return figures.length ? text + "\n\nFigure evidence\n" + figures.map(function (f, i) {
-        return (i + 1) + ". " + citation(f, safe);
-      }).join("\n") : text; } };
+      cited: function () {
+        var end = 0, parts = [], notes = [];
+        figures.forEach(function (f, i) {
+          var ref = "[" + (i + 1) + "]";
+          parts.push(text.slice(end, f.end), ref);
+          end = f.end;
+          notes.push(ref + " " + citation(f, safe));
+        });
+        parts.push(text.slice(end));
+        return parts.join("") + (notes.length ? "\n\nFigure evidence\n" + notes.join("\n") : "");
+      } };
   };
 })(window.T);

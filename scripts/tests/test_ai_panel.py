@@ -117,6 +117,16 @@ try:
     js("Object.defineProperty(navigator,'clipboard',{value:{writeText:async s=>window.copied=s}}); 1")
     click(".ai-msg.bot:last-child .ai-copy-btn")
     check(filing in js("copied") and "gross / sales * 100" in js("copied") and "SHOP.TO" in js("copied"), "cited copy")
+    check("$12.5B[7]" in js("copied") and "$12.5B[11]" in js("copied") and "[11] $12.5B" in js("copied"), "same amount, different references")
+    check(js("""(() => {
+        const box=T.ai._test.messageNode({role:'assistant', final:{text:'A partial response.', stopped:'refusal', denied:['tool']}});
+        return box.textContent.includes('rephrasing') && box.textContent.includes('already shown');
+    })()"""), "refusal and stopped reply have next steps")
+    check(js("""(() => {
+        const md=T.ai.renderMarkdownSafe('100 100', {figures:[
+          {raw:'100',state:'Conflict',start:4,end:7}, {raw:'999',state:'Calculated',start:0,end:3}]});
+        return md.querySelectorAll('.ai-figure').length===1 && md.firstChild.firstChild.textContent==='100 ';
+    })()"""), "never guess an offset from the displayed amount")
     page.size(2560, 1440)
     js("document.documentElement.dataset.style='pro'")
     click(".ai-ctx-pill")

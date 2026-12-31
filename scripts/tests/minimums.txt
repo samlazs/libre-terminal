@@ -17,7 +17,7 @@ test_ai_dispatch 29 29 29
 test_ai_engine 354 354 354
 test_ai_eval 171 171 171
 test_ai_evidence 75 75 75
-test_ai_panel 40 40 40 browser
+test_ai_panel 43 43 43 browser
 test_ai_security 250 250 250
 test_ai_tools 226 200 200
 test_ai_workspaces_data 43 43 43
