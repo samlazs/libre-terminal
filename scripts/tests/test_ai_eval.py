@@ -246,7 +246,7 @@ case("non-figures ignored", r["checked"] == 0, r)
 ctx2 = tools.TurnContext("t-neg", WS["id"], port)
 ctx2.record("x1", "query_view", {}, {"results": [{"chg_pct": -3.2}], "sources": []}, False)
 r = verify.verify_numbers("The index fell 3.2% (-3.2% on the day).", ctx2.payloads())
-case("signed changes traced", len(r["unverified"]) == 2 and all(x["state"] == "Unclear" and x["candidates"][0]["value"] == -3.2 for x in r["figures"]), r)
+case("signed changes traced", len(r["unverified"]) == 2 and all(x["state"] == "Uncited" and x["candidates"][0]["value"] == -3.2 for x in r["figures"]), r)
 
 # 19 calc precision and no-answer cases
 case("calc removes float noise", tools.calc("0.1 + 0.2")["result"] == 0.3)

@@ -170,7 +170,7 @@ check([u["raw"] for u in verify.verify_numbers(text, ctx.payloads())["unverified
 _, a, err, _ = run(ctx, "data_read", dataset="t1", **{"from": days[700], "to": days[700]})
 check(not err and a["results"][0]["^GSPC close"] == 3700.0, "the row read by its date")
 hit = verify.verify_numbers(text, ctx.payloads())["figures"][0]
-check(hit["raw"] == "3,700.0" and hit["state"] == "Unclear" and hit["candidates"][0]["value"] == 3700.0
+check(hit["raw"] == "3,700.0" and hit["state"] == "Uncited" and hit["candidates"][0]["value"] == 3700.0
       and hit["candidates"][0]["dataset"] == "t1", "shown figure traced to its original row, date not named in claim")
 
 # ---- 5. context meter: above the soft cap auto is a summary only and pages hold at most 50 rows

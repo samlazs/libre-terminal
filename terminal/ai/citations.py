@@ -1,11 +1,12 @@
-"""Check a closed statement about an already addressed cell. Never select a row by its amount."""
+"""Locate explicit contradictions around an already addressed cell. Never select a row by its amount."""
 from __future__ import annotations
 
 import re
 
 ADDRESS = re.compile(r"\[(t\d+:[1-9]\d{0,6}:[A-Za-z_][\w.]{0,95})\]")
-_SEP = re.compile(r"[;\n]|(?<!\d\.)(?<=\.)[ \t]+")
-_NAMES = {"AAPL": "Apple", "INTC": "Intel", "JPM": "JPMorgan", "AMZN": "Amazon", "MSFT": "Microsoft"}
+_SEP = re.compile(r"[;\n]|(?<=\.)[ \t]+")
+_NAMES = {"AAPL": "Apple", "INTC": "Intel", "JPM": "JPMorgan", "AMZN": "Amazon", "MSFT": "Microsoft",
+          "NVDA": "Nvidia", "TSLA": "Tesla", "RY.TO": "Royal Bank of Canada", "TD.TO": "Toronto-Dominion"}
 
 
 def unpack(text):
@@ -17,166 +18,128 @@ def unpack(text):
     return ADDRESS.sub("", text), refs
 
 
-def bind(text, items, refs, addressed):
-    """Keep source text offsets independent of the model's markup."""
+def bind(text, items, refs):
+    """A phrase may contradict the cell. It never supplies a missing address or dimension."""
     i = start = 0
-    heading = False
-    one_subject = len({f["entity"] for f in addressed.values() if f and not f.get("issue")}) == 1
-    table = re.fullmatch(r"\| Period \| (\w+) \|\n\|---\|---\|\n((?:\| FY\d{4} \| [^|\n]+ \|\n?)+)", text)
-    if table:
-        start = table.start(2)
-    for sep in _SEP.finditer(text + "\n", start):
+    heading = ""
+    for sep in _SEP.finditer(text + "\n"):
         stop = sep.start()
         first = i
         while i < len(items) and items[i]["start"] < stop:
             i += 1
-        chunk = text[start:stop].strip()
-        if first == i and re.search(r"\w", chunk):
-            heading = True
-        pair = items[first:i]
-        if len(pair) == 2 and not heading:
-            _comparison(text, start, stop, pair, refs, addressed)
-        for item in pair:
+        if first == i:
+            line = text[start:stop].strip(" *#:").casefold()
+            heading = line if re.fullmatch(r"\d+-(?:month|year)|reported results", line) else ""
+        # Share neither dates nor subjects across adjacent figures. Split at the
+        # conjunction, leaving e.g. "in FY2023 to ... in FY2024" on the correct sides.
+        for j in range(first, i):
+            item = items[j]
             a, b = item["start"], item["end"]
             item["ref"] = refs.get(b)
             item["negative"] = item["sign"] in ("-", "−")
-            if not item["ref"] or heading or i != first + 1:
-                continue
-            before, after = text[start:a], text[b:stop]
-            if "@" in before + after:
-                continue
+            end = stop
+            if j + 1 < i:
+                gap = text[b:items[j+1]["start"]]
+                split = re.search(r"(?i)[,|]|\b(?:and|but|to|from|versus|vs|on|of)\b", gap)
+                end = b + (split.start() if split else 0)
+            before, after = text[start:a], text[b:end]
+            start = end
             if before.endswith("(") and after.startswith(")"):
                 item["negative"] = True
-                before, after = before[:-1], after[1:]
-            phrase = (before + " @ " + after).strip()
-            if table:
-                phrase = table[1] + " in " + phrase.strip(" |").replace("|", "")
-            phrase = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", phrase).replace("**", "")
-            item["one_subject"] = one_subject
-            source_date = re.search(r"\(SEC, (\d{4}-\d\d-\d\d)\)\.?$", phrase)
-            if source_date and source_date[1] != (addressed.get(item["ref"]) or {}).get("date"):
-                continue
-            phrase = re.sub(r"(?:\s*\(SEC(?:, \d{4}-\d\d-\d\d)?\)|, source: SEC)\.?$", "", phrase)
-            item["phrase"] = " ".join(phrase.strip(" .|").replace("_", " ").replace("’", "'").split()).casefold()
+            item["phrase"] = (heading + " " + before + " @ " + after).replace("**", "").replace("_", " ")
+        if first != i:
+            heading = ""
         start = sep.end()
 
 
-def _comparison(text, start, stop, pair, refs, addressed):
-    """Validate both endpoints, including direction. No inheritance between sentences."""
-    left, right = pair
-    a, b = [addressed.get(refs.get(item["end"])) for item in pair]
-    if not a or not b or any(f.get("issue") or f["view"] != "financials" for f in (a, b)):
-        return
-    if any(a[k] != b[k] for k in ("entity", "unit", "scale", "scope", "basis")):
-        return
-    words = (text[start:left["start"]] + "@" + text[left["end"]:right["start"]] + "@" + text[right["end"]:stop])
-    if a["field"] != b["field"]:
-        names = (a["entity"], _NAMES.get(a["entity"]))
-        if (a["field"] == "net_income" and b["field"] == "revenue" and a["period"] == b["period"]
-                and a["date"] == b["date"] and not a["scope"] and a["value"] > 0
-                and any(words.strip(" .") == f"{name} earned @ in {a['period']} on revenue of @" for name in names if name)):
-            for item, cell in zip(pair, (a, b)):
-                item["phrase"] = f"{cell['entity']} {cell['period']} {cell['label'].replace('_', ' ')} @".casefold()
-        return
-    change = "rose" if a["value"] < b["value"] else "fell" if a["value"] > b["value"] else None
-    stem = f"{a['entity']} {a['label'].replace('_', ' ')}"
-    if change and words.strip(" .") == f"{stem} {change} from @ in {a['period']} to @ in {b['period']}":
-        for item, cell in zip(pair, (a, b)):
-            item["phrase"] = f"{stem} in {cell['period']} @".casefold()
+def _period_conflict(words, f):
+    period = f["period"]
+    dates = re.findall(r"\b\d{4}-\d\d-\d\d\b", words)
+    if any(d not in (f["date"], f["dimensions"].get("maturity")) for d in dates):
+        return True
+    if f["view"] == "yield_curve_table":
+        for n, span in re.findall(r"\b(\d+)[ -]?(year|month|y|m)s?\b", words):
+            if n + span[0].upper() != f["dimensions"]["maturity"]:
+                return True
+    year = re.search(r"\d{4}", period)
+    if not year:
+        return False
+    years = re.findall(r"\bfy\s*(\d{4}|\d\d)\b|(?<![\d-])((?:19|20)\d\d)\b(?!-)", words)
+    if any(not year[0].endswith(a or b) for a, b in years):
+        return True
+    if f["date_kind"] not in ("Period end", "Fiscal year"):
+        return False
+    quarter = re.search(r"\bq([1-4])\b", words)
+    if quarter:
+        return not period.startswith(quarter[0].upper())
+    if re.search(r"\b(?:quarter(?:ly)?|qtr)\b", words):
+        return period.startswith("FY")
+    if re.search(r"\b(?:ltm|ttm|last 12 months)\b", words):
+        return not period.startswith("LTM")
+    return bool(re.search(r"\b(?:annual|full year|fy\s*\d+|fiscal year)\b", words) and not period.startswith("FY"))
 
 
-def _literal(s):
-    return re.escape(str(s or "").replace("_", " ").casefold())
-
-
-def _period(f):
-    p = f["period"]
-    if re.fullmatch(r"FY\d{4}", p):
-        return rf"(?:fy ?{p[2:]}|{p[2:]}|fy{p[4:]})"
-    return _literal(p)
+_METRICS = {
+    "revenue": r"revenue|sales", "operating_income": r"operating (?:income|profit|loss)",
+    "net_income": r"net (?:income|profit|loss)", "gross_profit": "gross profit",
+    "capex": r"capex|capital (?:expenditures?|spending)", "free_cash_flow": r"free cash flow|fcf",
+    "operating_cash_flow": "operating cash flow|cash from operations", "gross_margin": "gross margin",
+    "diluted_eps": "diluted eps|per diluted share", "basic_eps": "basic eps|per basic share",
+}
+_COUNTRIES = {"japan": "japan", "canada": "canada", "us": "us", "united states": "us", "germany": "german",
+              "german": "german", "uk": "uk", "euro area": "euro area", "france": "france", "china": "china"}
 
 
 def identity(item, f):
-    """Generate admissible readings from the cell, including mandatory row qualifiers."""
-    phrase = item.get("phrase")
-    if not phrase or item["invalid"]:
-        return "context"
-    dims, view = f["dimensions"], f["view"]
-    names = [f["entity"], _NAMES.get(f["entity"]), f["context"].get("name") if view == "financials" else None]
-    entity = "(?:" + "|".join(_literal(n) for n in names if n) + ")(?:'s)?"
-    period, metric = _period(f), _literal(f["label"])
-    if f["label"] == "revenue":
-        metric = "(?:total )?revenue"
-    if f["label"] == "pe":
-        metric = "p/?e"
+    raw = item["phrase"]
+    words = raw.casefold()
+    view, dims, entity = f["view"], f["dimensions"], f["entity"]
+    if _period_conflict(words, f):
+        return "period"
+    if re.search(r"@\s*(?:%|/sh\b|per share\b)", words) and not f["unit"].endswith("/share"):
+        return "unit"
+    if view in ("policy_rates", "yield_curve_table"):
+        country = {"Bundesbank": "german", "US Treasury (par)": "us"}.get(entity, entity.casefold())
+        if country in _COUNTRIES and any(v != _COUNTRIES[country] and re.search(rf"\b{k}\b", words) for k, v in _COUNTRIES.items()):
+            return "entity"
+    if view in ("financials", "segments", "consensus", "ratios", "holders_13f", "capital_alloc", "sec_ftd"):
+        for ticker, name in _NAMES.items():
+            if ticker != entity and (re.search(rf"\b{re.escape(ticker)}\b", raw) or re.search(rf"\b{re.escape(name.casefold())}\b", words)):
+                return "entity"
+        for symbol in re.findall(r"\b[A-Z]{2,5}(?:\.[A-Z]{1,3})?\b(?=['’]s|\s+(?:FY\d|revenue|net |reported|sales|roe|EPS))", raw):
+            if symbol != entity and symbol not in ("FY", "EPS", "GAAP", "SEC", "AWS", "USD", "CAD", "EUR", "LTM"):
+                return "entity"
     if view == "segments":
-        entity += " " + _literal(dims["segment"])
-    elif view == "holders_13f":
-        metric = "13f " + {"holders": "holders", "shares_mn": "shares", "value_bn": "value"}[f["field"]]
-    elif view == "insider_trades":
-        who = _literal(dims["insider"])
+        segment = str(dims["segment"])
+        short = "".join(w[0] for w in segment.split())
+        if segment.casefold() not in words and not (len(short) >= 2 and re.search(rf"\b{re.escape(short)}\b", raw)):
+            if entity in raw or re.search(r"\b(?:total|consolidated|company|overall|segment)\b", words):
+                return "scope"
+    if view == "financials" and re.search(r"\b(?:segment|division|subsidiary|projected|forecast|estimates?|analysts expect)\b", words):
+        return "scope"
+    if view == "consensus" and re.search(r"\b(?:reported|actual)\b", words):
+        return "scope"
+    if f["scope"] and (("attributable to" in words and f["scope"] != "attributable") or
+                       ("including noncontrolling interests" in words and f["scope"] != "consolidated")):
+        return "scope"
+    if view == "insider_trades":
         sale = dims["kind"].startswith("Sale")
-        if not sale and not dims["kind"].startswith("Purchase"):
-            return "identity"
-        verb = "sold" if sale else "bought"
-        reading = {"price": rf"{entity} at @", "shares": rf"@ of {entity}", "value_usd": rf"@ of {entity}"}[f["field"]]
-        if not re.fullmatch(rf"{who} {verb} {reading} on {period}", phrase):
-            return "context"
-        item["negative"] |= sale and f["field"] != "price"
-        return ""
-    elif view == "debt_maturity_wall":
-        match = re.fullmatch(r"Year \d+ \((FY\d{4})\)", f["date"])
-        if match:
-            period = _literal(match[1])
-        metric = "principal due"
-    elif view == "yield_curve_table":
-        tenor = _literal(dims["maturity"])
-        expanded = re.sub(r"(\d+)([my])$", lambda m: m[1] + ("-month" if m[2] == "m" else "-year"), tenor)
-        source = "us treasury" if f["entity"] == "US Treasury (par)" else entity
-        entity = rf"(?:the )?(?:{tenor}|{expanded}) {source}"
-    elif view == "etf_overlap":
-        name = _literal(dims["name"])
-        return "" if re.fullmatch(rf"{name} had a @ weight in {entity} on {period}", phrase) else "context"
-    elif view == "consensus":
-        span = "quarter" if dims["period"].startswith("Q ") else "year" if dims["period"].startswith("Y ") else None
-        if span and re.fullmatch(rf"analysts expect {entity} {metric} of @ for the {span} ending {period}", phrase):
-            return ""
-        return "identity"
-    elif view == "policy_rates":
-        entity, metric = "(?:the )?" + entity, "policy rate"
-    elif view == "sec_ftd":
-        metric = "failures to deliver" + {"shares": "", "price_usd": " price", "notional_usd": " notional"}[f["field"]]
-    elif view == "cds_indices":
-        entity += " maturing " + _literal(dims["maturity"])
-        metric = "(?:level )?"
-        return "" if re.fullmatch(rf"{entity} {metric}(?:was at )?@ on {period}", phrase) else "context"
-    if f["scope"]:
-        if f["scope"] not in ("attributable", "consolidated"):
-            return "identity"
-        if "attributable to" in phrase and f["scope"] != "attributable":
-            return "scope"
-        if "including noncontrolling interests" in phrase and f["scope"] != "consolidated":
-            return "scope"
-        metric = "net (?:income|loss) " + (f"attributable to {entity}" if f["scope"] == "attributable"
-                                           else "including noncontrolling interests")
-        item["negative"] |= "net loss " in phrase
-    if f["label"] == "eps":
-        return "identity"
-    if f["label"] in ("basic_eps", "diluted_eps") and ("basic eps" if f["basis"] == "diluted" else "diluted eps") in phrase:
+        if re.search(r"\bbought\b" if sale else r"\bsold\b", words):
+            return "sign"
+        item["negative"] |= sale and f["field"] != "price" and "sold" in words
+    if view == "sec_ftd" and "shares outstanding" in words:
         return "metric"
+    if view in ("financials", "segments", "consensus", "capital_alloc", "calc"):
+        label = str(f["label"]).casefold().replace(" ", "_")
+        label = {"netincomeloss": "net_income", "profitloss": "net_income", "fcf": "free_cash_flow"}.get(label, label)
+        if label in _METRICS:
+            metrics = {k for k, pattern in _METRICS.items() if re.search(rf"\b(?:{pattern})\b", words)}
+            if metrics and label not in metrics:
+                return "metric"
+        if label == "capex" and f.get("sign") and re.search(r"\b(?:spent|spending|expenditures?|outflow)\b", words):
+            item["negative"] = True
+        if re.search(r"\b(?:net|operating) loss\b", words):
+            item["negative"] = True
     if item["negative"] and item["sign"] == "+":
         return "sign"
-    link = r"(?:= |: |was |is |came to |of |stood at |totaled |at )?(?:about )?@"
-    # Every accepted form consumes the entire clause. No discarded words, including negations.
-    forms = [
-        rf"{entity} {period} {metric}:? {link}",
-        rf"(?:in |for ){period},? {entity} (?:reported )?{metric} {link}",
-        rf"{entity} (?:reported )?{metric} (?:in |on |for )?{period} {link}",
-        rf"{entity} (?:reported )?{metric} {link} (?:in|on|for) {period}",
-        rf"{entity} had @ {metric} on {period}",
-    ]
-    if view == "financials" and item.get("one_subject"):
-        forms.append(rf"{metric} (?:in|for) {period} {link}")
-    if any(re.fullmatch(form, phrase) for form in forms):
-        return ""
-    return "identity"
+    return ""

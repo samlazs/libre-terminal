@@ -1481,8 +1481,8 @@ _, buf = read_stream({"workspace_id": rid, "message": "AAPL revenue trend"})
 evs = sse_events(buf)
 fin = dict(evs).get("final") or {}
 check(fin.get("text", "").startswith("AAPL FY2024 revenue was $391.0bn"), f"HTTP turn final text ({[e for e, _ in evs]})")
-check([u["raw"] for u in fin["verification"]["verified"]] == ["$391.0bn", "$383.3bn"] and [u["raw"] for u in fin["verification"]["unverified"]] == ["99.9%"],
-      "scaled figures verified against the USD-millions rows, the invented margin flagged")
+check(not fin["verification"]["verified"] and [u["raw"] for u in fin["verification"]["figures"] if u["state"] == "Named"] == ["$391.0bn", "$383.3bn"] and [u["raw"] for u in fin["verification"]["unverified"]] == ["99.9%"],
+      "scaled figures traced against the USD-millions rows, the invented margin flagged")
 check(any(e == "workspace" for e, _ in evs) and any(i["kind"] == "table" for i in fin["workspace"]["items"]), "workspace event and table item")
 check(calls[1]["messages"][-1]["content"].startswith("<<<UNTRUSTED_DATA tool=company_financials tool_call_id=t1>>>"), "fenced answer in the loop")
 log_text = service.log_path().read_text(encoding="utf-8")
@@ -1497,7 +1497,7 @@ check([(t["id"], t["name"], t["detail"], t["error"]) for t in fin["tools"]] == [
       f"final event lists the turn's tools ({fin.get('tools')})")
 last = workspaces.get(rid)["chat"][-1]
 check(last["role"] == "assistant" and [t["name"] for t in last["tools"]] == ["company_financials", "workspace_add_table"]
-      and last["sources"] == SEC_SRC and last["verification"] == {"checked": 3, "verified_n": 2, "unverified": ["99.9%"]}
+      and last["sources"] == SEC_SRC and last["verification"] == {"checked": 3, "verified_n": 0, "unverified": ["99.9%"]}
       and last["unverified"] == ["99.9%"] and isinstance(last["allowed_urls"], list), f"chat keeps tools, sources, verification ({last})")
 service.HTTP_TRANSPORT = None
 

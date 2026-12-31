@@ -137,11 +137,11 @@ _NUM_RE = re.compile(
     r"(?P<unit>%|[ \t]?(?i:percent|pct|bps?|billion|bln|bn|million|mln|mn|mm|thousand|trillion|tn|[x×bmkt])(?!\w))?"
     r"(?P<suffix>[ \t]+(?:GBp|GBP|EUR|USD|JPY|INR|IDR|BRL|shares|points|barrels|vessels|cuts|banks)\b)?")
 _LABELS = re.compile(r"(?i)\b(?:(?<!\.)\d+(?:st|nd|rd|th|[yds])|(?:Form|H\.R\.)\s*\d+|(?:public law|pub\. l\.)\s*\d+-\d+"
-                     r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d{4}|2s10s|13F(-HR)?)\b")
-_GOOD = ("Matched to source", "Calculated")
+                     r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d{4}|\d+[ -](?:months?|years?|days?|weeks?)|2s10s|13F(-HR)?)\b")
 
 
-def extract_numbers(text):
+
+def extract_numbers(text, refs=()):
     if not isinstance(text, str):
         return []
     masked = _LABELS.sub(lambda m: " " * len(m[0]), _mask(text))
@@ -152,7 +152,7 @@ def extract_numbers(text):
         unit = (m["unit"] or "").strip().lower()
         cur = m["cur"] or ""
         suffix = (m["suffix"] or "").strip()
-        if not (cur or suffix or unit or m["dec"] or "," in m["int"]) and (v <= 10 or 1900 <= v <= 2099):
+        if m.end() not in refs and not (cur or suffix or unit or m["dec"] or "," in m["int"]) and (v <= 10 or 1900 <= v <= 2099):
             continue
         if not unit and not cur and not suffix and masked[m.end():m.end()+1].isalpha():
             continue
@@ -197,7 +197,7 @@ def _compare(item, cell):
         return "sign"
     if kind and kind != unit and not (not unit and kind in ("index", "count", "ratio", "number", "fx")):
         if not unit:
-            return "identity"
+            return "unit"
         if {kind, unit} == {"%", "bp"}:
             return "scale"
         return "currency" if kind.isupper() and unit.isupper() else "unit"
@@ -210,20 +210,20 @@ def _check(item, addressed, index):
         # verification, and are omitted from saved and displayed answers.
         from itertools import islice
         examples = [c for c in islice(_nearby(index, item), 4) if _compare(item, c) is not None]
-        return "Unclear", ["uncited"], None, examples
+        return "Uncited", ["uncited"], None, examples
     cell = addressed.get(item["ref"])
     if not cell:
-        return "Not found", ["absent"], None, []
-    why = cell.get("issue") or citations.identity(item, cell)
-    if not why:
-        why = _compare(item, cell)
-        if why is None:
-            why = "amount"
-    if why in ("scope", "metric", "unit", "currency", "scale", "sign", "amount"):
-        return "Conflict", [why], cell, []
+        return "Unclear", ["absent"], None, []
+    if cell.get("issue"):
+        return "Unclear", [cell["issue"]], None, [cell]
+    mismatch = citations.identity(item, cell)
+    why = "unit" if item["invalid"] else _compare(item, cell)
+    if why is None:
+        why = "amount"
+    why = why or mismatch
     if why:
-        return "Unclear", [why], None, [cell]
-    return ("Calculated" if "expression" in cell else "Matched to source"), [], cell, []
+        return "Conflict", [why], cell, []
+    return ("Calculated" if "expression" in cell else "Named"), [], cell, []
 
 
 def _nearby(index, item):
@@ -251,7 +251,7 @@ def _excerpts(data):
 
 
 def verify_numbers(text, tool_results, *, diagnostic=True):
-    """Five states for new consumers. Old clients get only positive rows in the legacy positive list."""
+    """Only calculations can enter the legacy verified list. A citation identifies a cell."""
     text = text if isinstance(text, str) else ""
     text, refs = citations.unpack(text)
     ledger, cells, addressed = facts.Ledger(), {}, {}
@@ -266,8 +266,8 @@ def verify_numbers(text, tool_results, *, diagnostic=True):
                 addressed[ref] = cell if ref not in addressed else None
     index = [] if not diagnostic else sorted((abs(Decimal(str(c["value"]))) * Decimal(str(c["scale"])), k, c) for k, c in cells.items()
                    if diagnostic != "excerpt" or c.get("issue") == "excerpt")
-    items = extract_numbers(text)
-    citations.bind(text, items, refs, addressed)
+    items = extract_numbers(text, refs)
+    citations.bind(text, items, refs)
     figures, passed, flagged = [], [], []
     extra = last = 0
     for item in items:
@@ -279,7 +279,8 @@ def verify_numbers(text, tool_results, *, diagnostic=True):
         if candidates and (diagnostic or item["ref"]):
             row["candidates"] = candidates
         figures.append(row)
-        (passed if state in _GOOD else flagged).append({k: row[k] for k in ("raw", "start", "end", "value")})
+        if state != "Named":
+            (passed if state == "Calculated" else flagged).append({k: row[k] for k in ("raw", "start", "end", "value")})
     return {"text": text, "figures": figures, "verified": passed, "unverified": flagged, "checked": len(figures)}
 
 

@@ -64,12 +64,15 @@ def score(pairs):
             check(not bare["verified"], text)
             result = verify.verify_numbers(cite(text, col), source)
             if text == yes:
-                good += bool(result["verified"])
+                good += result["figures"][0]["state"] == "Named"
                 conflicts += any(x["state"] == "Conflict" for x in result["figures"])
-                if not result["verified"]:
+                if result["figures"][0]["state"] != "Named":
                     print("miss", text, [x["why"] for x in result["figures"]])
             else:
+                # An omitted qualifier need not contradict a cell. No prose earns a positive.
                 bad += bool(result["verified"])
+                if i not in (2, 8):
+                    check(result["figures"][0]["state"] == "Conflict", str(result["figures"][0]) + no)
                 check(not result["verified"], text)
     print("Right", good, "of", len(pairs), "wrong positives", bad, "false conflicts", conflicts)
     check(good >= len(pairs) * .9 and bad == conflicts == 0, "named cells in ordinary language")
@@ -117,7 +120,7 @@ for text in ORDINARY:
     check(result["text"] == text and result["checked"] > 0, "clean answer " + text)
     check(all(f["state"] != "Conflict" for f in result["figures"]), "no false alarm")
     check(not verify.verify_numbers(text, [statement])["verified"], "no implicit source")
-    supported += len(result["verified"])
+    supported += sum(f["state"] == "Named" for f in result["figures"])
     total += result["checked"]
     if result["unverified"]:
         print("abstained", text)
@@ -127,17 +130,17 @@ check(supported >= .9 * total, "ordinary presentation")
 for extra in (dict(division="Cloud"), dict(approach="advanced"), dict(kind="guidance"), dict(segment="Cloud"), dict(holding="NVDA"),
               dict(maturity="2Y"), dict(strike=100), dict(tenor="1M"), dict(holder="Vanguard")):
     data = dict(APPLE, results=[dict(APPLE["results"][0], **extra)])
-    check(not verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue]", [data])["verified"], str(extra))
+    check(verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue]", [data])["figures"][0]["state"] == "Unclear", str(extra))
 for line in ("**10-year**\n", "This is false.\n", "Reported results:\n", "For another company, not Apple.\n"):
     check(not verify.verify_numbers(line + "AAPL FY2024 revenue = $391B[t1:1:revenue]", [APPLE])["verified"], line)
 for ref in ("t1:2:revenue", "t1:1:net_income", "t2:1:revenue", "t1:1:made_up"):
-    check(not verify.verify_numbers(f"AAPL FY2024 revenue = $391B[{ref}]", [APPLE])["verified"], ref)
-check(not verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue]", [dict(APPLE, view="x")])["verified"], "undeclared table")
+    check(verify.verify_numbers(f"AAPL FY2024 revenue = $391B[{ref}]", [APPLE])["figures"][0]["state"] in ("Conflict", "Unclear"), ref)
+check(verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue]", [dict(APPLE, view="x")])["figures"][0]["state"] == "Unclear", "undeclared table")
 
 other = dict(APPLE, symbol="MSFT")
 check(not verify.verify_numbers("Revenue in FY2024 was $391B[t1:1:revenue]", [APPLE, other])["verified"],
       "implicit subject across companies")
-check(not verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue] (SEC, 2024-11-01)", [APPLE])["verified"],
+check(verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue] (SEC, 2024-11-01)", [APPLE])["figures"][0]["state"] == "Conflict",
       "filing date substituted for statement date")
 
 # Signed quantities from the Q1 cash statement, including the original outflow.
@@ -155,4 +158,20 @@ for op, amount, expected in (("-", "56.298", "Unclear"), ("+", "51.552", "Calcul
     check(not err, str(payload))
     out = verify.verify_numbers(f"AAPL Q1 FY2026 free cash flow = ${amount}B[{ref}:1:fcf]", ctx.payloads())
     check(out["figures"][0]["state"] == expected, str(out)[:650])
+for sentence in ("Apple brought in $391B of revenue.", "| Revenue | $391B |", "It was $391B over the year.",
+                 "Revenue hit $391B, up 12% year over year."):
+    result = verify.verify_numbers(cite(sentence, "revenue"), [APPLE])
+    check(result["figures"][0]["state"] == "Named" and not result["verified"], sentence)
+for sentence in ("Microsoft revenue $391B", "MSFT revenue $391B", "Apple FY23 revenue $391B",
+                 "Apple quarterly revenue $391B", "Apple Q2 FY2024 revenue $391B", "Apple sales in 2025 were $391B",
+                 "Apple's net income was $391B", "Apple Services segment revenue $391B",
+                 "Apple FY2024 revenue $391B per share", "Apple FY2024 revenue was $391B%"):
+    check(verify.verify_numbers(cite(sentence, "revenue"), [APPLE])["figures"][0]["state"] == "Conflict", sentence)
+intel = table("financials", "INTC", period_ending="2026-09-26", is_ltm=True, basis="4q", currency="USD",
+              revenue=59.9e9, capex=-13.7e9, operating_cash_flow=17.5e9)
+text = ("Intel revenue over the last 12 months was $59.9B[t1:1:revenue]. "
+        "Capital spending took $13.7B[t1:1:capex] of $17.5B[t1:1:operating_cash_flow] operating cash flow.")
+r = verify.verify_numbers(text, [intel])
+check([f["state"] for f in r["figures"]] == ["Named"] * 3, str(r))
+check(verify.verify_numbers("Capital spending +$13.7B[t1:1:capex]", [intel])["figures"][0]["state"] == "Conflict", "explicit sign")
 done("Cell citations")

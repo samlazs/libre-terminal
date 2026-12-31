@@ -100,7 +100,6 @@ columns.CELL_FORMULAS["benchmark"] = {
     "brent-wti": ("spread", "", 1),
     "policy_rate-inflation": ("real_rate", "", 1),
 }
-GOOD = ("Matched to source", "Calculated")
 check(len(QUESTIONS) == 50, "50 ordinary cases")
 totals = {}
 for number, question in enumerate(QUESTIONS, 1):
@@ -122,7 +121,7 @@ for number, question in enumerate(QUESTIONS, 1):
         label = "net loss attributable to INTC" if field == "NetIncomeLoss" else field.replace("_", " ")
         lines.append(f"{symbol} {period} {label} = {printed}")
         references.append((symbol, field))
-        expected.append("Matched to source")
+        expected.append("Named")
     for symbol, row in rows.items():
         tid = ids[symbol] = ctx.next_id("query_view")
         payload = dict(view="benchmark", tool_call_id=tid, results=[row], units=units[symbol],
@@ -200,12 +199,13 @@ for number, (text, source, reason) in enumerate(TRAPS, 1):
         data = tools.calc("61.2 / 245.1 * 100")
     result = verify.verify_numbers(text, [data])
     x, = result["figures"]
-    check(x["state"] == "Unclear" and not result["verified"], f"T{number:03d} {x}")
+    check(x["state"] == "Uncited" and not result["verified"], f"T{number:03d} {x}")
     ref = field if source else "result"
     end = x["end"]
     cited = verify.verify_numbers(text[:end] + f"[t1:1:{ref}]" + text[end:], [data])
     check(not cited["verified"], f"T{number:03d} cited {cited}")
-    if reason in ("sign", "scale", "currency") and cited["figures"][0]["state"] == "Conflict":
+    if reason in ("sign", "scale", "currency"):
+        check(cited["figures"][0]["state"] == "Conflict", str(cited))
         check(cited["figures"][0]["why"] == [reason], "known contradiction")
 check(not verify.url_allowed("https://www.sec.gov/Archives/edgar/data/123/abc/fake.htm"), "invented archive link")
 done("T001-T020 and ordinary figures")
