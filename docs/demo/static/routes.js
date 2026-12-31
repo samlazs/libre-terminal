@@ -5,7 +5,7 @@
  * page: what app.js hands over (see T.routes below). */
 (function (T) {
   "use strict";
-  var KEY = "terminal.window", HAND = "terminal.hand", KEEP = 40, OWN = "#/own", START = "#/start";
+  var KEY = "terminal.window", HAND = "terminal.hand", KEEP = 40, OWN = "#/own", PAGES = "#/pages";
   var has = function (o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); };
   function stored(key) { try { return JSON.parse(sessionStorage.getItem(key) || "null"); } catch (e) { return null; } }
   function drop(key) { try { sessionStorage.removeItem(key); } catch (e) { /* nothing was stored */ } }     // lt-allow: no storage, so nothing to remove
@@ -86,7 +86,7 @@
       hash = String(hash || "");
       if (/^#?\/?$/.test(hash)) return null;
       if (hash === OWN) return { own: true };
-      if (hash === START) return { start: true };
+      if (hash === PAGES) return { pages: true };
       var old = /^#(d:[a-z0-9-]{1,60})(?:\/([a-z0-9-]{1,80}))?$/.exec(hash);                  // 1.9 and the preview on the web
       var m = old || hash.length < 1500 && /^#\/((?:app:)?[^\/?#]{1,120})(?:\/([^\/?#]{1,120}))?(?:\?(.*))?$/.exec(hash), dash, tabId, picks = {}, live = new Map(), solo = null, seen = {}, bad = null;
       function cut(v) { v = String(v).replace(/[\u0000-\u001f\u200e-\u202e\u2066-\u2069]/g, ""); return "“" + (v.length > 48 ? v.slice(0, 48) + "…" : v) + "”"; }
@@ -140,7 +140,7 @@
     /** The address of the place on screen. */
     function here() { return S.view ? S.view.address || location.hash || "#/" : addressOf(page.frame(true)); }
     function addressOf(f) {
-      return f && f.start ? START : f ? T.address.write({ dash: f.dash, tab: f.tab, solo: f.solo, live: f.live, groups: Object.keys(f.groups).map(function (g) { return { name: g, value: f.groups[g] }; }) }, page.shipped, !page.addressed()) : "#/";
+      return f && f.pages ? PAGES : f ? T.address.write({ dash: f.dash, tab: f.tab, solo: f.solo, live: f.live, groups: Object.keys(f.groups).map(function (g) { return { name: g, value: f.groups[g] }; }) }, page.shipped, !page.addressed()) : "#/";
     }
     function entry(how, i, url) {
       var rest = new URLSearchParams(location.search);
@@ -240,7 +240,7 @@
     function open(hash) {
       var r = T.address.read(hash, page.shipped);
       if (!r) return page.start();
-      if (r.start) return page.start(true);
+      if (r.pages) return page.start(true);
       if (r.own) return page.gone({ own: true, title: "A page of your own", text: "An address never says which one it is: only the window that had it open knows. Your dashboards are in the list on the left.", address: hash });
       if (r.bad) return page.gone(Object.assign(r, { title: r.unknown || r.dash && !r.tab ? "No such page" : "This address is not right", text: r.bad, address: hash }));
       page.show({ dash: r.dash, tab: r.tab, groups: r.picks, live: r.live, starts: [], scroll: 0, solo: r.solo, asked: true, address: hash }, true);

@@ -289,7 +289,8 @@
 
   /* Actions: [id, title, where it lives in the page, words, needs a second Enter]. */
   W.actions = [
-    ["start", "Open Start", "Sidebar › Start", "start|start page|first steps|welcome|opening page"],
+    ["pages", "Choose which pages you see", "Sidebar › Choose", "my pages|choose pages|hide pages|show pages|start|first steps|setup|who am i|simplify|customize"],
+    ["all-pages", "Show every page", "Sidebar › Show all", "show all|show everything|all pages|all dashboards|unhide"],
     ["restart", "Restart data services", "Sidebar › Restart", "restart|restart services|restart data|reload services|fix charts not loading", true],
     ["stop", "Stop Libre Terminal", "Sidebar › Stop", "stop|quit|exit|close terminal|shut down|shutdown", true],
     ["new-dashboard", "Create a new dashboard", "Sidebar › My dashboards", "new dashboard|create dashboard|add dashboard|new desk|my own dashboard"],

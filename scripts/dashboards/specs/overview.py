@@ -9,6 +9,7 @@ from ..dsl import (
     WATCH,
     T,
     D,
+    P,
     SYMBOL,
     PERF,
 )
@@ -54,7 +55,16 @@ DASHBOARDS = [
                  [X("ofr_fsi", 40, 16)]]),
         # earnings and IPO calendars are one click away in Calendars & Events (layout review 1.1)
         T("News & Calendar", rows=[[NEWS(27, 22, subject="market", mode="monitor", title="Market Monitor", groups=[]), W("x:econ_calendar", 13, 22, title="Economic calendar", **ECON_CAL)]]),
-    ], groups=[dict(SYMBOL, value="^GSPC")]),
+    ], groups=[dict(SYMBOL, value="^GSPC")],
+      about={
+          "Overview": P("all 1", "What moved today in every market, on one page."),
+          "Chart": P("all 2 trade", "A large price chart with drawing tools, beside your list."),
+          "Equities": P("shares 2, funds 2, options 2", "World share indices, sectors and volatility today."),
+          "Rates & Credit": P("bonds 1, economy 2", "Government yields, central bank rates and credit spreads at a glance."),
+          "FX, Commodities & Crypto": P("fx 2, commodities 2, crypto 2", "Currencies, raw materials and coins at a glance."),
+          "Risk & Geopolitics": P("all 2 picture, commodities 3, fx 3, politics 2", "How nervous markets are, and which political risks are rising."),
+          "News & Calendar": P("all 3 news", "The latest headlines beside today's economic releases."),
+      }),
 
     # layout review 1.1: a "what's coming" view for every user, not only equities (id kept: saved state is keyed by it)
     D("eq-calendar", "Calendars & Events", "overview", "The economic calendar, earnings, dividends, splits, IPOs and newly filed reports.", [
@@ -64,5 +74,9 @@ DASHBOARDS = [
         T("Corporate", rows=[[W("x:earnings_calendar", 40, 22, title="Earnings calendar", **EARN_CAL)]],
           auto=["equity/calendar/dividend", "equity/calendar/splits", "equity/calendar/ipo", "nasdaq/markets/upcoming", "equity/calendar/*",
                 "equity/discovery/latest_financial_reports", "equity/discovery/filings", X("offerings", 40, 18)]),
-    ]),
+    ],
+      about={
+          "Economic": P("all 1", "Which economic figures come out and when, with what is expected."),
+          "Corporate": P("shares 1, options 1", "Which companies report next, and upcoming dividends, splits and listings."),
+      }),
 ]

@@ -7,6 +7,7 @@ from ..dsl import (
     X,
     T,
     D,
+    P,
     COUNTRY,
     PERF,
 )
@@ -55,7 +56,16 @@ DASHBOARDS = [
           auto=["federal_reserve/atlanta/market_probability", "federal_reserve/atlanta/taylor_rule",
                                         "federal_reserve/sf/short_rate_path", "federal_reserve/kc/natural_rate", "federal_reserve/kc/policy_rate_uncertainty",
                                         "fixedincome/rate/effr_forecast"], groups=[]),
-    ], groups=[COUNTRY], more=["fixedincome/government/*", "fixedincome/rate/*"]),
+    ], groups=[COUNTRY], more=["fixedincome/government/*", "fixedincome/rate/*"],
+      about={
+          "Global": P("bonds 1, fx 2, economy 2, shares 3 research", "What governments pay to borrow, country beside country."),
+          "By Country": P("bonds 2, economy 2", "One country's yields now and earlier, with its central bank rate and prices."),
+          "United States": P("bonds 1, economy 3", "U.S. Treasury yields and what they say about inflation.", where="us"),
+          "Euro Area": P("bonds 1, economy 2", "Euro-area yields, the ECB's rates and the gaps between countries.", where="euro"),
+          "Money Markets": P("bonds 2, economy 3", "Overnight rates, the Fed's balance sheet and cash in the system.", where="us"),
+          "Swaps & OIS": P("bonds 3", "Swap rates and what trades in them."),
+          "Policy Expectations": P("bonds 2, fx 2, economy 2", "Which rate moves markets expect from central banks."),
+      }),
 
     D("credit", "Credit", "rates", "Credit spreads by rating and region, sovereign spreads, private credit and loans, corporate debt, bank lending, stress, CDS index trades and bond lookup.", [
         # Spreads first: ICE BofA option-adjusted spreads (FRED) by rating and region, CDS indices, then the credit ETFs (layout review 1.5)
@@ -101,7 +111,15 @@ DASHBOARDS = [
     ], groups=[{"name": "Issuer", "paramName": "company", "value": "AAPL"},
                {"name": "Bond", "paramName": "cusip", "value": None, "resetWith": "Issuer",
                 "prompt": "Click a CUSIP in the bonds table, or a point on the issuer yield curve, to load that bond's trade history."}],
-       more=["fixedincome/*", "finra/fixedincome/*"]),
+       more=["fixedincome/*", "finra/fixedincome/*"],
+      about={
+          "Spreads": P("bonds 2, shares 3 research", "How much more companies pay to borrow than governments."),
+          "Private Credit & Loans": P("bonds 3", "Lending outside banks and the bond market, through listed funds.", where="us"),
+          "Structured Credit": P("bonds 3", "Loans packed into securities: who holds and deals them.", where="us"),
+          "Corporate Debt": P("bonds 2, shares 3 research", "How much companies owe, and what they pay on it.", where="us"),
+          "Lending & Stress": P("bonds 2 picture, bonds 3, economy 3", "Whether money is getting tight: financial conditions, defaults, stress.", where="us"),
+          "Bond Lookup (TRACE)": P("bonds 3, shares 3 research", "Every traded bond of one company, with prices and dates it falls due.", where="us"),
+      }),
 
     # layout review 2.6 (option B): stays with rates (auctions, TGA and dealers are rates-desk data); the two descriptions point to each other
     D("govfin", "Government Finance", "rates", "U.S. public debt and deficit, the Treasury's daily cash position, auctions, the Fed's holdings and primary dealers. "
@@ -123,5 +141,10 @@ DASHBOARDS = [
                                                 W("federal_reserve/international_portfolio_investment",
                                                   sort="date:desc,Foreign residents' holdings of total U.S. long-term securities:desc"),
                                                 X("tic_foreign_holders", 40, 18)]),
-    ]),
+    ],
+      about={
+          "Debt & Cash": P("bonds 2, economy 3, politics 2", "What the U.S. government owes, takes in and spends.", where="us"),
+          "Auctions": P("bonds 3", "When the Treasury sells debt, and how the last sales went.", where="us"),
+          "Fed Holdings & Primary Dealers": P("bonds 3, economy 3", "What the Federal Reserve and the large dealers hold.", where="us"),
+      }),
 ]

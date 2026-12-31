@@ -7,6 +7,7 @@ from ..dsl import (
     NEWS,
     T,
     D,
+    P,
     SYMBOL,
     PERF,
 )
@@ -22,7 +23,12 @@ DASHBOARDS = [
         # The market-wide Intrinio scans need a paid key: last on the tab.
         T("Strategies", auto=["cboe/options/straddle", "cboe/options/strangle", "cboe/options/spreads", "cboe/options/payoff", "cboe/options/trade_optimizer",
                               "tmx/derivatives/options/covered_calls", W("derivatives/options/snapshots", groups=[]), W("derivatives/options/unusual", groups=[])]),
-    ], groups=[dict(SYMBOL, value="AAPL")], more=["cboe/options/*", "derivatives/options/*"]),
+    ], groups=[dict(SYMBOL, value="AAPL")], more=["cboe/options/*", "derivatives/options/*"],
+      about={
+          "Chain": P("options 1", "All calls and puts on a share, by date and price."),
+          "Volatility": P("options 2", "How volatile the share is expected to be, and where options pile up."),
+          "Strategies": P("options 2", "What a combination of options costs and pays."),
+      }),
 
     # Swaps (SDR) and FX derivatives live in Rates & Curves and Currencies; CDS index trades in Credit
     D("futures", "Futures & Positioning", "derivatives", "Front-month futures across equity indices, Treasuries, currencies, commodities and crypto; "
@@ -51,7 +57,11 @@ DASHBOARDS = [
           auto=[W("cftc/cot_positioning", plot={"x": "report_date", "ys": ["large_specs_net_pct_oi", "commercials_net_pct_oi", "small_specs_net_pct_oi"], "split": "", "type": "line"}),
                 X("ust_leveraged_funds", 40, 16),            # backlog 7: leveraged funds net in Treasury futures (basis trade)
                 X("tff_positions", 40, 26), X("cot_history", 40, 18, code="13874A")]),
-    ], more=["derivatives/futures/*", "cftc/*"]),
+    ], more=["derivatives/futures/*", "cftc/*"],
+      about={
+          "Futures": P("commodities 2, fx 2, options 2, bonds 3, shares 3 trade", "Prices for later delivery: indices, bonds, currencies and raw materials."),
+          "Positioning (COT)": P("commodities 2, fx 2, bonds 3, options 3", "What funds and producers bet on, from the weekly U.S. report."),
+      }),
 
     # ============================================================ FX
     D("fx", "Currencies", "fx", "Spot boards, currency strength, cross-rate matrix, policy-rate differentials, history, real effective rates, reserves, forwards, implied volatility and positioning.", [
@@ -68,7 +78,12 @@ DASHBOARDS = [
         T("Forwards, Vol & Positioning", rows=[[W("cftc/cot_index", 40, 16, params={"asset_class": "currencies"}, title="Positioning: currencies (COT index, high = long the named currency)")]],
           auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades",
                 X("tff_positions", 40, 14, group="fx"), X("cot_history", 40, 18, code="099741"), X("fx_carry", 40, 14)]),
-    ], more=["currency/*"]),
+    ], more=["currency/*"],
+      about={
+          "Board": P("fx 1", "All major currencies today, and which are strong or weak."),
+          "History & Reference": P("fx 2", "The long history of a currency pair and of the dollar."),
+          "Forwards, Vol & Positioning": P("fx 2", "Forward rates, expected movement and how traders are positioned."),
+      }),
 
     # ============================================================ COMMODITIES
     D("commodities", "Commodities", "commodities", "Futures boards, spot prices, curves, positioning and official outlooks.", [
@@ -81,7 +96,12 @@ DASHBOARDS = [
                                  W("cftc/cot_movers", 16, 16, params={"asset_class": "hard_commodities"}, title="COT largest changes: energy and metals")],   # review F2/H3: was "all"
                                [W("cftc/cot_search", 14, 16, params={"query": "gold"}), W("cftc/cot", 26, 16, params={"code": "088691"}, title="Commitments of Traders report (gold)")]],
           auto=[X("disagg_positions", 40, 18), X("cot_history", 40, 18, code="088691")]),
-    ], more=["commodity/*"]),
+    ], more=["commodity/*"],
+      about={
+          "Board": P("commodities 1", "Oil, gas, metals and crops today."),
+          "Prices & Curves": P("commodities 2", "What later delivery costs: the curves of oil, gas, gold and more."),
+          "Positioning": P("commodities 2 trade, commodities 3", "What funds and producers bet on in raw materials."),
+      }),
 
     D("energy", "Energy", "commodities", "Oil, gas, power and uranium: prices, inventories against their seasonal range, refining margins, global supply and tanker flows, and outlooks. Chokepoints, shipping and geopolitical risk: Trade & Shipping and Economy by Country.", [
         T("Overview", columns=[
@@ -127,7 +147,16 @@ DASHBOARDS = [
                                  LIB("Coal and biomass (EIA)", ["eia/coal/*", "eia/densified_biomass/*"], 20, 26)],
                                 [LIB("World oil and gas statistics (JODI)", ["jodi/oil/*", "jodi/gas/*"], 20, 26),
                                  LIB("EIA overview, international and data browsers", ["eia/total_energy", "eia/international", "eia/seds", "eia/crude_oil_imports", "eia/*@Data Browsers", "eia/*@Reference"], 20, 26)]]),
-    ], more=["eia/*", "jodi/*"]),
+    ], more=["eia/*", "jodi/*"],
+      about={
+          "Overview": P("commodities 1", "Oil, gas and fuel prices with U.S. stocks at a glance."),
+          "Oil": P("commodities 2 trade research, commodities 3", "Oil prices, stocks against the usual season, and refining margins."),
+          "Natural Gas & LNG": P("commodities 2 trade research, commodities 3", "Gas prices in the U.S. and Europe, storage and shipments."),
+          "Power & Uranium": P("commodities 3", "Electricity prices and output, and the uranium market."),
+          "Global Supply & Flows": P("commodities 3", "Who produces oil, and where the tankers go."),
+          "Outlooks & Reports": P("commodities 3", "Official forecasts for oil and gas prices."),
+          "Data Library": P("commodities 3", "Every energy series of the U.S. statistics office, to search."),
+      }),
     D("agri", "Agriculture & Food", "commodities", "Grain, softs and livestock futures, positioning, world supply and demand (WASDE/PSD), and USDA and Federal Reserve farm data in library cards.", [
         T("Markets", rows=[[X("board", 16, 30, preset="agriculture"), PERF("ZC=F,ZW=F,ZS=F,KC=F,CC=F,LE=F", "1Y", w=24, h=30, title="Normalized Performance: corn, wheat, soybeans, coffee, cocoa, cattle")],
                            [CURVE("ZS", "Soybean futures curve", 20, 16),
@@ -146,7 +175,12 @@ DASHBOARDS = [
             [LIB("Farm income, costs, productivity and land", ["re:usda/(farm_.*|commodity_costs_and_returns|agricultural_productivity|agricultural_and_food_rd_expenditures|major_land_uses)"], 20, 26, first="usda/farm_income_and_wealth_statistics"),
              LIB("Rural economy and other USDA data", ["rest:usda/*"], 20, 26, first="usda/rural_urban_continuum_codes")],
             [LIB("Farm credit and farmland surveys (regional Feds)", ["re:federal_reserve/(kc/ag_.*|chicago/(ag_credit_conditions|farm_loan_rates|farmland_values)|dallas/agricultural_survey|minneapolis/.*ag.*)"], 40, 26)]]),
-    ]),
+    ],
+      about={
+          "Markets": P("commodities 2", "Grain, coffee, cocoa and livestock prices."),
+          "Supply & Demand": P("commodities 3", "World harvests and stocks by crop and country."),
+          "USDA Data Library": P("commodities 3", "Every series of the U.S. farm statistics, to search."),
+      }),
 
     # ============================================================ CRYPTO
     D("crypto", "Crypto", "crypto", "Coin boards and history, plus Deribit order books, options, funding and volatility.", [
@@ -167,5 +201,11 @@ DASHBOARDS = [
         T("Options (Deribit)", auto=["deribit/options/surface", "deribit/options/smile", "deribit/options/term_structure", "deribit/options/stats", "deribit/options/*"]),
         T("Indices & Reference", auto=["deribit/index/*", W("derivatives/futures/info", params={"symbol": "BTC-PERPETUAL"}, title="Perpetual contract details (BTC)"),
                                        W("crypto/search", params={"query": "bitcoin"}), "deribit/reference/*", X("onchain_metrics", 40, 18)]),
-    ], more=["crypto/*", "deribit/*"]),
+    ], more=["crypto/*", "deribit/*"],
+      about={
+          "Board": P("crypto 1", "The major coins today, their charts and news."),
+          "Market (Deribit)": P("crypto 2", "Order books, trades and funding rates of coin futures."),
+          "Options (Deribit)": P("crypto 3", "Options on coins, and the volatility they imply."),
+          "Indices & Reference": P("crypto 3", "The index prices and contract terms behind coin derivatives."),
+      }),
 ]

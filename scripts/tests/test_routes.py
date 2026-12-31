@@ -18,7 +18,7 @@ from _routes import BUILT, HELP, now, serve  # noqa: E402
 
 PICTURES = sys.argv[sys.argv.index("--pictures") + 1] if "--pictures" in sys.argv else None
 srv, URL = serve()
-page = Page(URL + "#/markets/overview", 1600, 1000)      # without an address a new installation opens Start: test_start_page
+page = Page(URL + "#/markets/overview", 1600, 1000)      # without an address a new installation opens the choice of pages: test_pages
 SECRET = ["Merger Falcon", "Falcon tab", "Falcon list", "ZZTOP", "falcon note"]
 seen_addresses = set()
 
