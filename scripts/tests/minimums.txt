@@ -1,6 +1,7 @@
 # suite win32 darwin linux [core|browser [case ...]]   (default core, see run_all.py)
 # Offline clean-checkout minima. Windows install_guard excludes conditional long-path refusal.
 # test_backend_wrapper excludes the private render helper. See refresh_minimums.py.
+# lt-allow-loss: scripts/tests/minimums.txt: test_columns was counted with recorded catalogs present; a clean checkout has none and checks 1018.
 # lt-allow-loss: scripts/tests/minimums.txt: test_look counts one check for every style rule, so removing a rule lowered it; the minimum keeps a margin.
 # lt-allow-loss: scripts/tests/minimums.txt: test_backend_wrapper was last counted with the private render helper present; a clean checkout has one check fewer.
 # lt-allow-loss: scripts/tests/minimums.txt: off Windows test_ai_tools leaves out two drive-letter wrapper checks and test_install_guard two MAX_PATH depth checks; the old numbers were read from the source, these were counted on Ubuntu 24.04.
@@ -64,7 +65,7 @@ test_chat_sync 170 170 170
 test_chat_unread 64 64 64
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
-test_columns 1023 1023 1023
+test_columns 1018 1018 1018
 test_comparison 50 50 50
 test_comps_stats 31 31 31
 test_congress_store 30 30 30
