@@ -93,6 +93,8 @@ class TurnContext:
         self.store = datasets.DatasetStore(prefix="d")
         self.id_base = 0                   # tool_call numbers used by earlier turns of the workspace (ids never repeat)
         self.titles = {}
+        self.recipient = None
+        self.answer_bytes = None
         self.shown: list = []
         self.ledger = facts.Ledger()
         self.context_chars = 0             # characters of every answer handed to the model this turn
@@ -283,6 +285,38 @@ def _stores_rows(name: str) -> bool:
     return spec is not None and (spec[0] is not None or name == "query_view")
 
 
+def _short_answer(payload, budget, store):
+    """Fit the escaped JSON actually embedded in the native request. Keep complete rows."""
+    def fits(obj):
+        return len(_dumps_compact(_dumps_compact(obj)).encode()) <= budget
+
+    if fits(payload):
+        return payload
+    key = "results" if "results" in payload else "rows"
+    rows = payload.get(key)
+    short = {k: payload[k] for k in ("view", "as_of", "currency", "tool_call_id", "dataset", "detail") if k in payload}
+    short.update(short_form=True, truncated=True)
+    if payload.get("detail") == "summary" and (ds := store.get(payload.get("dataset"))):
+        # The sample may omit the symbol or mix first and last rows. Use a
+        # contiguous page with full keys so shown indices still identify cells.
+        rows, key = ds.rows, "results"
+        short["detail"] = "rows"
+    if isinstance(rows, list) and rows:
+        short["total_rows"] = payload.get("total_rows") or payload.get("row_count") or len(rows)
+        short[key] = []
+        if payload.get("sources"):
+            short["sources"] = [{"name": src.get("name")} for src in payload["sources"][:3] if isinstance(src, dict)]
+        for row in rows:
+            candidate = dict(short, shown_rows=len(short[key]) + 1, **{key: short[key] + [row]})
+            if not fits(candidate):
+                break
+            short = candidate
+        if short[key]:
+            return short
+    short.update(shown_rows=0, note="Result too large. Request fewer fields or a smaller page.")
+    return short
+
+
 def execute(name: str, args, ctx: TurnContext) -> tuple:
     """(tool_call_id, answer, is_error) for one tool call of the turn: the answer as handed to the model (a digest for
     a large table, fitted to the fence). The whole answer (every stored row) is what ctx records for charts."""
@@ -332,6 +366,8 @@ def execute(name: str, args, ctx: TurnContext) -> tuple:
         payload = {"results": payload}
     payload = dict(payload, tool_call_id=tid)
     keep = payload if recorded is None or is_error else dict(recorded, tool_call_id=tid)
+    if ctx.answer_bytes and not is_error:
+        payload = _short_answer(payload, ctx.answer_bytes, ctx.store)
     body = _dumps_compact(payload)
     if len(body) > FENCE_MAX:                       # hand over exactly what the fence holds (HTTP and bridge alike)
         body = _fit_fence(payload, FENCE_MAX)
@@ -353,20 +389,30 @@ def _ws_answer(ws: dict, item_id: str | None, **extra) -> dict:
     return out
 
 
-def _item_summary(it: dict, titles: dict) -> dict:
+def card_identity(it, recipient):
+    if not recipient or it.get("_recipient") != recipient or it.get("kind") != "card":
+        return {}
+    detail = {k: it.get(k) for k in ("title", "widgetId", "backend")}
+    params = it.get("params") or {}
+    detail["params"] = {k: params[k] for k in ("symbol", "ticker", "company") if k in params}
+    return detail
+
+
+def _item_summary(it: dict, titles: dict, recipient=None) -> dict:
     out = {k: it.get(k) for k in ("id", "kind", "x", "y", "w", "h")}
+    out.update(card_identity(it, recipient))
     if it.get("id") in titles:
         out["title"] = titles[it["id"]]
     return out
 
 
-def workspace_get(ws_id: str, titles=None) -> dict:
+def workspace_get(ws_id: str, titles=None, recipient=None) -> dict:
     """The workspace as a model sees it: limits left and every item's kind, title and grid position."""
     ws = workspaces.get(ws_id)
     cards, total = workspaces._counts(ws)
     return {"ok": True, "workspace_id": ws["id"], "grid_cols": workspaces.GRID_COLS,
             "cards": cards, "cards_left": workspaces.MAX_CARDS - cards, "items_count": total,
-            "items_left": workspaces.MAX_ITEMS - total, "items": [_item_summary(it, titles or {}) for it in ws["items"]], "sources": []}
+            "items_left": workspaces.MAX_ITEMS - total, "items": [_item_summary(it, titles or {}, recipient) for it in ws["items"]], "sources": []}
 
 
 def _bind_cache(ctx: TurnContext) -> dict:
@@ -397,9 +443,9 @@ def _bind_cache(ctx: TurnContext) -> dict:
 def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
     wid = ctx.workspace_id
     if name == "workspace_get":
-        return workspace_get(wid, ctx.titles)
+        return workspace_get(wid, ctx.titles, ctx.recipient)
     if name == "workspace_add_card":
-        ws, item_id = workspaces.add_card(wid, args)
+        ws, item_id = workspaces.add_card(wid, args, recipient=ctx.store.audience)
     elif name == "workspace_update_card":
         changes = {k: args[k] for k in ("params", "title", "x", "y", "w", "h") if k in args}
         ws, item_id = workspaces.update_card(wid, args["card_id"], changes)
@@ -409,7 +455,7 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
         ws, item_id = workspaces.remove_item(wid, args["card_id"])
     elif name == "workspace_set_brief":
         clean = verify.sanitize_links(args["markdown"], ctx.sources)
-        check = verify.verify_numbers(clean["text"], ctx.payloads(), diagnostic=False)
+        check = verify.verify_numbers(clean["text"], ctx.payloads(), diagnostic="excerpt")
         clean["text"] = check.pop("text")
         ws, item_id = workspaces.set_brief(wid, clean["text"], verification=check, allowed_urls=clean["allowed_urls"])
         out = _ws_answer(ws, item_id, unverified=[u["raw"] for u in check["unverified"]], links_removed=len(clean["blocked_urls"]))

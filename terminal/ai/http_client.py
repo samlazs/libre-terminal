@@ -646,8 +646,10 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
             current = len(messages) - 1
             if isinstance(system, str) and "Output & Tool Efficiency:" in system:
                 target["compact_system"] = (system.partition("Output & Tool Efficiency:")[0]
-                                            + "Use one line per figure: SYMBOL PERIOD field = amount and unit. "
-                                              "Prefer calc with vars referencing dataset columns. Ask before replacing work.")
+                                            + "Cite each amount as $10B[ID:1:revenue] with tool_call_id for ID, shown row from 1, field. "
+                                              "One claim per line with company, period, metric and unit. "
+                                              "Add signed capex to operating cash flow. Ask before replacing work."
+                                            + ("\n" + dynamic_system.split("\n\nPlaybook")[0] if dynamic_system else ""))
         while True:
             _check(cancel, deadline)
             if not thinking_seen:       # editing earlier tool results would invalidate the thinking blocks after them
@@ -681,6 +683,22 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
                 stopped = "step_limit"
                 break
 
+            if native and target.get("tool_budget") is not None:
+                # Reserve the next assistant/tool envelopes before fetching a row.
+                # Schemas can be dropped on the answering step. Use the smaller
+                # of the serialized space and the server's remaining token count.
+                answer = dict(body, messages=[{"role": "system", "content": target.get("compact_system", system)},
+                                              *body["messages"][-(len(messages) - current):]])
+                answer.pop("tools", None)
+                cap = target["window"]
+                used = max(_wire_bytes(answer), int(u.get("input_tokens") or 0))
+                room = cap - body["options"]["num_predict"] - 384 - 24 * len(answer["messages"]) - used
+                room -= _wire_bytes(res["text"]) + _wire_bytes(calls) + 96
+                budget = room // len(calls) - 240
+                if budget < 380:
+                    raise AIError("input", _WINDOW_HINT)
+                target["tool_budget"].answer_bytes = budget
+
             def _run_one(c):
                 _check(cancel, deadline)
                 args = _parse_args(c["arguments"])
@@ -704,6 +722,8 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
                     raise
             else:
                 results = [_run_one(c) for c in calls]
+            if native and any('"short_form":true' in answer for _, answer, _ in results):
+                notice("Only part of the table fits the local model. The answer uses the rows shown.")
             if anthropic:
                 kept = {c["id"] for c in calls}
                 content = [b for b in res.get("content") or [] if b.get("type") != "tool_use" or b.get("id") in kept]
@@ -773,6 +793,13 @@ def _ollama_window(client, target):
     return 4096
 
 
+_WINDOW_HINT = "The local model's window is too small. Increase the context length in Ollama to at least 8,192 tokens or select a larger model."
+
+
+def _wire_bytes(value):
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+
 def _local_request(target, messages, tools, current, notice):
     """Budget each step, including schemas, arguments and replies. Reserve space for the template and generation.
     Bytes are a conservative estimate, not a tokenizer. Never split a question or a tool call / answer pair."""
@@ -796,7 +823,7 @@ def _local_request(target, messages, tools, current, notice):
         body["tools"] = tools
 
     def fits():
-        size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode())
+        size = _wire_bytes(body)
         return size + predict + 384 + 24 * len(msgs) <= cap
 
     if fits():
@@ -811,14 +838,19 @@ def _local_request(target, messages, tools, current, notice):
         msgs[0] = {"role": "system", "content": target["compact_system"]}
     body.pop("tools", None)
     if not fits():
-        raise AIError("input", "This turn is too long for the local model. Ask a narrower question or select a larger context.")
+        raise AIError("input", _WINDOW_HINT)
     by_name = {t["function"]["name"]: t for t in tools}
     keep = []
-    for name in dict.fromkeys(["company_financials", "query_view", "calc", "data_read", "workspace_get", *by_name]):
+    for name in dict.fromkeys(["company_financials", "query_view", "company_snapshot", "market_board", "calc", "data_read", "workspace_get", *by_name]):
         if name not in by_name:
             continue
         spec = by_name[name]["function"]
         small = {"type": "function", "function": {**spec, "description": spec["description"][:90]}}
+        if cap <= 8192:
+            schema = spec["parameters"]
+            props = {k: {key: v[key] for key in ("type", "items") if key in v}
+                     for k, v in schema.get("properties", {}).items()}
+            small["function"]["parameters"] = {**schema, "properties": props}
         body["tools"] = keep + [small]
         if fits():
             keep.append(small)

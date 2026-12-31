@@ -264,7 +264,8 @@ def verify_numbers(text, tool_results, *, diagnostic=True):
             cells[cell["id"]] = cell
             if ref := cell.get("citation"):
                 addressed[ref] = cell if ref not in addressed else None
-    index = [] if not diagnostic else sorted((abs(Decimal(str(c["value"]))) * Decimal(str(c["scale"])), k, c) for k, c in cells.items())
+    index = [] if not diagnostic else sorted((abs(Decimal(str(c["value"]))) * Decimal(str(c["scale"])), k, c) for k, c in cells.items()
+                   if diagnostic != "excerpt" or c.get("issue") == "excerpt")
     items = extract_numbers(text)
     citations.bind(text, items, refs, addressed)
     figures, passed, flagged = [], [], []

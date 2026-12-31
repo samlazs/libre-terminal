@@ -209,6 +209,7 @@ def _read(ws_id: str) -> dict:
 def public(ws: dict) -> dict:
     """The workspace as the page sees it (history depths instead of the snapshots)."""
     out = {k: v for k, v in ws.items() if k not in ("undo", "redo", "_handles")}
+    out["items"] = [{k: v for k, v in it.items() if k != "_recipient"} for it in ws.get("items", [])]
     out["can_undo"], out["can_redo"] = bool(ws.get("undo")), bool(ws.get("redo"))
     out["cards"] = sum(1 for it in ws.get("items", []) if it.get("kind") == "card")
     return out
@@ -499,8 +500,10 @@ def validate_card(spec: dict, catalog: dict | None = None) -> dict:
     return item
 
 
-def add_card(ws_id: str, spec: dict, catalog: dict | None = None) -> tuple:
+def add_card(ws_id: str, spec: dict, catalog: dict | None = None, *, recipient=None) -> tuple:
     item = validate_card(spec, catalog)
+    if recipient:
+        item["_recipient"] = recipient
     apply_position(item, spec)
 
     def fn(ws):
@@ -541,6 +544,8 @@ def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = 
             if changes.get("title") is not None:
                 spec["title"] = changes["title"]
             new = validate_card(spec, catalog)
+            if "title" in changes or "params" in changes:
+                it.pop("_recipient", None)
             for k in ("params", "title", "coverage"):
                 it[k] = new[k]
         else:

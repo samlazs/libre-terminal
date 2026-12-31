@@ -314,7 +314,7 @@ case("a data answer is not a calc result", err)
 _, r, err = run("workspace_add_table", tool_call_id=tid_pol, columns=["meeting", "invented_col"])
 case("a column the answer does not have is refused", err)
 _, r, err = run("workspace_set_brief", markdown="## Apple\n\nAAPL LTM revenue $395.8bn; group average EV/EBITDA 21.5x; buybacks $110bn.")
-case("brief stored with its unverified figure named", not err and r["unverified"] == ["21.5x", "$110bn"])
+case("brief stored with its unverified figure named", not err and r["unverified"] == ["$395.8bn", "21.5x", "$110bn"])
 
 ws = workspaces.get(WS["id"])
 kinds = [i["kind"] for i in ws["items"]]

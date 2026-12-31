@@ -82,4 +82,43 @@ store.restrict("B")
 check(not store.get("t1") and "PRIVATE" not in store.missing("t1"), "other recipient sees neither row nor query")
 check(providers._load({**cfg, "allowed_providers": ["byok:custom", "unknown"]})["allowed_providers"] == ["byok:custom"],
       "unknown saved provider cannot discard the good one")
+
+desk = workspaces.create("Private title")["id"]
+with patch.object(providers, "load_config", return_value=cfg):
+    def run_turn(symbol, fn, omit=False):
+        turn = service.new_turn(desk)
+        turn.omit_history = omit
+        cards = dict(mode="cards", cards=[dict(widgetId="x_financials", params={"symbol": symbol})])
+        with patch.object(service, "RUNNER", fn):
+            return service.run_turn(turn, symbol, lambda *_: None, context=cards)
+
+    def first(turn, *_):
+        tid = turn.ctx.next_id("query_view")
+        turn.ctx.store.put(datasets.build(tid, [{"amount": 17}], {}, {"args": {"symbol": "AAPL"}}))
+        tools._workspace_tool("workspace_add_card", dict(backend="x", widgetId="x_financials",
+                              params={"symbol": "NVDA"}, title="NVDA financials"), turn.ctx)
+        return {"text": "Initial answer"}
+
+    def following(turn, *_):
+        prior = not turn.omit_history
+        check(bool(turn.history[:-1]) == prior, "selection independent of recipient")
+        check(bool(turn.ctx.store.get("t1")) == prior, "dataset follows history scope")
+        check(("t1" in turn.ctx.store.missing("unknown")) == prior, "same for discovered handles")
+        detail = tools._workspace_tool("workspace_get", {}, turn.ctx)["items"][0]
+        check(("NVDA" in str(detail)) == prior, "card title follows scope")
+        if prior:
+            check(detail["params"] == {"symbol": "NVDA"} and detail["widgetId"] == "x_financials", "AI card identity")
+        return {"text": "Follow up"}
+
+    run_turn("AAPL", first)
+    run_turn("MSFT", following)
+    check("NVDA financials" in post("context-preview", dict(workspace_id=desk))[1]["desk"], "same in preview")
+    run_turn("GOOG", following, True)
+    workspaces.update_card(desk, "c1", {"title": "Private rename"})
+    workspaces.add_chat(desk, "user", "Older question")
+    workspaces.add_chat(desk, "assistant", "Older answer")
+    hidden = post("context-preview", dict(workspace_id=desk))[1]
+    visible = post("context-preview", dict(workspace_id=desk, include_held=True))[1]
+    check("Private rename" not in str(hidden) and hidden["held"] and "Older answer" not in str(hidden), "held back")
+    check("Older answer" in str(visible) and visible["preview_id"] != hidden["preview_id"], "review old pairs explicitly")
 done("AI dispatch")

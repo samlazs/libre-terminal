@@ -214,9 +214,9 @@ class DatasetStore:
         self._n = 0
         self._lock = threading.Lock()
 
-    def restrict(self, audience):
+    def restrict(self, audience, *, earlier=True):
         self.audience = audience
-        self.parents = [p for p in self.parents if p.audience == audience]
+        self.parents = [p for p in self.parents if earlier and p.audience == audience]
         # Expired-handle errors contain the original tool arguments.
         self.retired = {}
 

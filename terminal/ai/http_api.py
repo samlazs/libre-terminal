@@ -115,9 +115,15 @@ def _json_body(body: bytes, headers):
 
 def _preview(req, ws_id, binding):
     ws = workspaces.get(ws_id) if ws_id else {}
-    history = [] if req.get("omit_history") is True else service._history(ws, "", binding)[:-1]
-    return {"history": history, "preview_id": service.preview_id(binding, history),
-            "desk": service.workspace_summary(ws) if ws_id else "New, empty desk"}
+    omit = req.get("omit_history") is True
+    include = not omit and req.get("include_held") is True
+    notices = []
+    prior = service._history(ws, "", binding, notices)
+    history = [] if omit else (service._history(ws, "", binding, include_held=True) if include else prior)[:-1]
+    desk = service.workspace_summary(ws, None if omit else binding) if ws_id else "New, empty desk"
+    context = service.normalize_context(req.get("context"))
+    return {"history": history, "preview_id": service.preview_id(binding, history, context, desk, omit, include),
+            "desk": desk, "screen": context, "held": any("private to" in msg for msg in notices)}
 
 
 def _status() -> dict:
@@ -253,6 +259,9 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                 ws_id = workspaces.create(message[:60])["id"]
             turn = service.new_turn(workspaces.check_id(ws_id), port)
             turn.preview_history = history
+            if history is not None:
+                turn.preview_desk = preview["desk"] if req.get("workspace_id") else None
+                turn.include_held = req.get("include_held") is True
             turn.omit_history = req.get("omit_history") is True
             stream = ChatStream(turn)
             stream.start(message, cfg, context=ctx)
