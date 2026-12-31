@@ -36,11 +36,11 @@ for name, args, asked, views in (("market_news", {}, 1, 1), ("company_brief", {"
 ui.seen.clear()
 ids = [c.ask("tools/call", {"name": "market_news", "arguments": {}}, mid=f"q{i}") for i in range(8)]
 check(until(lambda: len(ui.seen) == M.MAX_RUNNING), "calls beyond the limit wait")
-for i in ids:
+for i in reversed(ids):                                        # the waiting ones first: a place set free may go to one not cancelled yet
     c.notify("notifications/cancelled", {"requestId": i})
 t = time.monotonic()
 err, snap = c.tool("company_snapshot", {"symbol": "NEXT"})
-check(not err and time.monotonic() - t < 5 and len(ui.seen) == M.MAX_RUNNING + 1, "after eight cancels the next call runs at once")  # lt-allow: five seconds still tell it from a wait of 30; a hosted machine took more than one
+check(not err and time.monotonic() - t < 5 and len(ui.seen) == M.MAX_RUNNING + 1, f"after eight cancels the next call runs at once (error {err}, {time.monotonic() - t:.1f} s, {len(ui.seen)} asked)")  # lt-allow: five seconds still tell it from a wait of 30; a hosted machine took more than one
 r = [c.ask("tools/call", {"name": "market_news", "arguments": {}}, mid="twin") for _ in range(2)]
 r = c.wait(lambda m: isinstance(m, dict) and "error" in m, 5)
 check(r["error"]["code"] == -32600 and r["id"] is None, "an id still in use is refused")

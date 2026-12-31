@@ -51,14 +51,15 @@ if WIN:
     check((tmp / "held.log.1").read_bytes() == b"a" * 1500 + b"b" * 10 and (tmp / "held.log").read_bytes() == b"",
           "once the reader is gone the next write rotates")
 
-# ---- end to end: cmd_run --log pipes a real child through the log and rotates while it runs and at its restart
+# ---- end to end: cmd_run --log pipes a real child through the log and rotates while it runs and at its restart.
+# Two rotations need more than two limits plus two reads of 64 KB, however the pipe cuts the output.
 child = tmp / "child.py"
 marker = tmp / "first-done"
 child.write_text(
     "import pathlib, sys\n"
     f"m = pathlib.Path({str(marker)!r})\n"
     "if not m.exists():\n"
-    "    for i in range(1500):\n"
+    "    for i in range(3000):\n"
     "        print(f'first-run line {i:05d} ' + 'y' * 80)\n"
     "    print('first-run-end', flush=True)\n"
     "    m.write_text('1')\n"
@@ -82,7 +83,7 @@ finally:
         setattr(launcher, k, v)
 svc = tmp / "svc"
 files = {p.name: p.read_bytes() for p in svc.glob("ui.log*")}
-check(code == 0 and set(files) == {"ui.log", "ui.log.1", "ui.log.2"}, f"a 140 KB session with a 64 KB limit leaves three generations ({sorted(files)}, code {code})")
+check(code == 0 and set(files) == {"ui.log", "ui.log.1", "ui.log.2"}, f"a 300 KB session with a 64 KB limit leaves three generations ({sorted(files)}, code {code})")
 check(all(len(b) <= 64 * 1024 + 65536 for b in files.values()), f"no generation passes the limit by more than one read ({[len(b) for b in files.values()]})")
 text = (files["ui.log.2"] + files["ui.log.1"] + files["ui.log"]).decode("utf-8")
 check("second-run line 9" in files["ui.log"].decode() and files["ui.log"].decode().rstrip().endswith("exited (code 0)."),
@@ -90,7 +91,7 @@ check("second-run line 9" in files["ui.log"].decode() and files["ui.log"].decode
 check(text.index("first-run-end") < text.index("restart 1 of") < text.index("second-run line 0"),
       "the child's last lines land before the supervisor's restart line")
 last = [int(ln.split()[2]) for ln in text.splitlines() if ln.startswith("first-run line ")]
-check(last == list(range(last[0], 1500)), f"the kept part of the first run is complete and in order (from line {last[0] if last else '?'})")
+check(last == list(range(last[0], 3000)), f"the kept part of the first run is complete and in order (from line {last[0] if last else '?'})")
 check(not any(run_dir.glob("ui.stopped.json")), "a clean exit writes no stopped file")
 
 done("test_logs")
