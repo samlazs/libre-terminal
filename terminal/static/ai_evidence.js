@@ -36,9 +36,10 @@
     var ctx = c.context || {}, dims = c.dimensions || {};
     var period = String(c.period || "").replace(/^Q([1-4]) /, "quarter $1, ").replace(/\bFY(\d{4})/, "fiscal year $1")
       .replace(/^LTM to /, "12 months to ");
-    if (period && period === c.date && c.date_kind) period = c.date_kind.toLowerCase() + " " + period;
+    if (period && period === c.date && c.date_kind && c.date_kind !== "Date") period = c.date_kind.toLowerCase() + " " + period;
     var name = ctx.name || c.entity, heading = c.heading || display(c.label || c.field);
-    var parts = [name, dims.segment, dims.name, dims.insider, dims.maturity, period, heading, c.scope, c.basis];
+    var parts = [name, (dims.name || dims.symbol || dims.pair) && c.entity, dims.segment, dims.insider, dims.kind,
+      dims.security, dims.held_as, dims.maturity, dims.days && dims.days + " days", dims.period, period, heading, c.scope, c.basis];
     // Express the source amount in readable units without copying the answer's rounding.
     var n = c.value * c.scale, size = Math.abs(n);
     var scale = size >= 1e12 ? 1e12 : size >= 1e9 ? 1e9 : size >= 1e6 ? 1e6 : 1;

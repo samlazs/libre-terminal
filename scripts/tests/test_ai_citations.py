@@ -2,6 +2,7 @@
 
 from _common import check, done
 from ai import datasets, tools, verify
+from composite.markets.boards import _quote_row
 
 
 def table(view, symbol, **row):
@@ -174,4 +175,63 @@ text = ("Intel revenue over the last 12 months was $59.9B[t1:1:revenue]. "
 r = verify.verify_numbers(text, [intel])
 check([f["state"] for f in r["figures"]] == ["Named"] * 3, str(r))
 check(verify.verify_numbers("Capital spending +$13.7B[t1:1:capex]", [intel])["figures"][0]["state"] == "Conflict", "explicit sign")
+# Quotes use the observation day. The table can have a later as_of.
+def shown(view, row, col, amount, expected="Named", **extra):
+    source = dict(view=view, results=[row], as_of="2026-12-31", **extra)
+    output = verify.verify_numbers(amount + f"[t1:1:{col}]", [source])
+    f, = output["figures"]
+    check(f["state"] == expected, f"{amount}: {f}")
+    if expected == "Named":
+        check(f["fact"]["field"] == col and not output["verified"], "a source alone cannot verify text")
+        duplicate = dict(source, results=[row, row])
+        check(verify.verify_numbers(amount + f"[t1:1:{col}]", [duplicate])["figures"][0]["state"] == "Unclear", "duplicate " + view)
+    return f["fact"]
+
+
+day = "2026-12-29"
+def quote(symbol, last):
+    return _quote_row(symbol, symbol, [("2026-12-28", 100), (day, last)])
+
+
+check(shown("board", quote("^GSPC", 6012), "price", "6,012")["date"] == day, "index date")
+shown("board", quote("^TNX", 4.12), "price", "4.12%")
+shown("board", quote("^TNX", 4.12), "price", "$4.12", "Conflict")
+shown("board", quote("XLK", 105), "chg_pct", "5%")
+shown("board", quote("XLK", 105), "price", "$105", "Unclear")
+shown("board", dict(quote("XLK", 105), as_of=None), "chg_pct", "5%", "Unclear")
+shown("board", quote("JPY=X", 153.4), "price", "USD/JPY 153.4")
+shown("board", quote("JPY=X", 153.4), "price", "JPY/USD 153.4", "Conflict")
+shown("board", quote("CL=F", 69.4), "price", "$69.40")
+shown("board", quote("ZC=F", 450), "price", "$4.50")
+shown("board", quote("ZC=F", 450), "price", "$450", "Conflict")
+watch = dict(quote("RY.TO", 201), currency="CAD")
+shown("watchlist", watch, "price", "CAD 201")
+shown("watchlist", watch, "price", "201 CAD")
+shown("watchlist", watch, "price", "TD.TO CAD 201", "Conflict")
+shown("watchlist", watch, "price", "On 2026-12-31 CAD 201", "Conflict")
+shown("watchlist", watch, "price", "$201", "Conflict")
+shown("comps", dict(symbol="AAPL", mcap_usd=3210), "mcap_usd", "$3.21T")
+shown("comps", dict(symbol="AAPL", pe=31.2), "pe", "31.2x")
+shown("comps", dict(symbol="AAPL", div_yield=.0044), "div_yield", "0.44%")
+shown("comps", dict(name="Peer median", pe=31.2), "pe", "31.2x", "Unclear", symbol="AAPL")
+shown("snapshot", dict(symbol="AZN.L", currency="GBP", target_currency="GBp", target_mean=12500), "target_mean", "£125")
+shown("earnings_history", dict(date=day, eps_est=2.4), "eps_est", "$2.40", symbol="INTC", currency="USD")
+shown("consensus", dict(period="FY Dec 2027", end_date="2027-12-31", basis="GAAP", rev_high=112e9),
+      "rev_high", "$112B", symbol="INTC", currency="USD")
+shown("consensus", dict(period="Q Sep 2027", basis="Zacks adj.", eps=2.7), "eps", "$2.70", symbol="INTC", currency="USD")
+shown("capital_alloc", dict(period="FY", period_ending=day, dividends=1250), "dividends", "$1.25B", symbol="AAPL", currency="USD")
+shown("financials", dict(period="FY", period_ending=day, dividends_paid=-1250e6), "dividends_paid",
+      "Apple paid dividends of $1.25B", symbol="AAPL", currency="USD")
+shown("fx_matrix", dict(ccy="EUR", as_of=day, USD=1.09), "USD", "EUR/USD 1.09")
+shown("fx_carry", dict(pair="USD/JPY", trade_date=day, days=91, spot=153.6), "spot", "153.6")
+shown("futures_term_structure", dict(root="CL", front_month="Feb 2027", unit="$/bbl", as_of=day, front=69.5), "front", "$69.50")
+monitor = dict(country="Japan", policy=1, policy_d=day, y10=2.02, rates_as_of="2026-12-30", unemp=.025,
+               unemp_m="2026-11", gdp_yoy=.01, gdp_q="2026 Q3")
+for col, amount, date in (("policy", "1%", day), ("y10", "2.02%", "2026-12-30"), ("gdp_yoy", "1%", "2026 Q3"), ("unemp", "2.5%", "2026-11")):
+    check(shown("country_monitor", monitor, col, amount)["date"] == date, "per-series date " + col)
+shown("country_monitor", monitor, "gdp_yoy", "Japan Q2 2026 1%", "Conflict")
+shown("country_monitor", monitor, "policy", "Japan unemployment 1%", "Conflict")
+shown("country_monitor", monitor, "policy", "Canada 1%", "Conflict")
+shown("country_monitor", monitor, "policy", "Japan on 2026-12-30 1%", "Conflict")
+shown("country_monitor", dict(monitor, policy_d=None), "policy", "1%", "Unclear")
 done("Cell citations")

@@ -63,10 +63,17 @@ def _period_conflict(words, f):
                 return True
     year = re.search(r"\d{4}", period)
     if not year:
-        return False
+        return period == "Undated snapshot" and bool(re.search(r"\b(?:fy)?(?:19|20)\d\d\b", words))
     years = re.findall(r"\bfy\s*(\d{4}|\d\d)\b|(?<![\d-])((?:19|20)\d\d)\b(?!-)", words)
     if any(not year[0].endswith(a or b) for a, b in years):
         return True
+    if f["view"] == "country_monitor" and " Q" in period:
+        return any(q.upper() not in period for q in re.findall(r"\bq[1-4]\b", words))
+    if f["view"] == "consensus":
+        span = f["dimensions"]["period"]
+        if span.startswith("FY ") and re.search(r"\b(?:q[1-4]|quarter)\b", words):
+            return True
+        return span.startswith("Q ") and bool(re.search(r"\b(?:annual|full year|fy\s*\d+)\b", words))
     if f["date_kind"] not in ("Period end", "Fiscal year"):
         return False
     quarter = re.search(r"\bq([1-4])\b", words)
@@ -86,8 +93,15 @@ _METRICS = {
     "operating_cash_flow": "operating cash flow|cash from operations", "gross_margin": "gross margin",
     "diluted_eps": "diluted eps|per diluted share", "basic_eps": "basic eps|per basic share",
 }
-_COUNTRIES = {"japan": "japan", "canada": "canada", "us": "us", "united states": "us", "germany": "german",
-              "german": "german", "uk": "uk", "euro area": "euro area", "france": "france", "china": "china"}
+
+
+def _different_country(words, entity):
+    from composite.rates.curve_sources import COUNTRIES
+    countries = {row[0].casefold(): key for key, row in COUNTRIES.items()}
+    countries.update({"us": "united_states", "uk": "united_kingdom", "german": "germany", "euro area": "euro_area",
+                      "bundesbank": "germany", "us treasury (par)": "united_states"})
+    country = countries.get(entity.casefold())
+    return country and any(key != country and re.search(rf"\b{re.escape(name)}\b", words) for name, key in countries.items())
 
 
 def identity(item, f):
@@ -98,17 +112,22 @@ def identity(item, f):
         return "period"
     if re.search(r"@\s*(?:%|/sh\b|per share\b)", words) and not f["unit"].endswith("/share"):
         return "unit"
-    if view in ("policy_rates", "yield_curve_table"):
-        country = {"Bundesbank": "german", "US Treasury (par)": "us"}.get(entity, entity.casefold())
-        if country in _COUNTRIES and any(v != _COUNTRIES[country] and re.search(rf"\b{k}\b", words) for k, v in _COUNTRIES.items()):
-            return "entity"
-    if view in ("financials", "segments", "consensus", "ratios", "holders_13f", "capital_alloc", "sec_ftd"):
+    if f["unit"] == "fx" and any(pair != entity for pair in re.findall(r"\b[A-Z]{3}/[A-Z]{3}\b", raw)):
+        return "entity"
+    if view in ("policy_rates", "yield_curve_table", "country_monitor") and _different_country(words, entity):
+        return "entity"
+    if view in ("financials", "segments", "consensus", "ratios", "holders_13f", "capital_alloc", "sec_ftd",
+                "board", "watchlist", "comps", "snapshot", "earnings_history"):
         for ticker, name in _NAMES.items():
             if ticker != entity and (re.search(rf"\b{re.escape(ticker)}\b", raw) or re.search(rf"\b{re.escape(name.casefold())}\b", words)):
                 return "entity"
         for symbol in re.findall(r"\b[A-Z]{2,5}(?:\.[A-Z]{1,3})?\b(?=['’]s|\s+(?:FY\d|revenue|net |reported|sales|roe|EPS))", raw):
             if symbol != entity and symbol not in ("FY", "EPS", "GAAP", "SEC", "AWS", "USD", "CAD", "EUR", "LTM"):
                 return "entity"
+    if view == "country_monitor":
+        if any(m != f["field"] and re.search(rf"\b{label}\b", words) for m, label in (
+                ("policy", "policy rate"), ("unemp", "unemployment"), ("gdp_yoy", "gdp"), ("cpi_yoy", "cpi"), ("hicp_yoy", "hicp"))):
+            return "metric"
     if view == "segments":
         segment = str(dims["segment"])
         short = "".join(w[0] for w in segment.split())
@@ -117,8 +136,11 @@ def identity(item, f):
                 return "scope"
     if view == "financials" and re.search(r"\b(?:segment|division|subsidiary|projected|forecast|estimates?|analysts expect)\b", words):
         return "scope"
-    if view == "consensus" and re.search(r"\b(?:reported|actual)\b", words):
-        return "scope"
+    if view == "consensus":
+        if re.search(r"\b(?:reported|actual)\b", words):
+            return "scope"
+        if "gaap" in words and ("non-gaap" in words) != (f["basis"] in ("Non-GAAP", "Zacks adj.")):
+            return "scope"
     if f["scope"] and (("attributable to" in words and f["scope"] != "attributable") or
                        ("including noncontrolling interests" in words and f["scope"] != "consolidated")):
         return "scope"
@@ -137,6 +159,8 @@ def identity(item, f):
             if metrics and label not in metrics:
                 return "metric"
         if label == "capex" and f.get("sign") and re.search(r"\b(?:spent|spending|expenditures?|outflow)\b", words):
+            item["negative"] = True
+        if label in ("dividends_paid", "buybacks") and f.get("sign") and re.search(r"\b(?:paid|spent|repurchased)\b", words):
             item["negative"] = True
         if re.search(r"\b(?:net|operating) loss\b", words):
             item["negative"] = True

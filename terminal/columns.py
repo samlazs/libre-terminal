@@ -32,23 +32,42 @@ STATEMENT_AMOUNTS = frozenset("""
     financing_cash_flow capex free_cash_flow dividends_paid buybacks sbc da total_assets total_debt
     total_liabilities cash cash_and_cash_equivalents inventory retained_earnings
 """.split())
+_QUOTES = ("as_of", "Quote date", ("symbol",), (
+    "price", "chg", "chg_pct", "w1", "m1", "m3", "ytd", "y1", "low52", "high52",
+    "pair_last", "pair_pct", "pair_ytd", "usd_pct", "usd_ytd"))
+MONITOR_DATES = {"policy": "policy_d", "gdp_yoy": "gdp_q", "unemp": "unemp_m", "cpi_yoy": "cpi_m",
+                 "hicp_yoy": "hicp_m", "y10": "rates_as_of", "m3": "rates_as_of", "slope": "rates_as_of"}
 CELL_KEYS = {
+    "board": _QUOTES,
+    "watchlist": _QUOTES,
+    "comps": ("as_of", "Observation", ("symbol",), (
+        "mcap_usd", "ev_usd", "pe", "fwd_pe", "peg", "ev_ebitda", "ev_sales", "pb", "gross_margin", "ebitda_margin",
+        "op_margin", "net_margin", "rev_growth", "eps_growth", "roe", "nd_ebitda", "div_yield", "beta", "ret_1y")),
+    "snapshot": ("as_of", "Quote date", ("symbol",), (
+        "market_cap", "enterprise_value", "shares_outstanding", "beta", "target_mean", "target_low", "target_high", "target_upside", "analysts")),
+    "country_monitor": ("", "Observation", ("country",), tuple(MONITOR_DATES)),
+    "earnings_history": ("date", "Report date", (), ("eps_est", "eps_actual", "surprise", "move_2d")),
+    "fx_matrix": ("as_of", "Quote date", ("ccy",), ("USD", "chg_1d", "ytd")),
+    "fx_carry": ("trade_date", "Latest trade", ("pair", "days"), ("carry", "low", "high", "spot", "forward", "trades")),
+    "futures_term_structure": ("as_of", "Front trade date", ("root", "front_month", "unit"), ("front",)),
     "financials": ("period_ending", "Period end", (), STATEMENT_AMOUNTS),
     "ratios": ("period_ending", "Period end", (), ("pe", "pb", "roe", "roa", "net_margin", "ps")),
-    "capital_alloc": ("period_ending", "Period end", (), ("buybacks", "dividends", "fcf", "sbc")),
+    "capital_alloc": ("period_ending", "Period end", (), ("buybacks", "dividends", "fcf", "sbc", "shares", "returned_fcf")),
     "segments": ("", "Fiscal year", ("segment", "measure"), ()),
     "holders_13f": ("date", "Report date", (), ("holders", "shares_mn", "value_bn")),
     "insider_trades": ("trade_date", "Trade date", ("insider", "kind", "security", "held_as"), ("price", "value_usd", "shares")),
     "debt_maturity_wall": ("bucket", "Due", (), ("principal_bn",)),
     "yield_curve_table": ("as_of", "Observation", ("maturity", "source"), ("yield",)),
     "etf_overlap": ("", "Portfolio date", ("name",), ("weight_a", "weight_b")),
-    "consensus": ("end_date", "Estimate for", ("period", "basis"), ("rev", "eps")),
+    "consensus": ("end_date", "Estimate for", ("period", "basis"), (
+        "rev", "eps", "eps_high", "eps_low", "rev_high", "rev_low", "rev_n", "eps_n", "eps_growth", "rev_growth",
+        "eps_chg_7d", "eps_chg_30d", "eps_chg_90d", "up_7d", "down_7d", "up_30d", "down_30d")),
     "policy_rates": ("as_of", "Observation", ("country",), ("rate",)),
     "sec_ftd": ("settlement_date", "Settlement", (), ("shares", "price_usd", "notional_usd")),
     "cds_indices": ("date", "Observation", ("index", "maturity"), ("level",)),
 }
 CELL_SIGNS = {
-    "financials": {"capex": "Outflow negative"},
+    "financials": {"capex": "Outflow negative", "dividends_paid": "Outflow negative", "buybacks": "Outflow negative"},
     "insider_trades": {"value_usd": "Sale negative", "shares": "Sale negative"},
 }
 # Each expression applies only within one declared table and one aligned key.

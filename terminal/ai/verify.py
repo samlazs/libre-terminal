@@ -135,7 +135,7 @@ _NUM_RE = re.compile(
     rf"(?<![\w.^/@#&-])(?P<sign>[-+−])?(?:US(?=\$))?(?P<cur>{_MONEY})?(?(cur)[ \t]*)(?P<inner>[-+−])?"
     r"(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?![\d,]\d)"
     r"(?P<unit>%|[ \t]?(?i:percent|pct|bps?|billion|bln|bn|million|mln|mn|mm|thousand|trillion|tn|[x×bmkt])(?!\w))?"
-    r"(?P<suffix>[ \t]+(?:GBp|GBP|EUR|USD|JPY|INR|IDR|BRL|shares|points|barrels|vessels|cuts|banks)\b)?")
+    r"(?P<suffix>[ \t]+(?:GBp|GBP|EUR|USD|JPY|INR|IDR|BRL|CAD|AUD|CNY|TWD|CHF|KRW|HKD|MXN|ZAR|shares|points|barrels|vessels|cuts|banks)\b)?")
 _LABELS = re.compile(r"(?i)\b(?:(?<!\.)\d+(?:st|nd|rd|th|[yds])|(?:Form|H\.R\.)\s*\d+|(?:public law|pub\. l\.)\s*\d+-\d+"
                      r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d{4}|\d+[ -](?:months?|years?|days?|weeks?)|2s10s|13F(-HR)?)\b")
 
@@ -196,6 +196,8 @@ def _compare(item, cell):
     if value and (value < 0) != item["negative"]:
         return "sign"
     if kind and kind != unit and not (not unit and kind in ("index", "count", "ratio", "number", "fx")):
+        if kind == "index" and unit == "points":
+            return ""
         if not unit:
             return "unit"
         if {kind, unit} == {"%", "bp"}:

@@ -35,6 +35,14 @@ def _units(view):
     return _column_units(view) if view else {}
 
 
+def _contract_unit(unit):
+    if unit.startswith("¢/"):
+        return "USD" + unit[1:], .01
+    if unit.startswith("$/"):
+        return "USD" + unit[1:], 1
+    return {"pts": "index", "C$": "CAD", "% of par": "points"}.get(unit, unit), 1
+
+
 def _unit(view, field, row, data):
     currency = row.get("presentation_currency") or row.get("currency") or row.get("reported_currency") or data.get("currency")
     unit = (data.get("units") or {}).get(field) if isinstance(data.get("units"), dict) else None
@@ -47,12 +55,24 @@ def _unit(view, field, row, data):
         if unit == "ccy" and conv in (f"{str(currency).lower()} millions", "millions"):
             unit = "ccy mn"
     if view in ("board", "watchlist"):
-        from composite.markets.prices import is_yield
-        if is_yield(str(row.get("symbol") or "")):
+        from composite.markets.boards import FUTURES_UNITS, HORIZONS
+        from composite.markets.prices import INDEX_BASIS, fx_pair, is_crypto, is_yield
+        symbol = str(row.get("symbol") or "")
+        if is_yield(symbol):
             if field in ("price", "low52", "high52"):
-                unit = "percent"
-            elif field.startswith("chg"):
-                unit = "bp"
+                return "%", 1
+            if field == "chg" or field in dict(HORIZONS):
+                return "bp", 1
+        if field in ("price", "pair_last", "chg", "low52", "high52"):
+            if fx_pair(symbol):
+                return "fx", 1
+            if symbol in FUTURES_UNITS:
+                return _contract_unit(FUTURES_UNITS[symbol])
+            if symbol in INDEX_BASIS or symbol in ("^GSPC", "^VIX", "DX-Y.NYB"):
+                return "index", 1
+            if is_crypto(symbol) and symbol.endswith("-USD"):
+                return "USD", 1
+            unit = "ccy"
     unit = str(unit or _units(view).get(field) or "")
     if unit.startswith("in "):
         currency = row.get(unit[3:])
@@ -112,7 +132,55 @@ def _declare(cell, row, data, args):
     end = str(row.get(date) or "")
     period = _period(row, end) if date == "period_ending" else end
     entity = cell["entity"]
-    if view == "financials":
+    if view in ("board", "watchlist"):
+        from composite.markets.prices import fx_pair_label
+        pair = fx_pair_label(entity)
+        if pair and cell["unit"] == "fx":
+            entity = pair
+        if field in ("w1", "m1", "m3", "ytd", "y1") and cell["unit"] == "%":
+            cell["basis"] = row.get("basis") or data.get("convention")
+            if not cell["basis"]:
+                return
+        cell["stale"] |= bool(row.get("stale"))
+    elif view in ("comps", "snapshot"):
+        # Yahoo's comparable statistics have no observation date. Only the
+        # single-company snapshot dates its quote in the envelope.
+        if view == "snapshot":
+            end = end or str(data.get("as_of") or "")[:10]
+            if field == "shares_outstanding":
+                cell["unit"] = "shares"
+        period = end or "Undated snapshot"
+        cell["label"] = {"mcap_usd": "Market cap", "ev_usd": "Enterprise value", "div_yield": "Dividend yield",
+                         "pe": "Trailing P/E", "fwd_pe": "Forward P/E"}.get(field, field)
+    elif view == "earnings_history":
+        if field in ("eps_actual", "eps_est") and cell["unit"]:
+            cell["unit"] += "/share"
+            cell["basis"] = data.get("convention")
+    elif view == "futures_term_structure":
+        entity = f"{row['root']} {row['front_month']}"
+        cell["unit"], cell["scale"] = _contract_unit(str(row["unit"]))
+    elif view == "fx_carry":
+        entity = row["pair"]
+        if field in ("spot", "forward"):
+            cell["unit"] = "fx"
+    elif view == "fx_matrix":
+        # Only the dollar leg has a date in this row. Crosses require two independently dated legs.
+        entity = f"{row['ccy']}/USD"
+        if field == "USD":
+            cell["label"], cell["unit"] = "Rate", "fx"
+    elif view == "country_monitor":
+        entity = row["country"]
+        date = columns.MONITOR_DATES[field]
+        period = end = str(row.get(date) or "")
+        if date.endswith("_m") or date == "gdp_q":
+            if not re.fullmatch(r"\d{4}(?: Q[1-4]|-(?:0[1-9]|1[0-2]))", period):
+                return
+            date = "period"
+        if field in ("m3", "slope") and "older 3M" in str(row.get("rates_src")):
+            return
+        cell["label"] = {"policy": "Policy rate", "unemp": "Unemployment", "m3": "3-month rate",
+                         "y10": "10-year yield", "slope": "10-year less 3-month yield"}.get(field, field)
+    elif view == "financials":
         # Reject unknown dimensions, even with a single row. Numeric provider
         # lines may coexist with the attested subset but never name a new key.
         from composite.equity.financials import _META
@@ -124,14 +192,12 @@ def _declare(cell, row, data, args):
             return
         if row.get("basis") == "4q" and not row.get("is_ltm"):
             return
-        if field == "capex" and cell["value"] > 0:
+        if field in columns.CELL_SIGNS[view] and cell["value"] > 0:
             return
     elif view == "segments":
         period = end = field
         cell["label"] = row["measure"]
         cell["unit"], cell["scale"] = _unit("", "value", row, {})
-    elif view == "capital_alloc":
-        cell["scale"] = 10**6
     elif view == "holders_13f":
         cell["unit"], cell["scale"] = {"holders": ("count", 1), "shares_mn": ("shares", 10**6),
                                       "value_bn": ("USD", 10**9)}[field]
@@ -150,8 +216,15 @@ def _declare(cell, row, data, args):
         period = end = str(data.get("as_of") or "")
         cell["label"] = "weight"
     elif view == "consensus":
-        cell["label"] = "revenue" if field == "rev" else "eps"
-        cell["unit"] = str(data.get("currency") or "") + ("/share" if field == "eps" and data.get("currency") else "")
+        if not end and row["basis"] == "Zacks adj.":
+            from composite.equity.earnings import _parse_fiscal_month
+            span, _, month = row["period"].partition(" ")
+            if span in ("Q", "FY") and _parse_fiscal_month(month):
+                period = end = row["period"]
+                date = "period"
+        cell["label"] = field.replace("rev", "revenue")
+        if field in ("eps", "eps_low", "eps_high") and cell["unit"]:
+            cell["unit"] += "/share"
     elif view == "policy_rates":
         entity = row["country"]
     elif view == "sec_ftd":
@@ -165,7 +238,7 @@ def _declare(cell, row, data, args):
         return
     if date == "period_ending" and not re.search(r"\d{4}", period):
         return
-    cell.update(entity=entity, period=period, date=end or period, date_kind=role,
+    cell.update(entity=entity, period=period, date=end or period, date_kind=role if period != "Undated snapshot" else "Date",
                 dimensions={k: row[k] for k in dims}, sign=columns.CELL_SIGNS.get(view, {}).get(field),
                 heading=columns.header(cell["label"]), issue=None)
 
