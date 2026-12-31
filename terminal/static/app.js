@@ -761,22 +761,21 @@
     function row(dash) {
       var modified = dash.source === "app" && S.state.dashboards[dash.id];
       var here = !!S.cur && S.cur.id === dash.id;
-      box.appendChild(el("button", { class: "dash-item" + (here ? " active" : ""), type: "button", "aria-current": here ? "page" : null, title: dash.description || dash.name, onclick: function (e) { if (!beside(e, dash.id)) openDashboard(dash.id); }, onauxclick: function (e) { beside(e, dash.id); } },
+      box.appendChild(el("button", { class: "dash-item" + (here ? " active" : "") + (shown(dash) ? "" : " off"), type: "button", "aria-current": here ? "page" : null, title: (shown(dash) ? "" : "Not in your list. ") + (dash.description || dash.name), onclick: function (e) { if (!beside(e, dash.id)) openDashboard(dash.id); }, onauxclick: function (e) { beside(e, dash.id); } },
         [el("span", { class: "nm" }, dash.name), modified ? el("span", { class: "dot", title: "You customised this dashboard" }) : null]));
     }
+    function shown(d) { return !pages || d.source === "user" || (d.id.indexOf("app:") === 0 ? pages.shows(d.id, "") : pages.tabsOf(d).length > 0); }
     function match(d) { return !q || d.name.toLowerCase().indexOf(q) >= 0 || (d.description || "").toLowerCase().indexOf(q) >= 0; }
 
-    if (start && (!q || "start".indexOf(q) === 0)) {
-      var on = onStart(), aside = function (e) { if (!apart(e)) return false; showIn({ start: true, label: "Start" }, null); return true; };
-      box.appendChild(el("button", { class: "dash-item" + (on ? " active" : ""), type: "button", "aria-current": on ? "page" : null, title: "A few questions, answered at once, and your own work", onclick: function (e) { if (!aside(e)) showStart(); }, onauxclick: aside }, el("span", { class: "nm" }, "Start")));
-    }
     var mine = userDashboards().filter(match);
     box.appendChild(el("div", { class: "dash-sec" }, [el("span", null, "My dashboards"), el("button", { class: "icon-btn", type: "button", icon: "plus", title: "New dashboard", onclick: newDashboard })]));
     mine.forEach(row);
     if (!mine.length && !q) box.appendChild(el("div", { class: "muted small", style: { padding: "2px 8px 6px" } }, "None yet. Press + to build one."));
 
-    S.sections.forEach(function (sec) {
-      var list = templates().filter(function (d) { return d.section === sec.id && match(d); });
+    var all = templates().filter(match), chosen = all.filter(function (d) { return shown(d) || S.cur && S.cur.id === d.id; }), order = pages ? pages.ordered(chosen) : chosen;
+    var rest = q ? all.filter(function (d) { return chosen.indexOf(d) < 0; }) : [];
+    S.sections.slice().sort(function (a, b) { return place(a) - place(b); }).forEach(function (sec) {
+      var list = order.filter(function (d) { return d.section === sec.id; });
       if (sec.id === "sources") list.sort(function (a, b) { return a.name.localeCompare(b.name); });
       if (!list.length) return;
       var open = q ? true : !collapsed(sec.id) || (S.cur && S.cur.section === sec.id && S.state.ui.collapsed[sec.id] == null && sec.id !== "sources");
@@ -787,6 +786,11 @@
       box.appendChild(head);
       if (open) list.forEach(row);
     });
+    /** Sections in the order of what is in them; one with nothing in it is not drawn. */
+    function place(sec) { var i = order.findIndex(function (d) { return d.section === sec.id; }); return i < 0 || sec.id === "sources" ? 1e6 : i; }
+    if (rest.length) { box.appendChild(el("div", { class: "dash-sec" }, el("span", null, "Not in your list"))); rest.forEach(row); }
+    var foot = $("page-choice");
+    if (foot && pages) T.keepFocus(foot, function () { foot.textContent = ""; foot.append.apply(foot, pages.row()); });
   }
 
   // ---------- dashboards ----------
@@ -934,18 +938,18 @@
     return p.tab && !p.card ? "The card is no longer on " + p.d.name + " › " + p.tab.name + "." : (name || "The page") + " was removed since.";
   }
   /** A tab the reader took off a shipped dashboard, there again. */
-  function putBack(id, tabId) {
+  function putBack(id, tabId, stay) {
     var saved = S.state.dashboards[id];
     if (saved) {
       saved.hiddenTabs = (saved.hiddenTabs || []).filter(function (t) { return t !== tabId; });
       T.saveState();
     }
-    openDashboard(id, tabId);
+    if (stay) { paintSidebar(); pages.again(); } else openDashboard(id, tabId);
   }
   /** Take the page off the screen: something that is no dashboard comes. */
   function leave() {
     if (S.cur) leaving();
-    if (start) start.hide();
+    if (pages) pages.hide();
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
     S.cards.forEach(function (c) { c.destroy(); });
@@ -957,26 +961,29 @@
     paintTitle(); paintSidebar(); paintTabs(); paintGroups(); paintFold(); paintAIBlocks(); paintEmpty();
     if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange();
   }
-  /** The page of questions. The preview on the web does not load start.js: it has no service to ask. */
-  var start = T.startPage ? T.startPage({
-    open: function (id, tab, picks) { openDashboard(id, tab, false, picks); }, own: userDashboards, shipped: shipped, worked: function () { return !untouched(); }, newDashboard: function () { newDashboard(); },
-    last: function () {
-      var at = lastSeen(), p = at && placeOf({ dash: at.id, tab: at.tab }), mine = p && p.d && Object.assign({}, (S.state.groups || {})[at.id], routes.chosen(at.id));
-      var who = mine && p.d.groups.map(function (g) { return !blank(mine[g.name]) && T.selection.entity(g.paramName) && !g.startUrl ? T.idLabel(g.paramName, String(mine[g.name])) : ""; }).filter(Boolean)[0];
-      return p && p.d ? p.d.name + " › " + (p.tab || p.d.tabs[0] || {}).name + (who ? " · " + who : "") : "";
+  /** Which pages a person sees (pages.js). The preview on the web does not load it and shows every page. */
+  var pages = T.choosePages ? T.choosePages({
+    S: S, generated: function () { return S.generated; }, renamed: function (id, tab) { var d = shipped(id); return d && d.renamed && hasOwn(d.renamed, tab) ? d.renamed[tab] : ""; },
+    hand: function (id, tab) {
+      var mine = S.state.dashboards[id];
+      return !!mine && (hasOwn(mine.overrides || {}, tab) || (mine.tabs || []).some(function (t) { return t.id === tab && t.edited; }));
     },
-    back: function () { var at = lastSeen(); openDashboard(at.id, at.tab); },
-    setting: function () { return S.state.ui.open || "last"; }, choose: function (v) { T.setOpening(v); }
+    gone: function (id) { return (S.state.dashboards[id] || {}).hiddenTabs || []; }, sources: function () { return S.sourceApps.length > 0; },
+    open: function (id, tab) { openDashboard(id, tab); }, show: function () { showPages(); }, worked: function () { return !untouched(); },
+    changed: function () { paintSidebar(); paintTabs(); }, putBack: function (id, tab) { putBack(id, tab, true); }
   }) : null;
-  function onStart() { return !!S.view && S.view.kind === "start"; }
+  document.addEventListener("saved-work", function () { if (pages) pages.again(); });      // another window chose
+  function onPages() { return !!S.view && S.view.kind === "pages"; }
+  /** The tabs of a dashboard that are among the reader's pages, all of them when none is. */
+  function listed(d) { var on = pages ? pages.tabsOf(d) : d.tabs; return on.length ? on : d.tabs; }
   /** f: a step to come back to. */
-  function showStart(f) {
-    if (!f && !onStart()) routes.step();
+  function showPages(f, begin) {
+    if (!f && !onPages()) routes.step();
     leave();
-    S.view = { kind: "start", address: "#/start", again: start.again };
+    S.view = { kind: "pages", address: "#/pages", again: pages.again };
     paintView();
     $("canvas-wrap").scrollTop = 0;
-    start.show($("canvas-wrap"), f);
+    pages.show($("canvas-wrap"), begin);
     if (f && f.scroll) $("canvas-wrap").scrollTop = f.scroll;
     routes.mark();
   }
@@ -985,28 +992,29 @@
     var p = T.privateState(), some = function (o) { return !!o && Object.keys(o).length > 0; };
     return !lastSeen() && !some(S.state.dashboards) && !some(S.state.groups) && !some(p.recent) && !some(p.watchlists) && !some(p.notes);
   }
-  /** What the terminal opens with: "last" (where the reader left off), "start", or one page {dash, tab}. */
+  /** What the terminal opens with: "last" (where the reader left off) or one page {dash, tab}. */
   T.opening = function () {
-    if (!start || S.stateBroken) return null;
-    var now = S.state.ui.open || "last", kept = typeof now === "object" ? now : null, here = S.cur && { dash: S.cur.id, tab: S.tabId }, all = [{ label: "Where I left off", value: "last" }, { label: "Start", value: "start" }];
+    if (T.DEMO || S.stateBroken) return null;
+    var now = S.state.ui.open, kept = plainObj(now) ? now : null, here = S.cur && { dash: S.cur.id, tab: S.tabId }, all = [{ label: "Where I left off", value: "last" }];
     [kept, here].forEach(function (at) {
       var p = at && placeOf(at), v = at && JSON.stringify({ dash: at.dash, tab: at.tab });
       if (at && !all.some(function (o) { return o.value === v; })) all.push({ label: p.tab ? "Always " + p.d.name + " › " + p.tab.name : "A page that was removed since", value: v });
     });
-    return { value: kept ? JSON.stringify({ dash: kept.dash, tab: kept.tab }) : now, options: all };
+    return { value: kept ? JSON.stringify({ dash: kept.dash, tab: kept.tab }) : "last", options: all };
   };
   T.setOpening = function (v) {
     if (S.stateBroken) return;
-    S.state.ui.open = v.charAt(0) === "{" ? JSON.parse(v) : v === "start" ? v : "last";
+    S.state.ui.open = v.charAt(0) === "{" ? JSON.parse(v) : "last";
     T.saveState();
   };
-  T.openStart = start && function () { showStart(); };
+  T.openPages = pages && function () { showPages(); };
+  T.showEveryPage = pages && function () { pages.everything(); };
   var routes = T.routes({
     S: S, shipped: shipped, addressed: T.addressHistory, paintBack: paintBack, gone: showGone, goneText: goneText,
-    frame: function (bare) { return onStart() ? Object.assign({ start: true, label: "Start", scroll: $("canvas-wrap").scrollTop }, start.frame()) : currentFrame(bare); },
-    shows: function (f) { return f.start ? !!start : !!placeOf(f).card; },
+    frame: function (bare) { return onPages() ? { pages: true, label: "My pages", scroll: $("canvas-wrap").scrollTop } : currentFrame(bare); },
+    shows: function (f) { return f.pages ? !!pages : !!placeOf(f).card; },
     show: function (f, quiet) {
-      if (f.start) return showStart(f);
+      if (f.pages) return showPages(f);
       var go = function () { return openDashboard(f.dash, f.tab, quiet, f.groups, f, f.refs); }, p = f.asked && placeOf(f);
       if (p && !p.card) return showGone(p.tab ? { title: "You removed this card", text: "It is on " + p.d.name + " › " + p.tab.name + " as shipped, but not on yours.", dash: f.dash, tab: f.tab, address: f.address }
         : { title: "You removed this page", text: "It belongs to " + p.d.name + " as shipped, but you took it off yours.", hidden: true, dash: f.dash, tab: f.tab, address: f.address });
@@ -1014,22 +1022,22 @@
     },
     start: function (named) {
       if (!named) openDefault(true);
-      else if (start) showStart();
-      else showGone({ title: "No such page", text: "This preview has no Start page.", address: "#/start" });
+      else if (pages) showPages();
+      else showGone({ title: "No such page", text: "This preview shows every page.", address: "#/pages" });
     },
     passed: function (f) { T.toast((f.label || "That page").split(" · ")[0] + " was removed since. This is the page beside it.", true, 6000); },
     /** The name of the browser's tab: the page, and what was chosen on it when the address says so too. */
     title: function (address) {
       var d = S.cur && address !== "#/own" && shipped(S.cur.id), tab = d && d.tabs.find(function (t) { return t.id === S.tabId; }), card = tab && S.solo && tab.items.find(function (it) { return it.uid === S.solo; });
       var who = tab && T.addressHistory() && S.cur.groups.map(function (g) { return g.value && address.indexOf(g.name + "=") > 0 && T.selection.entity(g.paramName) ? T.idLabel(g.paramName, String(g.value)) : ""; }).filter(Boolean)[0];
-      if (onStart()) return document.title = "Start · " + T.product;
+      if (onPages()) return document.title = "My pages · " + T.product;
       document.title = [who, card && T.names.item(card), tab && tab.name, d && d.name, T.product].filter(Boolean).join(" · ");
     },
     /** Where the keyboard goes on after a jump: what it was on, if that is still there, else the open tab. */
     focus: function () {
       var at = document.activeElement;
       if (at && at !== document.body && at.isConnected) return;
-      var to = document.querySelector("#tabs .tab.active .tab-go, #start .st-job[aria-pressed=true]") || document.querySelector("#start .st-job, #empty:not(.hidden) button") || $("canvas-wrap");
+      var to = document.querySelector("#tabs .tab.active .tab-go") || pages && pages.focus() || document.querySelector("#empty:not(.hidden) button") || $("canvas-wrap");
       if (to && !document.querySelector(".modal-bg")) { T.parked = to; to.focus({ preventScroll: true }); }      // parked: a card that finds its old row may take it from there
     }
   });
@@ -1048,7 +1056,7 @@
   function beside(e, id, tabId) {
     if (!apart(e)) return false;
     var d = onlyShow(function () { return findDashboard(id); });
-    if (d) showIn({ dash: id, tab: tabId || d.tabs[0].id, label: d.name, groups: Object.assign({}, routes.chosen(id)), live: new Map(), starts: [], scroll: 0 }, null);
+    if (d) showIn({ dash: id, tab: tabId || listed(d)[0].id, label: d.name, groups: Object.assign({}, routes.chosen(id)), live: new Map(), starts: [], scroll: 0 }, null);
     return true;
   }
   T.where = routes;
@@ -1060,20 +1068,20 @@
     if (d.renamed && hasOwn(d.renamed, tabId)) tabId = d.renamed[tabId];
     var target = d.tabs.find(function (t) { return t.id === tabId; });
     if (returning && !target) return false;
-    tabId = (target || d.tabs[0]).id;
+    tabId = (target || listed(d)[0]).id;
     var mine = routes.chosen(id);                  // this window's own choices, whatever another window has saved since
     if (mine) d.groups.forEach(function (g) {
       desk.docHeld(g);
       if (hasOwn(mine, g.name) && (g.syncFrom || g.resetWith || !blank(mine[g.name]))) g.value = mine[g.name];
     });
     var changes = T.selection.changes(d.groups, picks || {});
-    if (!returning && onStart()) pushOrigin();
+    if (!returning && onPages()) pushOrigin();
     else if (!returning && S.cur && (S.cur.id !== id || S.tabId !== tabId ||
         Array.from(changes.keys()).some(function (g) { return T.selection.entity(g.paramName); }))) pushOrigin();
     if (S.cur) leaving();
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
-    if (start) start.hide();
+    if (pages) pages.hide();
     S.cur = d; S.tabId = tabId; S.view = null; S.solo = returning && returning.solo || null; held = returning && returning.live || null;
     changes.forEach(function (value, g) { desk.docHeld(g); g.value = value; started.delete(g); if (!returning || returning.starts.indexOf(g.name) < 0) rememberGroup(g); });
     if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); forgetGroup(g); } });
@@ -1113,7 +1121,7 @@
   function paintTitle() {
     var d = S.cur, sec = d && S.sections.filter(function (s) { return s.id === d.section; })[0], title = $("dash-title");
     title.textContent = "";
-    if (!d) { title.title = ""; title.textContent = onStart() ? "Start" : ""; return; }
+    if (!d) { title.title = ""; title.textContent = onPages() ? "My pages" : ""; return; }
     if (sec && d.source !== "user") title.appendChild(el("span", { class: "crumb" }, sec.name + " › "));
     title.appendChild(document.createTextNode(d.name));
     title.title = d.description || d.name;
@@ -1125,7 +1133,7 @@
   }
   function openDefault(preserveLast) {
     var set = (S.state.ui || {}).open, last = set && set.dash ? { id: set.dash, tab: set.tab } : lastSeen();
-    if (start && (set === "start" || !set && !S.stateBroken && untouched())) return showStart();
+    if (pages && !plainObj(set) && !S.stateBroken && untouched()) return showPages(null, true);
     if (last && openDashboard(last.id, last.tab, preserveLast)) return;
     if (openDashboard(HOME, null, preserveLast)) return;
     var first = templates()[0] || userDashboards()[0];
@@ -1153,17 +1161,21 @@
     var builtIn = tpl ? (tpl.tabs || []).some(function (bt) { return bt.id === t.id; }) : !userTab(t, null);
     if (builtIn) (S.cur.hiddenTabs = S.cur.hiddenTabs || []).push(t.id);      // a removed built-in tab stays removed
     touch();
-    openTab(S.cur.tabs.some(function (o) { return o.id === S.tabId; }) ? S.tabId : S.cur.tabs[0].id);
+    openTab(S.cur.tabs.some(function (o) { return o.id === S.tabId; }) ? S.tabId : listed(S.cur)[0].id);
   }
   /** What can be done with one tab: its right-click menu, and part of the dashboard menu for the open one. */
   function tabItems(t) {
     return [{ label: "Rename tab…", onClick: function () { renameTab(t); } }]
+      .concat(pages && S.cur.id.indexOf("d:") === 0 && listed(S.cur).length > 1 && pages.shows(S.cur.id, t.id) && shipped(S.cur.id).tabs.some(function (o) { return o.id === t.id; }) ? [{ label: "Take off my list", onClick: function () { pages.tick(S.cur.id, t.id, false); if (t.id === S.tabId) openTab(listed(S.cur)[0].id); } }] : [])
       .concat(S.cur.tabs.length > 1 ? [{ label: "Delete tab…", danger: true, onClick: function () { deleteTab(t); } }] : []);
   }
   function paintTabs() {
     var nav = $("tabs"); nav.textContent = "";
+    paintLine();
     if (!S.cur) return;
+    var on = pages ? pages.tabsOf(S.cur) : S.cur.tabs, off = S.cur.tabs.filter(function (t) { return on.indexOf(t) < 0 && t.id !== S.tabId; });
     S.cur.tabs.forEach(function (t) {
+      if (off.indexOf(t) >= 0) return;
       var here = t.id === S.tabId, tab = el("div", { class: "tab" + (here ? " active" : ""), title: "Double-click to rename, right-click for more" },
         el("button", { class: "tab-go", type: "button", "aria-current": here ? "page" : null }, t.name));
       // only the open tab has the cross: it keeps its own place there, and no tab is lost by a slip of the hand on the way
@@ -1174,6 +1186,11 @@
       tab.addEventListener("contextmenu", function (e) { e.preventDefault(); T.menu(tab, tabItems(t)); });
       nav.appendChild(tab);
     });
+    if (off.length) {                                             // tabs that are not among one's pages: one step away
+      var more = el("button", { class: "tab-more", type: "button", "aria-haspopup": "menu", title: "Tabs of this dashboard that are not in your list" }, off.length + " more");
+      more.addEventListener("click", function () { T.menu(more, off.map(function (t) { return { label: t.name, onClick: function () { openTab(t.id); } }; }).concat(["sep", { label: "Choose pages…", onClick: function () { showPages(); } }])); });
+      nav.appendChild(more);
+    }
     nav.appendChild(el("button", { class: "icon-btn tab-add", type: "button", icon: "plus", title: "Add tab", onclick: addTab }));
     // tabs wider than the window (Company at 1440 px clipped "Sho…"; review G2): arrows at both ends, the wheel scrolls
     // sideways; the arrows show only while there is more to see on their side
@@ -1191,6 +1208,14 @@
     }
     showTab(nav);
     tabArrows(nav);
+  }
+  /** Above the cards: what this page is for, and that it is not in the list. */
+  function paintLine() {
+    var box = $("page-line"), tab = curTab(), says = pages && box && !S.solo && tab ? pages.line(S.cur, tab) : null;
+    if (!box) return;
+    box.textContent = "";
+    box.classList.toggle("hidden", !says);
+    if (says) box.append.apply(box, says.filter(Boolean));
   }
   /** The open tab is in sight, clear of the arrows, also after the window or a drawer changed its room. */
   function showTab(nav) {
@@ -1734,6 +1759,7 @@
     paintAIBlocks();
     paintEmpty();
     if (!preserveLast) remember();
+    if (pages && !S.previewing) pages.seen(S.cur.id, tabId);
     checkAll();
     if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange();
   }
@@ -1797,7 +1823,7 @@
   function checkAll() { S.cards.forEach(function (c) { c.check(); }); }
   function paintEmpty() {
     var e = $("empty"), tab = curTab();
-    var isEmpty = !onStart() && (!tab || !tab.items.length || S.solo && !S.cards.length) && !hasAIBlocks();
+    var isEmpty = !onPages() && (!tab || !tab.items.length || S.solo && !S.cards.length) && !hasAIBlocks();
     e.classList.toggle("hidden", !isEmpty);
     if (!isEmpty) return;
     e.textContent = "";

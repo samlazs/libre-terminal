@@ -1,6 +1,8 @@
 # suite win32 darwin linux [core|browser [case ...]]   (default core, see run_all.py)
 # Offline clean-checkout minima. Windows install_guard excludes conditional long-path refusal.
 # test_backend_wrapper excludes the private render helper. See refresh_minimums.py.
+# lt-allow-loss: scripts/tests/test_start_page.py: the page it tested is gone; what still holds (opening page, one-card window, written-out jumps) is in test_pages.
+# lt-allow-loss: scripts/tests/minimums.txt: test_start_page went with its page, test_pages stands in its place.
 # lt-allow-loss: scripts/tests/minimums.txt: test_columns was counted with recorded catalogs present; a clean checkout has none and checks 1018.
 # lt-allow-loss: scripts/tests/minimums.txt: test_look counts one check for every style rule, so removing a rule lowered it; the minimum keeps a margin.
 # lt-allow-loss: scripts/tests/minimums.txt: test_backend_wrapper was last counted with the private render helper present; a clean checkout has one check fewer.
@@ -175,6 +177,7 @@ test_page_place 7 7 7 browser
 test_page_return 8 8 8 browser
 test_page_stays 5 5 5 browser
 test_page_turns 9 9 9 browser
+test_pages 145 145 145 browser
 test_patch_registry 33 33 33
 test_peer_ratios 19 19 19
 test_peer_selection 123 123 123
@@ -194,7 +197,6 @@ test_request_body 37 37 37 browser
 test_returns 38 38 38
 test_revisions 55 55 55
 test_routes 45 45 45 browser
-test_start_page 53 53 53 browser
 test_risk 90 90 90
 test_saved_layout 42 42 42 browser
 test_search 470 470 470 browser

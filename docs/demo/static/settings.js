@@ -68,7 +68,7 @@
     if (opening) {
       var opens = T.dropdown({ value: opening.value, options: opening.options, width: 300, always: true, onChange: T.setOpening });
       opens.setAttribute("aria-label", "The terminal opens with");
-      into.append(head("Opening page"), row("The terminal opens with", "Start has a few questions with their answers, and your own work. To always begin on another page, open that page first, then choose it here.", [opens]));
+      into.append(head("Opening page"), row("The terminal opens with", "To always begin on the same page, open that page first, then choose it here.", [opens]));
     }
     if (!T.DEMO && T.setAddressHistory) {
       into.append(head("Address of a page"));

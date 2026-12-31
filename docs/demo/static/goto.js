@@ -330,7 +330,7 @@ window.T.gotoCommands = function (page) {
     keys: function () { openSettings("keys"); }, "key-eia": function () { openSettings("keys", "EIA_API_KEY"); },
     "key-bls": function () { openSettings("keys", "BLS_API_KEY"); }, "key-fred": function () { openSettings("keys", "FRED_API_KEY"); },
     "ai-settings": function () { openSettings("ai"); }, "ai-chat": function () { $("btn-ai").click(); }, chat: function () { $("btn-chat").click(); },
-    help: function () { openSettings("help"); }, start: function () { T.openStart(); }, report: function () { T.report(); }, data: function () { openSettings("data"); }
+    help: function () { openSettings("help"); }, pages: function () { T.openPages(); }, "all-pages": function () { T.showEveryPage(); T.toast("Every page is shown."); }, report: function () { T.report(); }, data: function () { openSettings("data"); }
   };
   /**
    * One box for everything: securities, every dashboard, page and card, countries, bills, IDs and actions. It is all found on this
@@ -361,7 +361,7 @@ window.T.gotoCommands = function (page) {
         value: set, recent: T.sec.recent().map(function (r) { return r.s; }), empty: q.trim() ? null : start(), now: Date.now(),
         lists: (T.privateState().watchlists || []).reduce(      // the reader's own, not the example list
           function (all, l) { return all.concat(l.symbols); }, []),
-        offer: !preview(), without: preview() ? ["restart", "stop", "keys", "key-eia", "key-bls", "key-fred", "ai-settings", "ai-chat", "chat", "start"] : null
+        offer: !preview(), without: preview() ? ["restart", "stop", "keys", "key-eia", "key-bls", "key-fred", "ai-settings", "ai-chat", "chat", "pages", "all-pages"] : null
       };
     }
     function find(q) {

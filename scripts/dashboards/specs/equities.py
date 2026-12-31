@@ -11,6 +11,7 @@ from ..dsl import (
     HYPERSCALERS,
     T,
     D,
+    P,
     SYMBOL,
     REPORT,
     PERF,
@@ -111,7 +112,20 @@ DASHBOARDS = [
             [W("sec/as_filed_statement", 40, 16)],        # the SEC income, balance and cash flow statements are the Source menu of Financials (layout review 2.5)
         ], auto=[W("nasdaq/equity/filings_viewer", 20, 16), W("equity/compare/company_facts", 20, 16, params={"fact": "NetIncomeLoss"}),        # every filer has it; "Revenues", the default, ends in 2018 for Apple
                 "equity/fundamental/reported_financials"]),
-    ], groups=[SYMBOL, REPORT], more=["equity/fundamental/*"]),
+    ], groups=[SYMBOL, REPORT], more=["equity/fundamental/*"],
+      about={
+          "Overview": P("shares 1, options 2, bonds 3 research", "One company at a glance: key figures, chart, what happened last, what comes next, and its peers."),
+          "Price & Peers": P("shares 1", "How the share did against the market and against similar companies."),
+          "Financials": P("shares 2 research income picture, shares 3, bonds 3 research", "What the company sold, earned, owns and owes, year by year."),
+          "Segments": P("shares 2 research, shares 3", "Which products and regions the sales come from."),
+          "Growth & Ratios": P("shares 2 research income, shares 3", "Growth, margins, returns and how expensive the share is against its past."),
+          "Estimates": P("shares 2 research trade news, shares 3, options 2", "What analysts expect, how the last report compared, and the earnings call."),
+          "Ownership & Insiders": P("shares 2 research, shares 3", "Who owns the company, and what its managers buy and sell."),
+          "Shorts & Dark Pool": P("shares 2 trade, shares 3, options 3", "How many bet on a falling price, and trading away from the exchange.", where="us"),
+          "Dividends & Events": P("shares 1", "Dividends paid, splits and what the company announced."),
+          "Options": P("options 2", "All options on this share, and the volatility they imply."),
+          "Filings & SEC Data": P("shares 2 research, shares 3, bonds 3 research", "The company's official reports to the SEC, readable here.", where="us"),
+      }),
 
     D("eq-screen", "Screeners & Movers", "equities", "Find stocks: screeners, daily movers, sectors and industries, relative rotation, symbol lookup.", [
         # layout review 1.3: today's movers (an 18-row strip) on top of the screeners, one tab instead of two
@@ -131,7 +145,13 @@ DASHBOARDS = [
                                        "equity/ownership/form_13f", "sec/institutions_search", "equity/ownership/government_trades", "regulators/sec/institutions_search",
                                        "nasdaq/markets/status", W("sec/sic_search", params={"query": "software"}), "sec/symbol_map", "sec/cik_map", "yfinance/private_companies", "finra/equity/securities",
                                        "re:regulators/sec/(symbol_map|cik_map|sic_search)", "sec/schema_files", X("filer_13f", 40, 22)]),
-    ], more=["equity/discovery/*", "equity/*"]),
+    ], more=["equity/discovery/*", "equity/*"],
+      about={
+          "Screener & Movers": P("shares 2", "Today's biggest gains and losses, and a search for shares by figures you set."),
+          "Sectors & Industries": P("shares 2, funds 3", "Which parts of the economy lead and lag on the stock market."),
+          "Themes": P("shares 2 trade news picture, shares 3, funds 3", "Groups of shares by story, such as artificial intelligence or defense."),
+          "Lookup & Reference": P("shares 3", "Find a company's ticker or number, and what large investors hold."),
+      }),
 
     D("eq-canada", "Canada (TMX)", "equities", "Toronto Stock Exchange: company pages, fundamentals, screener, movers, insiders, short interest and news.", [
         T("Company", auto=["tmx/equity/asset_info/view", "tmx/equity/fundamental/*", "tmx/equity/filings_view", "tmx/equity/ownership/insider_transactions"]),
@@ -140,7 +160,12 @@ DASHBOARDS = [
         # ranked news on the TMX ticker (RY -> RY.TO: Canadian press, TMX releases), the issuer's own releases beside it, other TMX feeds in a library
         T("News", rows=[[NEWS(24, 24, subject="symbol", listing="TO", title="Company news"), W("tmx/news/feed", 16, 24, title="Issuer releases (TMX)")],
                         [LIB("More TMX news feeds", ["tmx/news/market", "tmx/news/search", "tmx/news/blog"], 40, 20, first="tmx/news/market")]]),
-    ], groups=[dict(SYMBOL, value="RY")], more=["tmx/equity/*", "tmx/etf/*", "tmx/index/*", "tmx/markets/*", "tmx/news/*"]),
+    ], groups=[dict(SYMBOL, value="RY")], more=["tmx/equity/*", "tmx/etf/*", "tmx/index/*", "tmx/markets/*", "tmx/news/*"],
+      about={
+          "Company": P("shares 2", "One company listed in Canada: profile, figures and insiders.", where="canada"),
+          "Market": P("shares 1", "The Toronto exchange today, with a screener.", where="canada"),
+          "News": P("shares 2", "News and releases of companies listed in Canada.", where="canada"),
+      }),
 
     D("eq-nordic", "Nordics (Nasdaq Nordic)", "equities", "Stockholm, Copenhagen, Helsinki and Iceland: screener, fundamentals, movers, bonds and news. Tickers look like VOLV B or NOVO B.", [
         # an index board first (Yahoo, keyless), then the exchange's own lists
@@ -150,7 +175,12 @@ DASHBOARDS = [
         # the exchange's reference lists (holidays, trading hours) close the Market tab; anything new from the exchange lands here
         T("Rates & Derivatives", auto=["nasdaq/nordic/bond_yields", "nasdaq/nordic/mortgage_rates", "nasdaq/nordic/index_factors", "nasdaq/nordic/derivatives_volume", "nasdaq/nordic/knocked_out",
                                        "nasdaq/nordic/*"]),
-    ], groups=[dict(SYMBOL, value="VOLV B")]),
+    ], groups=[dict(SYMBOL, value="VOLV B")],
+      about={
+          "Market": P("shares 1", "The exchanges of Stockholm, Copenhagen, Helsinki and Iceland today.", where="nordic"),
+          "Company": P("shares 2", "One company listed in the Nordic countries.", where="nordic"),
+          "Rates & Derivatives": P("bonds 2, shares 3, options 3", "Nordic bond and mortgage rates, and derivatives of the exchange.", where="nordic"),
+      }),
 
     # ============================================================ INDICES / ETFs / FUNDS
     D("indices", "Indices", "funds", "Index levels, history, constituents, valuation multiples and volatility.", [
@@ -166,7 +196,13 @@ DASHBOARDS = [
                               [W("derivatives/futures/curve", 20, 16, provider="cboe", params={"symbol": "VX"}, title="VIX futures curve", plot={"x": "expiration", "ys": ["price"], "split": "", "type": "line"}),
                                W("cboe/futures/settlement_prices", 20, 16)],
                               [X("vol_regime", 40, 18)]]),
-    ], more=["index/*"]),
+    ], more=["index/*"],
+      about={
+          "World Indices": P("shares 1, funds 1, options 2", "How the stock markets of the world are doing."),
+          "History & Constituents": P("shares 3, funds 3", "The long history of an index and what is in it."),
+          "Valuation": P("shares 2 research picture, shares 3, funds 2", "How expensive the S&P 500 is against its own past."),
+          "Volatility": P("options 1, shares 2 trade picture, shares 3", "How much movement the market expects: the VIX and its curve."),
+      }),
 
     D("etfs", "ETFs & Mutual Funds", "funds", "ETF profiles, holdings, exposures and flows; mutual-fund analytics; fund regulatory filings.", [
         # holdings, sector and country weights take the source that covers the ETF (Yahoo/SEC for SPY, TMX for XIU.TO)
@@ -186,5 +222,11 @@ DASHBOARDS = [
         T("Fund Filings (N-PORT)", rows=[[X("etf_overlap", 20, 18), W("sec/nport_fund_metrics", 20, 18, title="Fund performance & flows (N-PORT)")],
                                          [W("etf/nport_disclosure", 40, 18, title="Full portfolio holdings (N-PORT)", sort="weight:desc")]],
           groups=["Symbol"]),
-    ], groups=[dict(SYMBOL, value="SPY"), {"name": "Fund", "paramName": "symbol", "value": "VFIAX"}], more=["etf/*"]),
+    ], groups=[dict(SYMBOL, value="SPY"), {"name": "Fund", "paramName": "symbol", "value": "VFIAX"}], more=["etf/*"],
+      about={
+          "ETF Profile": P("funds 1", "One fund at a glance: what it holds, costs and returned."),
+          "ETF Search & Movers": P("funds 1", "The large funds today, and a search for others."),
+          "Mutual Funds": P("funds 2 research income, funds 3", "One mutual fund: returns, risk, rating and what it holds."),
+          "Fund Filings (N-PORT)": P("funds 2 research income, funds 3", "How much two funds overlap, and every position a fund reports.", where="us"),
+      }),
 ]

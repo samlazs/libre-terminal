@@ -839,6 +839,17 @@ def _valid_private(p):
     return True
 
 
+def _valid_setup(s):
+    """Which pages a person sees (static/pages.js): only words of the program and names of pages, nothing a person wrote."""
+    if s is None:
+        return True
+    lists, ticks = ("who", "follow", "where", "known"), ("own", "before")
+    return (isinstance(s, dict) and not set(s) - {"v", "all", "much", *lists, *ticks} and isinstance(s.get("all", True), bool)
+            and s.get("much", 1) in (1, 2, 3) and all(isinstance(s.get(k, []), list) and len(s.get(k, [])) <= 2000 for k in lists)
+            and all(isinstance(s.get(k, {}), dict) and all(v in (0, 1) for v in s.get(k, {}).values()) for k in ticks)
+            and all(isinstance(x, str) and re.fullmatch(r"[a-z0-9:/()._-]{1,120}", x) for k in (*lists, *ticks) for x in s.get(k, [])))
+
+
 def validate_state(obj, *, stored=False) -> str | None:
     """Refuse unknown writes. Keep opaque sections already on disk across a downgrade."""
     if not isinstance(obj, dict):
@@ -857,6 +868,8 @@ def validate_state(obj, *, stored=False) -> str | None:
             return "forbidden or misplaced state field"
     if not isinstance(obj.get("ui", {}).get("addr", True), bool):
         return "invalid address history setting"
+    if not stored and not _valid_setup(obj.get("ui", {}).get("setup")):         # one already on disk is left out by the page
+        return "invalid choice of pages"
     if "private" in obj and not _valid_private(obj["private"]):
         return "invalid private state"
     if any(k in obj for k in PRIVATE_SHAPE):

@@ -707,6 +707,14 @@ def build(report=False, seed=False):
             name = "More" if len(eps) <= 14 else f"More ({i // 14 + 1}/{(len(eps) + 13) // 14})"
             dash["tabs"].append({"id": slug(name), "name": name, "items": items})
 
+    # What each page is about (P() in the specs), beside the dashboards and not in them: it is no part of a layout. A tab made here, for functions
+    # without a place, is for those who want all details of what the dashboard is about
+    guide = {}
+    for d in out:
+        about = d["_spec"]["about"]
+        rest = {"for": [[t, 3, []] for t in sorted({w[0] for p in about.values() for w in p["for"]})], "where": [], "line": "", "rest": True}
+        guide[d["id"]] = {t["id"]: about.get(re.sub(r" \(\d+/\d+\)$", "", t["name"]), rest) for t in d["tabs"]}
+
     key_cards = {}
     for d in out:
         d.pop("_spec")
@@ -736,7 +744,7 @@ def build(report=False, seed=False):
             titles[w] = TITLES[ep]
     stamp = composite.mtl_time(time.time())                 # shown on Data status: Montreal time like every card
     # no release key either with the legacy backend: the page must not record 1.3 as applied on ids the map does not describe
-    result = {"app": VERSION, "madeFor": start_state.made_for(VERSION, bool(defs.get("v4")), have_keys), "generated": stamp, "layoutRev": "" if defs.get("v4") else layout_rev(), "sections": [{"id": s, "name": n} for s, n in SECTIONS], "dashboards": out, "concepts": concepts, "columns": colspecs, "titles": titles,
+    result = {"app": VERSION, "madeFor": start_state.made_for(VERSION, bool(defs.get("v4")), have_keys), "generated": stamp, "layoutRev": "" if defs.get("v4") else layout_rev(), "sections": [{"id": s, "name": n} for s, n in SECTIONS], "dashboards": out, "guide": guide, "concepts": concepts, "columns": colspecs, "titles": titles,
               "status": {"generated": stamp, "broken": broken_rows, "keys": keys}}
     result["cardReads"] = {k: v for k, v in getattr(load, "reads", {}).items() if ("v5", k) in wid_ep}
     if seed:                                                # the copy that comes with the program: the same bytes for the same dashboards

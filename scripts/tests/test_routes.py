@@ -18,7 +18,7 @@ from _routes import BUILT, HELP, now, serve  # noqa: E402
 
 PICTURES = sys.argv[sys.argv.index("--pictures") + 1] if "--pictures" in sys.argv else None
 srv, URL = serve()
-page = Page(URL + "#/markets/overview", 1600, 1000)      # without an address a new installation opens Start: test_start_page
+page = Page(URL + "#/markets/overview", 1600, 1000)      # without an address a new installation opens the choice of pages: test_pages
 SECRET = ["Merger Falcon", "Falcon tab", "Falcon list", "ZZTOP", "falcon note"]
 seen_addresses = set()
 
@@ -50,7 +50,7 @@ def filled(uid, what="tbody tr", p=page):
 
 def mark(code, p=page):
     """Clicks what this expression finds."""
-    p.js(f"document.querySelectorAll('#hit').forEach(n => n.removeAttribute('id')); (() => {{ const n = {code}; if (!n) throw new Error('nothing to click'); n.id = 'hit'; return 1; }})()")
+    p.js(f"document.querySelectorAll('#hit').forEach(n => n.removeAttribute('id')); (() => {{ const n = {code}; if (!n) throw new Error('nothing to click'); n.id = 'hit'; n.scrollIntoView({{block: 'nearest'}}); return 1; }})()")
     p.click("#hit")
     p.js("(document.getElementById('hit') || document.body).removeAttribute('id'); 1")
 
