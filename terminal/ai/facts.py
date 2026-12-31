@@ -13,7 +13,7 @@ from . import datasets
 
 META = {"fiscal_year", "calendar_year", "year", "cik", "row", "turn", "row_index"}
 SCALES = {"k": 1000, "mn": 10**6, "bn": 10**9, "tn": 10**12}
-CURRENCIES = {"$": "USD", "£": "GBP", "€": "EUR", "¥": "JPY", "₹": "INR"}
+CURRENCIES = {"$": "USD", "C$": "CAD", "CA$": "CAD", "A$": "AUD", "HK$": "HKD", "£": "GBP", "€": "EUR", "¥": "JPY", "₹": "INR"}
 SEC = re.compile(r"https://(?:www\.)?sec\.gov/Archives/edgar/data/(\d+)/[\w./-]+$")
 IDENTITY = ("symbol", "ticker", "entity", "name", "period", "period_label", "period_ending", "fiscal_year",
             "fiscal_period", "date", "currency", "reported_currency", "basis", "scope", "concept", "accounting_standard",

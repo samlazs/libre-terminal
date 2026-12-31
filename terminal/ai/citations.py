@@ -35,7 +35,7 @@ def bind(text, items, refs):
         for j in range(first, i):
             item = items[j]
             a, b = item["start"], item["end"]
-            item["ref"] = refs.get(b)
+            item["ref"] = refs.get(item["ref_end"], "")
             item["negative"] = item["sign"] in ("-", "−")
             end = stop
             if j + 1 < i:
@@ -55,7 +55,7 @@ def bind(text, items, refs):
 def _period_conflict(words, f):
     period = f["period"]
     dates = re.findall(r"\b\d{4}-\d\d-\d\d\b", words)
-    if any(d not in (f["date"], f["dimensions"].get("maturity")) for d in dates):
+    if re.fullmatch(r"\d{4}-\d\d-\d\d", f["date"]) and any(d not in (f["date"], f["dimensions"].get("maturity")) for d in dates):
         return True
     if f["view"] == "yield_curve_table":
         for n, span in re.findall(r"\b(\d+)[ -]?(year|month|y|m)s?\b", words):
@@ -87,10 +87,11 @@ def _period_conflict(words, f):
 
 
 _METRICS = {
-    "revenue": r"revenue|sales", "operating_income": r"operating (?:income|profit|loss)",
+    "revenue": r"(?<!cost of )(?:revenue|sales)", "cost_of_revenue": "cost of (?:revenue|sales)", "operating_income": r"operating (?:income|profit|loss)",
     "net_income": r"net (?:income|profit|loss)", "gross_profit": "gross profit",
     "capex": r"capex|capital (?:expenditures?|spending)", "free_cash_flow": r"free cash flow|fcf",
     "operating_cash_flow": "operating cash flow|cash from operations", "gross_margin": "gross margin",
+    "eps": "eps|earnings per share", "cash_flow": "cash flow", "dividends": "dividends", "buybacks": "buybacks",
     "diluted_eps": "diluted eps|per diluted share", "basic_eps": "basic eps|per basic share",
 }
 
@@ -110,7 +111,7 @@ def identity(item, f):
     view, dims, entity = f["view"], f["dimensions"], f["entity"]
     if _period_conflict(words, f):
         return "period"
-    if re.search(r"@\s*(?:%|/sh\b|per share\b)", words) and not f["unit"].endswith("/share"):
+    if re.search(r"@\s*(?:%|/sh\b|per (?:basic |diluted )?share\b)", words) and not f["unit"].endswith("/share"):
         return "unit"
     if f["unit"] == "fx" and any(pair != entity for pair in re.findall(r"\b[A-Z]{3}/[A-Z]{3}\b", raw)):
         return "entity"
@@ -153,14 +154,19 @@ def identity(item, f):
         return "metric"
     if view in ("financials", "segments", "consensus", "capital_alloc", "calc"):
         label = str(f["label"]).casefold().replace(" ", "_")
-        label = {"netincomeloss": "net_income", "profitloss": "net_income", "fcf": "free_cash_flow"}.get(label, label)
+        label = {"netincomeloss": "net_income", "profitloss": "net_income", "fcf": "free_cash_flow",
+                 "dividends_paid": "dividends"}.get(label, label)
         if label in _METRICS:
             metrics = {k for k, pattern in _METRICS.items() if re.search(rf"\b(?:{pattern})\b", words)}
+            if label in ("basic_eps", "diluted_eps") and metrics == {"eps"}:
+                metrics.clear()
+            if label.endswith("_cash_flow") and metrics == {"cash_flow"}:
+                metrics.clear()
             if metrics and label not in metrics:
                 return "metric"
         if label == "capex" and f.get("sign") and re.search(r"\b(?:spent|spending|expenditures?|outflow)\b", words):
             item["negative"] = True
-        if label in ("dividends_paid", "buybacks") and f.get("sign") and re.search(r"\b(?:paid|spent|repurchased)\b", words):
+        if label in ("dividends", "buybacks") and f.get("sign") and re.search(r"\b(?:paid|spent|repurchased)\b", words):
             item["negative"] = True
         if re.search(r"\b(?:net|operating) loss\b", words):
             item["negative"] = True

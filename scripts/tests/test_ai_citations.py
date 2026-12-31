@@ -166,8 +166,13 @@ for sentence in ("Apple brought in $391B of revenue.", "| Revenue | $391B |", "I
 for sentence in ("Microsoft revenue $391B", "MSFT revenue $391B", "Apple FY23 revenue $391B",
                  "Apple quarterly revenue $391B", "Apple Q2 FY2024 revenue $391B", "Apple sales in 2025 were $391B",
                  "Apple's net income was $391B", "Apple Services segment revenue $391B",
+                 "Apple cost of revenue $391B", "Apple cash flow $391B", "Apple GAAP EPS $391B", "Apple revenue $391B per diluted share",
                  "Apple FY2024 revenue $391B per share", "Apple FY2024 revenue was $391B%"):
     check(verify.verify_numbers(cite(sentence, "revenue"), [APPLE])["figures"][0]["state"] == "Conflict", sentence)
+check(verify.verify_numbers("Revenue $391B[t1:1:revenue] CAD", [APPLE])["figures"][0]["state"] == "Conflict",
+      "a currency after the address cannot silently detach it")
+check(verify.verify_numbers("Revenue $391B[t1:1:revenue][t1:1:net_income]", [APPLE])["figures"][0]["state"] == "Unclear",
+      "two cell addresses on one amount")
 intel = table("financials", "INTC", period_ending="2026-09-26", is_ltm=True, basis="4q", currency="USD",
               revenue=59.9e9, capex=-13.7e9, operating_cash_flow=17.5e9)
 text = ("Intel revenue over the last 12 months was $59.9B[t1:1:revenue]. "
@@ -207,6 +212,7 @@ shown("board", quote("ZC=F", 450), "price", "$450", "Conflict")
 watch = dict(quote("RY.TO", 201), currency="CAD")
 shown("watchlist", watch, "price", "CAD 201")
 shown("watchlist", watch, "price", "201 CAD")
+shown("watchlist", watch, "price", "C$201")
 shown("watchlist", watch, "price", "TD.TO CAD 201", "Conflict")
 shown("watchlist", watch, "price", "On 2026-12-31 CAD 201", "Conflict")
 shown("watchlist", watch, "price", "$201", "Conflict")

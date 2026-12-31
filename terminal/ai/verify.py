@@ -130,7 +130,7 @@ _SCALE = dict.fromkeys("k thousand".split(), 10**3)
 _SCALE.update(dict.fromkeys("m mn mm mln million".split(), 10**6))
 _SCALE.update(dict.fromkeys("b bn bln billion".split(), 10**9))
 _SCALE.update(dict.fromkeys("t tn trillion".split(), 10**12))
-_MONEY = r"[$€£¥₹]|(?:USD|EUR|GBP|GBp|JPY|INR|BRL|IDR|CAD|AUD|CNY|TWD|CHF|KRW|HKD|MXN|ZAR)(?=\s|\d)"
+_MONEY = r"(?:CA?|A|HK)\$|[$€£¥₹]|(?:USD|EUR|GBP|GBp|JPY|INR|BRL|IDR|CAD|AUD|CNY|TWD|CHF|KRW|HKD|MXN|ZAR)(?=\s|\d)"
 _NUM_RE = re.compile(
     rf"(?<![\w.^/@#&-])(?P<sign>[-+−])?(?:US(?=\$))?(?P<cur>{_MONEY})?(?(cur)[ \t]*)(?P<inner>[-+−])?"
     r"(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?![\d,]\d)"
@@ -138,7 +138,6 @@ _NUM_RE = re.compile(
     r"(?P<suffix>[ \t]+(?:GBp|GBP|EUR|USD|JPY|INR|IDR|BRL|CAD|AUD|CNY|TWD|CHF|KRW|HKD|MXN|ZAR|shares|points|barrels|vessels|cuts|banks)\b)?")
 _LABELS = re.compile(r"(?i)\b(?:(?<!\.)\d+(?:st|nd|rd|th|[yds])|(?:Form|H\.R\.)\s*\d+|(?:public law|pub\. l\.)\s*\d+-\d+"
                      r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d{4}|\d+[ -](?:months?|years?|days?|weeks?)|2s10s|13F(-HR)?)\b")
-
 
 
 def extract_numbers(text, refs=()):
@@ -164,7 +163,8 @@ def extract_numbers(text, refs=()):
         sign = m["sign"] or m["inner"]
         out.append(dict(raw=text[m.start():m.end()], start=m.start(), end=m.end(),
                         value=(-v if sign in ("-", "−") else v) if math.isfinite(v) else None,
-                        unit=kind, scale=_SCALE.get(unit, 1), token=token, sign=sign, invalid=invalid))
+                        unit=kind, scale=_SCALE.get(unit, 1), token=token, sign=sign, invalid=invalid,
+                        ref_end=m.start("suffix") if m.start("suffix") in refs else m.end()))
     return out
 
 
@@ -198,8 +198,6 @@ def _compare(item, cell):
     if kind and kind != unit and not (not unit and kind in ("index", "count", "ratio", "number", "fx")):
         if kind == "index" and unit == "points":
             return ""
-        if not unit:
-            return "unit"
         if {kind, unit} == {"%", "bp"}:
             return "scale"
         return "currency" if kind.isupper() and unit.isupper() else "unit"
@@ -207,6 +205,8 @@ def _compare(item, cell):
 
 
 def _check(item, addressed, index):
+    if item["ref"] is None:
+        return "Unclear", ["ambiguous"], None, []
     if not item["ref"]:
         # Legacy token-coverage diagnostics only. These cannot take part in
         # verification, and are omitted from saved and displayed answers.
