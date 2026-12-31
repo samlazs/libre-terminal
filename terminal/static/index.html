@@ -28,7 +28,7 @@
         <button id="btn-restart" class="btn" type="button" data-icon="reload" title="Restart the data services and clear cached errors if charts or data stop responding"><span class="lbl">Restart</span></button>
         <button id="btn-stop" class="btn" type="button" data-icon="power" title="Stop Libre Terminal: the data services and this page. Start it again from the Start menu, the Desktop icon or Start.cmd"><span class="lbl">Stop</span></button>
       </div>
-      <div class="side-links"><a href="https://github.com/samlazs/libre-terminal/issues/new?labels=bug&amp;title=Wrong+number%3A+" target="_blank" rel="noopener" title="Open a GitHub issue to report a wrong number or bug">Report a wrong number</a><span>·</span><a href="https://github.com/samlazs/libre-terminal/discussions" target="_blank" rel="noopener" title="Share feedback or feature ideas on GitHub Discussions">Feedback</a></div>
+      <div class="side-links"><button id="side-report" class="link-btn" type="button" title="Write a report: you see the whole text first and post it yourself">Report a wrong number</button><span>·</span><a href="https://github.com/samlazs/libre-terminal/discussions" target="_blank" rel="noopener" title="Share feedback or feature ideas on GitHub Discussions">Feedback</a></div>
     </div>
   </aside>
   <main id="main">
@@ -55,8 +55,8 @@
         <button id="btn-ai" class="btn" type="button" data-icon="spark" title="AI Chat drawer (Ctrl+Shift+A)" aria-label="AI Chat" aria-expanded="false"><span id="ai-live" class="ai-live hidden"></span><span class="chat-btn-label">AI Chat</span></button>
       </div>
       <div class="tb-set">
-        <button id="btn-keys" class="btn" type="button" data-icon="settings" title="Settings: API keys &amp; AI connection" aria-label="Settings"></button>
-        <button id="btn-help" class="btn" type="button" data-icon="help" title="Quick guide: shortcuts, search, sources, exports, keys (?)" aria-label="Quick guide"></button>
+        <button id="btn-keys" class="btn" type="button" data-icon="settings" title="Settings: keys, look, AI, data" aria-label="Settings"></button>
+        <button id="btn-help" class="btn" type="button" data-icon="help" title="Shortcut keys and help (?)" aria-label="Shortcut keys and help"></button>
       </div>
     </header>
       <div id="save-status" class="muted small"></div>
@@ -82,6 +82,8 @@
 <script src="/static/search_words.js"></script>
 <script src="/static/search.js"></script>
 <script src="/static/picker.js"></script>
+<script src="/static/keys.js"></script>
+<script src="/static/settings.js"></script>
 <script src="/static/grid.js"></script>
 <script src="/static/news.js"></script>
 <script src="/static/widget_frame.js"></script>

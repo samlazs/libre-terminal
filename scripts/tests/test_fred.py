@@ -148,7 +148,7 @@ try:
         msg = ""
     except c.CompositeError as e:
         msg = str(e)
-    check("Setup-Keys" in msg, "a single series with neither: says how to add the free key")
+    check("Settings › Keys" in msg, "a single series with neither: says how to add the free key")
 finally:
     c._fred, c._fred_csv = saved
 

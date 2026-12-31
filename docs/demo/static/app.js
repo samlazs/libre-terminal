@@ -1244,7 +1244,7 @@
   }
   T.paintGroups = paintGroups;
 
-  var { cancelCert, openSecurity, paintJumps, jumpTo, goTo, initGoto, openHelp } = T.gotoCommands({
+  var { cancelCert, openSecurity, paintJumps, jumpTo, goTo, initGoto } = T.gotoCommands({
     groupOf, openDashboard, S, el, groupRef, userDashboards,
     templates, resolveDef, STATUS, curTab, setGroup, openDefault,
     showCard, confirmBox, makeCard, paintGroups, paintEmpty, swapChoice,
@@ -1455,6 +1455,24 @@
     if (!screens.has(key)) screens.set(key, T.newStateId());
     return screens.get(key);
   };
+  /** Where a card is, for the way to a key and back, and its shipped name and place for a report (built: null for a card of the reader's own). */
+  function aboutCard(item) {
+    var d = S.cur, tid = S.tabId, tab = curTab() || {}, src = S.generated.find(function (x) { return x.id === d.id; }), st = src && src.tabs.find(function (t) { return t.id === tid; });
+    var s = st && st.items.find(function (x) { return x.uid === item.uid; }), like = s && cardSig(s) === cardSig(item);
+    function find() { return S.cards.find(function (c) { return c.item && c.item.uid === item.uid; }); }
+    var name = find() && find().node.querySelector(".w-title");
+    return {
+      title: name ? name.textContent.trim() : T.names.item(item), page: d.name + " › " + (tab.name || ""),
+      built: s ? { name: like && !item.choices ? T.names.item(s) : null, page: src.name + " › " + st.name, id: [item.widgetId, d.id + "/" + tid + "/" + item.uid].concat(like && s.params && s.params.preset || []).join(", ") } : null,
+      /** Back to it, unless the reader has gone on meanwhile. */
+      show: function () {
+        var c = S.cur && S.cur.id === d.id && S.tabId === tid && find();
+        if (!c) return;
+        showCard(c);
+        var to = c.node.querySelector(".w-reload"); if (to) to.focus({ preventScroll: true });
+      }
+    };
+  }
   function makeCard(item, initialLive, initialPlace) {
     var b = S.byId[item.backend], def = resolveDef(item.backend, item.widgetId);
     function remove() {
@@ -1474,7 +1492,7 @@
       alternatives: alternatives, pickSource: pickSource, overrides: overrides, setView: setView, colsel: colsel, setCols: setCols, member: function (it) { var m = memberOf(it); return m ? m.member : null; },
       hasFreeOnTab: function (it) { var tab = curTab(); return !!(tab && (tab.items || []).some(function (o) { return o !== it && !o.needsKey && !o._nocover && !o._keyBlocked; })); },
       conceptTitle: function (it) { var m = memberOf(it); return m ? S.concepts[m.id].title || null : null; },
-      onChange: touch, onRemove: remove,
+      onChange: touch, onRemove: remove, about: aboutCard,
       relayout: function () { S.grid.layout(false); checkAll(); }
     });
   }
@@ -1687,22 +1705,13 @@
         } });
       }
     }
-    items.push("sep");
-    items.push({ label: "Export all my layouts (JSON)", onClick: exportLayouts });
-    items.push({ label: "Import layouts (JSON)…", onClick: function () { importLayouts(false); } });
-    items.push({ label: "Back up private data (JSON)…", onClick: function () {
-      confirmBox("This unencrypted file contains your lists, peers, recent searches, notes and review checkpoint. Keep it private.", "Download private backup")
-        .then(function (ok) { if (ok) download("-private.json", T.privateBackup()); });
-    } });
-    items.push({ label: "Restore private backup (JSON)…", onClick: function () { importLayouts(true); } });
-    if (writer.version()) items.push({ label: T.stateWords.snapshots, onClick: restore.choose });
+    items.push("sep", { label: "Save, back up, restore…", onClick: function () { openSettings("data"); } });
     // a narrow bar leaves out Restart and Stop: they are here then (the demo page has neither)
     if ($("btn-stop") && !$("btn-stop").offsetParent) {
       items.push("sep");
       items.push({ label: "Restart the data services", onClick: restartServices });
       items.push({ label: "Stop Libre Terminal…", onClick: stopTerminal });
     }
-    if (T.appearance) items = items.concat(T.appearance.menu());          // the look (glass.js)
     T.menu($("btn-more"), items);
   }
   function download(suffix, data) {
@@ -1710,7 +1719,20 @@
     T.download(T.product.toLowerCase().replace(/[^a-z0-9]+/g, "-") + suffix, JSON.stringify(data), "application/json");
   }
   function exportLayouts() { download("-layouts.json", T.portableLayouts()); }
-  function openSettings(tab, key) { withAI(function (ai) { ai.openSettings(tab, key); }); }
+  function openSettings(pane, key) { T.settings.open(pane, key ? { key: key } : null); }
+  function backUp() {
+    confirmBox("This unencrypted file contains your lists, peers, recent searches, notes and review checkpoint. Keep it private.", "Download private backup")
+      .then(function (ok) { if (ok) download("-private.json", T.privateBackup()); });
+  }
+  T.settings.page({
+    restart: function () { restartServices(); }, stop: function () { stopTerminal(); }, export: exportLayouts, import: importLayouts, backup: backUp,
+    snapshots: function () { restore.choose(); }, earlier: function () { return !!writer.version(); }, status: function () { openDashboard(STATUS[0], STATUS[1]); },
+    services: function () {
+      return S.backends.filter(function (b) { return b.url; }).map(function (b) {
+        return { name: b.name, said: b.up ? "Running, " + b.count + " widgets" : startsNow(b) ? (b.service === "restarting" ? "Restarting" : "Starting") : b.up === false ? "Not answering" + (b.serviceWhy ? ": " + b.serviceWhy : "") : "Not asked yet" };
+      });
+    }
+  });
   function renameDashboard() {
     var d = S.cur;
     if (!d || d.source !== "user") return;
@@ -1949,8 +1971,16 @@
     return src.choices ? items.filter(function (it) { return it.uid === uid && it.choices; })[0] || null : null;
   };
   // ---------- boot ----------
-  async function restartServices() {
-    if (S.restarting) return;
+  var restartRuns = null;
+  /** Restart the data services. True once they answer and the cards were asked again; one restart at a time. */
+  function restartServices() {
+    if (!restartRuns) {
+      restartRuns = restartNow().catch(function () { return false; }).then(function (ok) { restartRuns = null; document.dispatchEvent(new CustomEvent("keys")); return ok; });
+      document.dispatchEvent(new CustomEvent("keys"));                  // cards that wait for a key say that it is under way
+    }
+    return restartRuns;
+  }
+  async function restartNow() {
     S.restarting = true;
     var btn = $("btn-restart");
     if (btn) { btn.classList.add("busy"); btn.disabled = true; btn.querySelector(".lbl").textContent = "Restarting…"; }      // lt-allow: as before, only while the service is asked; it comes back when that fails
@@ -1995,7 +2025,7 @@
           watchBackend(b);
         });
         paintStatus();
-        return;
+        return false;
       }
       var failedBackends = [];
       var loadedFresh = {};
@@ -2017,6 +2047,7 @@
           b.up = true;
         }
       }));
+      if (T.keys.list()) await T.keys.load().catch(function () { /* the cards ask for themselves */ });      // lt-allow: which keys the new process took in
       restoreBtn();
       failedBackends.forEach(watchBackend);
       paintStatus();
@@ -2029,7 +2060,7 @@
             if (!c.missing && !loadedFresh[c.backend]) c.refresh(true);
           });
         }
-        return;
+        return false;
       }
       if (!completed) {
         T.toast("Restart status check timed out — data services are responding, reloading widgets", true);
@@ -2039,11 +2070,13 @@
       S.cards.slice().forEach(function (c) {
         if (!c.missing && !loadedFresh[c.backend]) c.refresh(true);
       });
+      return true;
     } catch (e) {
       restoreBtn();
       T.toast("Restart failed: " + T.userText(e, { source: "The terminal" }) + " Details are in local/logs.", true);
       active.forEach(function (b) { b.up = false; b.service = "offline"; watchBackend(b); });
       paintStatus();
+      return false;
     }
   }
   T.restartServices = restartServices;
@@ -2126,32 +2159,38 @@
     $("dash-title").addEventListener("dblclick", renameDashboard);
     $("btn-collapse").addEventListener("click", function () { $("sidebar").classList.add("collapsed"); $("btn-expand").classList.remove("hidden"); });
     $("btn-expand").addEventListener("click", function () { $("sidebar").classList.remove("collapsed"); $("btn-expand").classList.add("hidden"); });
-    $("btn-help").addEventListener("click", openHelp);
+    $("btn-help").addEventListener("click", function () { openSettings("help"); });
+    var tell = $("side-report"); if (tell) tell.addEventListener("click", function () { T.report(); });
     var aiBtn = $("btn-ai"), keysBtn = $("btn-keys");          // not in the static demo page
     var wsHumanBtn = $("btn-ws-human"), wsAiBtn = $("btn-ws-ai");
     if (aiBtn) aiBtn.addEventListener("click", function () { withAI(function (ai) { ai.toggleDrawer(); }); });
-    if (keysBtn) keysBtn.addEventListener("click", function () { withAI(function (ai) { ai.openSettings("keys"); }); });
+    if (keysBtn) keysBtn.addEventListener("click", function () { openSettings("keys"); });
     if (wsAiBtn) wsAiBtn.addEventListener("click", function () { withAI(function (ai) { ai.openWorkspace(); }); });
     if (wsHumanBtn) wsHumanBtn.addEventListener("click", function () { if (T.ai) T.ai.closeWorkspace(); });
+    // one table: what stands in the list (Settings › Help) is what the keys do
+    T.shortcut("Anywhere", ["/", "mod+g"], "Search: companies, pages, cards, actions", function () { $("goto").focus(); $("goto").select(); });
+    T.shortcut("Anywhere", "mod+k", "Add a widget", function () { openLibrary(); });
+    if (aiBtn) T.shortcut("Anywhere", "mod+shift+a", "Open or close the AI chat", function () { withAI(function (ai) { ai.toggleDrawer(); }); });
+    T.shortcut("Anywhere", "?", "This list", function () { openSettings("help"); });
+    T.shortcut("Anywhere", "Esc", "Close what is on top: a list, a dialog, a maximized card");
+    T.shortcut("Anywhere", "mod+z", "Bring back what was just deleted, as long as Undo is on offer");
+    T.shortcut("On a page", "s", "To the Symbol box", function () {
+      var box = document.querySelector('#groups input[data-group-param="symbol"]');
+      if (box) { box.focus(); box.select(); } else T.toast("This page has no Symbol box");
+    });
+    [["[", -1, "Tab to the left"], ["]", 1, "Tab to the right"]].forEach(function (k) {
+      T.shortcut("On a page", k[0], k[2], function () {
+        var ts = S.cur ? S.cur.tabs : [], i = ts.findIndex(function (t) { return t.id === S.tabId; });
+        if (ts.length > 1) openTab(ts[(i + k[1] + ts.length) % ts.length].id);
+      });
+    });
+    T.shortcut("In lists and tables", ["↑", "↓"], "Choose a row; the names in a table are one stop for Tab");
+    T.shortcut("In lists and tables", "Enter", "Open what is highlighted");
+    T.shortcut("With the mouse", "Double-click", "A card's head: maximize. A tab: rename");
+    T.shortcut("With the mouse", "Right-click", "A tab: rename, delete");
     document.addEventListener("keydown", function (e) {
-      var typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "") || (e.target && e.target.isContentEditable);
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && String(e.key).toLowerCase() === "a" && $("btn-ai")) {
-        if (!document.querySelector(".modal-bg")) { e.preventDefault(); withAI(function (ai) { ai.toggleDrawer(); }); }
-      }
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector(".modal-bg")) openLibrary(); }
-      else if (e.key === "Escape") { var mx = document.querySelector(".w.max"); if (mx && !document.querySelector(".modal-bg")) { mx.classList.remove("max"); S.grid.layout(false); checkAll(); } }
-      else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector(".modal-bg")) {
-        if (e.key === "?") { e.preventDefault(); openHelp(); }
-        else if (e.key === "/") { e.preventDefault(); var g = $("goto"); if (g) { g.focus(); g.select(); } }
-        else if (e.key.toLowerCase() === "s") {
-          var symIn = document.querySelector('#groups input[data-group-param="symbol"]');
-          if (symIn) { e.preventDefault(); symIn.focus(); symIn.select(); }
-        }
-        else if ((e.key === "[" || e.key === "]") && S.cur && S.cur.tabs.length > 1) {      // previous / next tab
-          var ts = S.cur.tabs, i = ts.map(function (t) { return t.id; }).indexOf(S.tabId);
-          openTab(ts[(i + (e.key === "]" ? 1 : -1) + ts.length) % ts.length].id);
-        }
-      }
+      var mx = e.key === "Escape" && !document.querySelector(".modal-bg") && document.querySelector(".w.max");
+      if (mx) { mx.classList.remove("max"); S.grid.layout(false); checkAll(); }
     });
     // narrow windows: the sidebar folds away below 1200 px (the » button brings it back); the grid reflows (grid.js)
     var wasNarrow = null;

@@ -1619,7 +1619,7 @@ window.__fcPromise = (async function (T) {
       ok(T.classifyError("No answer after 45 seconds. The source is slow or not responding.", 0, { source: "OECD" }).cls === "upstream",
         "client request timeout classifies as upstream, never 'our bug'");
 
-      // needsKey card honors hasFreeOnTab + free-only alternatives even before scrolling into view
+      // needsKey card names a free source when there is one, even before scrolling into view
       var nkIt = { uid: "nk-1", widgetId: "eia_test", backend: "v5", params: {}, groups: [], needsKey: "eia_api_key" };
       var nkDef = { widgetId: "eia_test", name: "EIA Test", type: "table", endpoint: "/__eia", params: [], source: ["U.S. EIA"] };
       var hasFree = false;
@@ -1627,36 +1627,32 @@ window.__fcPromise = (async function (T) {
         item: nkIt, def: nkDef, backend: { id: "v5", name: "Test", url: "" }, scroller: stage4,
         groupOf: function () { return null; }, groupsOf: function () { return []; },
         setGroup: function () {}, broadcast: function () {}, siblings: function () { return []; },
-        alternatives: function () { return [{ label: "U.S. EIA", value: "v5:eia_test", current: true }, { label: "Cboe (needs a key)", value: "v5:x", current: false }]; },
-        hasFreeOnTab: function () { return hasFree; },
+        alternatives: function () { return [{ label: "U.S. EIA", value: "v5:eia_test", current: true }, { label: "Cboe (needs a key)", value: "v5:x", current: false }].concat(hasFree ? [{ label: "FRED", value: "v5:y", current: false }] : []); },
         onChange: function () {}, onRemove: function () {}, relayout: function () {}
       });
       stage4.appendChild(nkCard.node);
       nkCard.check();
       ok(!!nkCard.node.querySelector('[data-empty="key"]'), "missing optional key gets its own empty state");
-      ok(!nkCard.node.querySelector(".spin") && /Needs the free EIA API key/.test(nkCard.node.textContent || ""),
+      ok(!nkCard.node.querySelector(".spin") && /Needs the free EIA key\.Add the EIA key/.test(nkCard.node.textContent || ""),
         "needsKey card renders immediately on check() without waiting on spinner when off-screen");
       var nkHint1 = (nkCard.node.querySelector(".msg .hint") || {}).textContent || "";
-      ok(nkHint1.indexOf("Other cards") < 0 && nkHint1.indexOf("Switch to a free source") < 0,
-        "needsKey card omits tab & source promises when no free card or free alternative exists");
+      ok(!nkHint1, "needsKey card promises no other source when there is none without a key: " + nkHint1);
       hasFree = true;
       nkCard.refresh(true);
       var nkHint2 = (nkCard.node.querySelector(".msg .hint") || {}).textContent || "";
-      ok(/Other cards on this tab work without one\./.test(nkHint2),
-        "needsKey card mentions other cards on tab when a free card exists");
+      ok(/^Switch to a free source with the selector/.test(nkHint2), "needsKey card says that another source has the same without a key: " + nkHint2);
       nkCard.destroy();
 
-      // Help (?) modal reflects current features & V5-only default
+      // Help: the shortcut keys first, then how things are found, what the parts of a card are, and where faults go
       var helpBtn = document.getElementById("btn-help");
       ok(!!helpBtn, "help button present");
       helpBtn.click();
-      var helpText = (document.querySelector(".help-box") || {}).textContent || "";
-      ok(/CUSIP/.test(helpText) && /FRED:/.test(helpText) && /Bond Lookup/.test(helpText) && /CDS/.test(helpText)
-        && /Policy/.test(helpText) && /situation room/.test(helpText) && /Money & Banking/.test(helpText)
-        && /S&P 500/.test(helpText) && /Reload/.test(helpText) && /V5/.test(helpText) && /60 rows/.test(helpText),
-        "? Help modal documents Search/CUSIP/FRED:, Bond Lookup, CDS, Policy, situation room, Money & Banking, S&P 500, V5, Refresh, and Flip limit");
-      var closeHelp = document.querySelector(".help-box .icon-btn");
-      if (closeHelp) closeHelp.click();
+      var helpPane = document.getElementById("set-help"), helpText = helpPane.textContent;
+      ok(!helpPane.hidden && helpPane.querySelectorAll(".keys-list .help-row").length === T.shortcuts().length && T.shortcuts().length > 10, "help lists every shortcut key there is");
+      ok(/CUSIP/.test(helpText) && /FRED:/.test(helpText) && /TRACE/.test(helpText) && /CDS/.test(helpText) && /Reload/.test(helpText) && /60 rows/.test(helpText) && /as of/.test(helpText) && /MCP/.test(helpText),
+        "and says how to search, what the tools of a card do, and how scripts and assistants get the data");
+      ok(!/Setup-Keys|api_keys\.env/.test(document.body.textContent), "nobody is sent to a script or a file for a key");
+      document.querySelector(".ai-settings .modal-x").click();
 
       // v0.6.0 UX checks: Stage 3 requestTimeout 70s, / focuses goto, double-click header maximizes, chart footer note helper
       // (the Stage 3 70 s requestTimeout check runs after boot, with the per-route table)
@@ -2866,7 +2862,7 @@ window.__fcPromise = (async function (T) {
   // ---- feedback and report-a-wrong-number links in the sidebar
   (function () {
     var links = [].slice.call(document.querySelectorAll("#sidebar .side-foot .side-links a"));
-    var bug = links.filter(function (a) { return /github\.com\/samlazs\/libre-terminal\/issues\/new/.test(a.href); })[0];
+    var bug = document.querySelector("#sidebar .side-foot .side-links button#side-report");
     var fb = links.filter(function (a) { return /github\.com\/samlazs\/libre-terminal\/discussions/.test(a.href); })[0];
     ok(bug && fb, "sidebar has report-a-wrong-number and feedback links");
     ok(links.every(function (a) { return a.getAttribute("target") === "_blank" && /noopener/.test(a.getAttribute("rel") || ""); }), "sidebar links open in a new tab with noopener");
@@ -5946,20 +5942,27 @@ window.__fcPromise = (async function (T) {
       ok(statePuts >= 1, "Save as Dashboard writes the layout");
 
       // Settings: masked keys, never pre-filled, restart banner, AI connection modes
-      T.ai.openSettings("keys");
+      T.settings.open("keys");
       var modal = document.querySelector(".ai-settings");
       ok(await until(function () { return modal.querySelectorAll(".key-row").length === 5; }), "settings: data and AI key rows");
-      ok(/Configured ••••1234/.test(modal.textContent) && /Not set/.test(modal.textContent), "settings: configured keys show only the last four characters");
-      ok([].every.call(modal.querySelectorAll("input[type=password]"), function (i) { return i.value === "" && i.getAttribute("autocomplete") === "off"; }) && modal.querySelectorAll("input[type=password]").length === 4, "settings: secret inputs are masked and empty");
-      ok(modal.querySelector(".key-row select").value === "sandbox", "settings: the account type is a sandbox / live choice");
-      ok(/Restart data services now/.test(modal.querySelector(".ai-banner").textContent), "settings: restart banner when a key needs a restart");
-      ok(!modal.querySelector("a[href^='javascript']") && modal.querySelectorAll("a.key-link").length === 1, "settings: only the https sign-up link is a link");
-      var fredRow = modal.querySelector(".key-row");
-      fredRow.querySelector("input").value = "abcd";
-      fredRow.querySelector(".key-ctl .btn").click();
+      function rowOf(name) { return modal.querySelector('.key-row[data-key="' + name + '"]'); }
+      ok(/Saved ••••1234/.test(modal.textContent) && /Not set/.test(modal.textContent), "settings: saved keys show only the last four characters");
+      ok(!modal.querySelector("input"), "settings: no field until a row is opened");
+      var links = 0;
+      ["FRED_API_KEY", "FMP_API_KEY", "ai:openrouter"].concat([].map.call(modal.querySelectorAll(".key-row"), function (n) { return n.dataset.key; })).filter(function (n, i, all) { return rowOf(n) && all.indexOf(n) === i; }).forEach(function (n) {
+        rowOf(n).querySelector(".key-line .btn").click();
+        var f = rowOf(n).querySelector(".key-edit .key-input"), a = rowOf(n).querySelectorAll("a");
+        ok(modal.querySelectorAll(".key-row.open").length === 1 && (f.tagName === "SELECT" || f.type === "password" && f.value === "" && f.getAttribute("autocomplete") === "off"), "settings: one row open, its field masked and empty (" + n + ")");
+        if (f.tagName === "SELECT") ok(f.value === "sandbox", "settings: the account type is a sandbox / live choice");
+        [].forEach.call(a, function (x) { links++; ok(/^https:/.test(x.href), "settings: a sign-up link is https: " + x.href); });
+      });
+      ok(links >= 1, "settings: where to get a key");
+      if (!rowOf("FRED_API_KEY").classList.contains("open")) rowOf("FRED_API_KEY").querySelector(".key-line .btn").click();
+      rowOf("FRED_API_KEY").querySelector(".key-input").value = "abcd";
+      [].filter.call(rowOf("FRED_API_KEY").querySelectorAll(".key-foot .btn"), function (b) { return /^Save/.test(b.textContent) && !b.classList.contains("primary") || b.textContent === "Save"; })[0].click();
       ok(await until(function () { return posts["/api/keys"]; }) && JSON.parse(posts["/api/keys"]).updates.FRED_API_KEY === "abcd", "settings: Save posts only that key");
-      ok(await until(function () { return modal.querySelectorAll(".key-row").length === 5 && modal.querySelector("input[type=password]").value === ""; }), "settings: after saving, the value is not shown again");
-      modal.querySelectorAll(".ai-tab")[1].click();
+      ok(await until(function () { return !modal.querySelector(".key-row.open") && !modal.querySelector(".key-input"); }), "settings: after saving, the value is not on the page any more");
+      document.getElementById("set-tab-ai").click();
       ok(await until(function () { return modal.querySelectorAll(".ai-mode").length === 3; }), "AI connection: three modes rendered");
       ok(calls.indexOf("POST /api/ai/tools") < 0 && modal.querySelector(".ai-check input").checked, "AI connection: no tool is started while another mode is chosen; local-only private mode on");
       ok(await until(function () { return /m-large/.test(modal.textContent); }), "AI connection: the allowed local server's models are listed without a click");

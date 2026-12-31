@@ -29,9 +29,9 @@
       var prov = keyHit[1].replace(/_(api_key|token|app_token|api_token)$/, "");
       var nm = KEY_NAMES[prov] || prov.replace(/_/g, " ").toUpperCase();
       var tabNote = ctx.hasFreeOnTab ? " Other cards on this tab work without one." : "";
-      if (PAID_ONLY[prov]) return { cls: "key", kind: "info", text: "Needs a paid " + PAID_ONLY[prov] + " subscription.", hint: "This card stays empty unless you have a " + PAID_ONLY[prov] + " key (add it with Setup-Keys.cmd or setup-keys.sh, then restart)." + tabNote };
+      if (PAID_ONLY[prov]) return { cls: "key", kind: "info", key: keyHit[1], keyName: PAID_ONLY[prov], text: "Needs a paid " + PAID_ONLY[prov] + " subscription.", hint: "If you have a " + PAID_ONLY[prov] + " key, add it in Settings › Keys." + tabNote };
       // only mention other cards on the tab when another keyless card actually exists on it (review E1)
-      return { cls: "key", kind: "info", text: "Needs the free " + nm + " API key.", hint: "Add " + keyHit[1] + " with Setup-Keys.cmd (or setup-keys.sh), then stop and start the terminal." + tabNote };
+      return { cls: "key", kind: "info", key: keyHit[1], keyName: nm, text: "Needs the free " + nm + " key.", hint: "Add it in Settings › Keys." + tabNote };
     }
     if (/\b402\b|Payment Required|Premium Query Parameter|Restricted Endpoint|Special Endpoint|Legacy Endpoint|current subscription|upgrade your plan|not available under your (current )?(plan|subscription)/i.test(m))
       return { cls: "paid", kind: "info", text: "Needs a paid " + src + " plan.", hint: "The free " + src + " plan does not include this data." + (ctx.hasFreeOnTab ? " Other cards on this tab work without a paid plan." : "") };
@@ -42,7 +42,8 @@
       return { cls: "ratelimit", kind: "info", text: src + " is limiting how often it can be asked right now.", hint: "Try again in about " + wait + " (press Reload)." };
     }
     if (/\b40[13]\b|Unauthorized|Forbidden|Invalid API key|invalid credentials|Access denied/i.test(m))
-      return { cls: "denied", kind: "info", text: src + " refused the request (access denied).", hint: ctx.provider && KEY_NAMES[ctx.provider] ? "Check the " + KEY_NAMES[ctx.provider] + " API key in local/api_keys.env (Setup-Keys.cmd), then restart." : "The source blocks this kind of request at the moment. Try again later." };
+      return { cls: "denied", kind: "info", key: KEY_NAMES[ctx.provider] ? ctx.provider + "_api_key" : null, keyName: KEY_NAMES[ctx.provider], text: src + " refused the request (access denied).",
+        hint: KEY_NAMES[ctx.provider] ? "The " + KEY_NAMES[ctx.provider] + " key may be wrong or no longer valid. Settings › Keys can check it." : "The source blocks this kind of request at the moment. Try again later." };
     var req = /^(?:Error: )?(\w[\w ]*?) is a required field/i.exec(m);
     if (req) return { cls: "input", kind: "info", text: "Enter " + req[1] + " to load this card.", hint: null, param: null };
     if (/Invalid URL\..*HTM or HTML/i.test(m))
@@ -94,6 +95,7 @@
   }
   T.classifyKind = function (kind, msg, ctx, info) {
     ctx = ctx || {}; info = info || {};
+    if (/Missing credential '\w+'/.test(String(msg))) return T.classifyError(msg, 400, ctx);       // whatever kind the view calls it: the way to the key is the answer
     var src = ctx.source || "The source", clean = T.cleanMessage(msg), atSource = "The problem is at the source, not in your settings. Try again later (press Reload).";
     if (kind === "input") return { cls: "input", kind: "info", text: clean || "Choose the missing setting to load this card.", hint: null, param: null };
     if (kind === "not_covered") return { cls: "covered", kind: "info", text: clean || ("Not covered" + (ctx.symbol ? " for " + ctx.symbol : "") + " by " + src + "."), hint: "Try another symbol." };
@@ -264,7 +266,7 @@
     var { item, def, ctx, eff, own, newsListOn,
       empty, changeChart, clearBody, nonUSNote, SCATTER, receivedAt,
       pickList, drawParams, invalidate, refresh, FUNDAMENTAL, cur,
-      renderData, columnPicker, exportItems, stripParams, pdef } = card;
+      renderData, columnPicker, exportItems, stripParams, pdef, facts } = card;
     var node = el("div", { class: "w" });
     if (item.uid) node.dataset.uid = String(item.uid);
     var title = el("span", { class: "w-title", title: def.description || def.name }, def.name);
@@ -625,6 +627,7 @@
       var big = node.classList.contains("max");
       if (card.narrowNow) more.push({ label: big ? "Restore" : "Maximize (Esc to restore)", onClick: toggleMax });
       else tools.appendChild(tool(big ? "Restore" : "Maximize", big ? "Restore (double-click header, Esc)" : "Maximize (double-click header)", toggleMax, false, big ? "restore" : "expand"));
+      if (facts) more.push("sep", { label: "Report a wrong number…", onClick: function () { T.report(facts()); } });
       more.push("sep", { label: "Remove from dashboard", danger: true, onClick: function () { ctx.onRemove(); } });
       var moreBtn = tool("More", "More: columns, flip, plot, settings, remove", function () {
         var field = pdef("cusip") && cur("cusip") ? "cusip" : "symbol";

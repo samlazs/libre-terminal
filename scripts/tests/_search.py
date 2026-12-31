@@ -16,11 +16,11 @@ def cards():
     return {wid: {**d, "widgetId": wid, "params": [{"paramName": p[0], "value": p[1] if len(p) > 1 else None, **({"options": [{"label": o, "value": o} for o in p[2]]} if len(p) > 2 else {})} for p in d["params"]]} for wid, d in raw.items()}
 
 
-def layouts():
-    """The built-in dashboards as the page gets them, and the few fields of each card definition that search reads."""
+def layouts(keys=None):
+    """The built-in dashboards as the page gets them, and the few fields of each card definition that search reads. keys: those that are set; all, if not said."""
     v5, own = cards(), xwidgets.widgets()
     bd.load = lambda: {"x": xwidgets.widgets(), "v5": cards(), "v4": {}}
-    bd.credentials = lambda: set(bd.KEYS.values())
+    bd.credentials = lambda: set(bd.KEYS.values()) if keys is None else keys
     with contextlib.redirect_stdout(io.StringIO()):
         out = bd.build()
     keep = ("name", "description", "source", "category", "subCategory", "titleParam", "titlePrefix", "titleParam2")

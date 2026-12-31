@@ -564,7 +564,7 @@ _test_warm_and_install()
 # ---- v0.6.0 compression & static asset ETag / 304
 import gzip as _gz  # noqa: E402
 st_u, hs_u, b_u = full("GET", "/static/goto.js")
-check(st_u == 200 and hs_u.get("ETag") and not hs_u.get("Content-Encoding") and b"function openHelp" in b_u,
+check(st_u == 200 and hs_u.get("ETag") and not hs_u.get("Content-Encoding") and b"function initGoto" in b_u,
       "static file serves uncompressed with ETag when Accept-Encoding has no gzip")
 st_g, hs_g, b_g = full("GET", "/static/goto.js", {"Accept-Encoding": "gzip, deflate"})
 check(st_g == 200 and hs_g.get("Content-Encoding") == "gzip" and "Accept-Encoding" in (hs_g.get("Vary") or "")

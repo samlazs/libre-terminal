@@ -141,7 +141,8 @@ CASES = r"""
     sweep(t, "page");
     t.$("#btn-more").click(); await wait(20); sweep(t, "menu"); t.closePop();
     t.$("#btn-add").click(); await wait(20); sweep(t, "Add widget"); t.press("Close", t.dialog());
-    t.$("#btn-help").click(); await wait(20); sweep(t, "Quick guide"); t.press("Close", t.dialog());
+    for (const pane of ["help", "keys", "look", "data"]) { t.settings.open(pane); await wait(60); sweep(t, "Settings, " + pane); }
+    t.press("Close", t.dialog()); t.report(); await wait(20); sweep(t, "Report"); t.press("Close", t.dialog());
     t.lists.editWatchlist("alpha"); await wait(20); sweep(t, "Watchlists"); t.press("Close", t.dialog());
     t.$("#tabs .tab.active").dispatchEvent(new t.frame.contentWindow.MouseEvent("dblclick", {bubbles: true})); await wait(20); sweep(t, "Rename");
   });

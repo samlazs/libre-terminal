@@ -72,7 +72,7 @@ def data_status(**_):
         for k in keys:
             if k.get("cards") or k.get("set"):
                 md.append(f"| {k['source']} | {'set' if k.get('set') else '**not set**'} | {k.get('cards', 0)} | {k.get('signup') or '–'} |")
-        md += ["", ("To add keys: run Setup-Keys.cmd (Windows) or `sh setup-keys.sh`, paste the keys, save, then stop and start the terminal." if missing else "All keys that cards use are set.")]
+        md += ["", ("Add the free keys in Settings › Keys, at the top right." if missing else "All keys that cards use are set.")]
     broken = st.get("broken") or []
     md += ["", f"#### Broken upstream ({len(broken)})",
            "These functions currently fail at the source (a site moved a page or file, or the backend lost a route). Their cards are kept below so you can retry them; "

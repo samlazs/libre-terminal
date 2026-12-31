@@ -222,13 +222,7 @@ window.T = window.T || {};
     return box;
   }
   T.appearance = {
-    settled: Promise.resolve(), choose: choose, switcher: switcher,
-    /** Rows for the dashboard menu (app.js moreMenu). */
-    menu: function () {
-      return ["sep"].concat([["", "standard"], ["pro", "Pro"], ["glass", "Glass Desk"]].map(function (d) {
-        return { label: "Look: " + d[1], on: now() === d[0], onClick: function () { choose(d[0], true); } };
-      }));
-    },
+    settled: Promise.resolve(), choose: choose, switcher: switcher, paint: paint,
     /** The saved choice, once the state is read. A choice made before that wins. */
     restore: function () {
       ready = true;

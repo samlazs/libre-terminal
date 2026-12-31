@@ -49,6 +49,8 @@ STATIC_FILES = (
     "search_words.js",
     "search.js",
     "picker.js",
+    "keys.js",
+    "settings.js",
     "grid.js",
     "news.js",
     "widget_frame.js",

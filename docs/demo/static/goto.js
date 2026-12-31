@@ -1,4 +1,4 @@
-/* Company jumps, typed commands, the box that finds everything, and keyboard help. */
+/* Company jumps, typed commands and the box that finds everything. */
 window.T.gotoCommands = function (page) {
   "use strict";
   var T = window.T;
@@ -327,7 +327,7 @@ window.T.gotoCommands = function (page) {
     keys: function () { openSettings("keys"); }, "key-eia": function () { openSettings("keys", "EIA_API_KEY"); },
     "key-bls": function () { openSettings("keys", "BLS_API_KEY"); }, "key-fred": function () { openSettings("keys", "FRED_API_KEY"); },
     "ai-settings": function () { openSettings("ai"); }, "ai-chat": function () { $("btn-ai").click(); }, chat: function () { $("btn-chat").click(); },
-    help: function () { openHelp(); }
+    help: function () { openSettings("help"); }, report: function () { T.report(); }, data: function () { openSettings("data"); }
   };
   /**
    * One box for everything: securities, every dashboard, page and card, countries, bills, IDs and actions. It is all found on this
@@ -400,51 +400,6 @@ window.T.gotoCommands = function (page) {
       if (!list) return;
       e.preventDefault(); M.end(); input.value = ""; T.lists.review(list);
     });
-    document.addEventListener("keydown", function (e) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") { e.preventDefault(); input.focus(); input.select(); } });
   }
-  /** Short in-app guide (top bar "?", or the ? key). */
-  function openHelp() {
-    var el = T.el;
-    function sec(title, rows) {          // r[1]: text, a node, or a list of text and nodes
-      return el("div", { class: "help-sec" }, [el("h3", null, title)].concat(rows.map(function (r) {
-        return el("div", { class: "help-row" }, [el("span", { class: "help-k" }, title === "Keyboard" ? keys(r[0]) : r[0]), el("span", null, Array.isArray(r[1]) ? r[1] : [r[1]])]);
-      })));
-    }
-    /** "/ or Ctrl+G": every key as a key cap, the words between them as words */
-    function keys(text) { return text.split(/( or |\+| +)/).filter(Boolean).map(function (p) { return /^( or |\+| +)$/.test(p) ? p : el("kbd", null, p); }); }
-    function link(href, text) { return el("a", { class: "help-link", href: href, target: "_blank", rel: "noopener" }, text); }
-    var box = el("div", { class: "modal help-box" }, [
-      T.modalTitle((T.product || "Libre Terminal") + (T.version ? " v" + T.version : "") + ": quick guide", function () { m.close(); }),
-      el("div", { class: "help-body" }, [
-        sec("Keyboard", [["/ or Ctrl+G", "Go to a ticker, company name, dashboard, tab or dataset"],
-          ["s", "Change the Symbol on the current page without jumping to another dashboard"],
-          ["Ctrl+K", "Add a widget from the library"],
-          ["[  ]", "Previous / next tab. Double-click a tab to rename it, right-click it for more"], ["Esc", "Close a maximized card, menu or dialog"], ["?", "This guide"]]),
-    sec("Find things", [["Search", "Try a ticker (AAPL, 7203.T, SHEL.L), a venue and ticker (TSX:RY, XSTO:VOLV B), a company name, an SEC CIK or an equity CUSIP. Search topics like cpi or options to find a card. Prefix a CUSIP with CUSIP: or a US or Canadian ISIN with ISIN: to open TRACE lookup. FRED:DGS10 opens the Compare chart, and so does a government yield by country and maturity (US10Y, DE2Y, YIELD:JP10Y)."],
-          ["Mnemonics", "Type <TICKER> <CODE> (NVDA FA, AAPL ERN, MSFT OMON, JPM BND, SAP.DE RV, SPY GP) or standalone codes (WEI, WIRP, YCRV, ECO, MOST, EQS, TRACE, CDS, COT, RRG) to jump straight there."],
-          ["Pickers", "Symbol, Country and Bank boxes at the top drive linked cards. Clicking a ticker, country, CUSIP, CRD, RSSD or bill id in a table fills them too."]]),
-        sec("Work with cards", [["Source", "Click the source in a card's head to switch providers for the same data or open the source's page."],
-          [["Reload", T.icon("reload")], "The one on a card asks its source again, past every saved copy; the one in the top bar does it for all cards on the tab. Restart (foot of the sidebar) restarts the data services if charts or data stop responding."],
-          ["Dataset", "Library cards (EIA, BLS, USDA, regional Feds, FFIEC) hold a family of datasets and remember your pick."],
-          ["Columns", "Lists open with key columns. More › Columns shows or hides the rest; Default columns resets."],
-          [["Export", T.icon("download")], "Copy a table for Excel, download CSV, or save a chart as PNG (exports include source and date; chart PNGs carry a small Libre Terminal footer you can turn off in the same menu)."],
-          [["More", T.icon("more")], "Plot a table, flip rows and columns (compact tables up to 60 rows), show settings, or remove the card. Drag header to move, double-click header to maximize, drag corner to resize."]]),
-        sec("Desks & comparisons", [["Watchlist & Comps", "Markets Summary › Overview watchlists (click a name to chart); Company › Overview peer comps with peer median."],
-          ["Valuation & Risk", "Company › Growth & Ratios (Valuation bands over 3/5/10Y across P/E, EV/EBITDA, EV/Sales, P/S, P/B, plus DuPont ROE & ROIC) and Company › Price & Peers (risk vs peers)."],
-          ["Compare chart", "Markets Summary › Chart and Company › Price & Peers: overlay tickers, FRED: series or YIELD: government yields as % change, ratio or spread, with moving averages."],
-          ["Credit & Rates", "Credit › Bond Lookup (TRACE by issuer, ticker or CUSIP), Credit › Spreads (CFTC index CDS & OAS), Rates & Curves › Policy Expectations (OIS-implied policy paths)."],
-          ["News & Banking", "News › Markets situation room (newest-first monitor & official releases); Money & Banking (credit quality, FDIC failures, FFIEC Bank Lookup); Indices › Valuation (S&P 500 multiples)."]]),
-        sec("API keys & services", [["Keyless & free keys", "Runs keyless by default on the main V5 data service. Optional free FRED, BLS, EIA and Congress.gov keys unlock extra cards (Setup-Keys.cmd or local/api_keys.env, then restart)."],
-          ["Data status", "Data Explorers › Data status lists configured keys, card counts, sign-up links, runtime fixes, and any source down upstream."],
-          ["Libre Chat (experimental)", "The top-bar Chat button opens Libre Chat, off at every launch: a global room, your own named or private rooms, and encrypted direct messages, for Libre Terminal users only. Closed chats download nothing; room messages are permanent and your key stays in local/chat/."]]),
-        sec("Python & AI assistants", [["Python", "The same data from scripts: run .venv-v5\\Scripts\\python.exe, then from openbb import obb; obb.equity.price.historical(\"AAPL\", provider=\"yfinance\").to_df()."],
-          ["MCP", "Assistants that support MCP can read the terminal's own audited market data through the libre-terminal server (launcher.py mcp): copy config/mcp.example.json into the assistant's MCP settings and set the folder path in it. Scripts can use launcher.py query. OpenBB's own server (openbb-mcp) is installed too but not set up: an assistant connected to it can write files in this folder, call web addresses it is given and use your saved data keys."]]),
-        sec("Feedback & issues", [["Wrong number / bug", [link("https://github.com/samlazs/libre-terminal/issues/new?labels=bug&title=Wrong+number%3A+", "Open an issue"), " with the card, symbol and what you expected."]],
-          ["Feedback & ideas", [link("https://github.com/samlazs/libre-terminal/discussions", "GitHub Discussions"), " for suggestions and questions."]]])
-      ])
-    ]);
-    var m = T.modal(box);
-  }
-
-  return { cancelCert, openSecurity, paintJumps, jumpTo, goTo, initGoto, openHelp };
+  return { cancelCert, openSecurity, paintJumps, jumpTo, goTo, initGoto };
 };

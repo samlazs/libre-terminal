@@ -331,12 +331,7 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   assert(said.length && said.every(m => /saving/.test(m) && !/changed/.test(m)), "busy never says changed: " + said);
   t.request = online;
   // A copy leaves while the list of copies is open.
-  let entry;
-  const menu = t.menu;
-  t.menu = (anchor, items) => { entry = items.find(x => x.label === t.stateWords.snapshots); };
-  frame.contentDocument.getElementById("btn-more").click();
-  t.menu = menu;
-  const opening = entry.onClick(), modalBox = async () => {
+  const opening = t.settings.acts.snapshots(), modalBox = async () => {
     for (let i = 0; i < 500 && !frame.contentDocument.querySelector(".modal input[type=radio]"); i++) await new Promise(r => setTimeout(r, 5));
     return frame.contentDocument.querySelector(".modal");
   };

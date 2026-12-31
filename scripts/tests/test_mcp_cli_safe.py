@@ -332,6 +332,7 @@ SAID = (("FRED's public download used instead: no FRED key is set", "FRED's publ
 ui.views["style_box"] = lambda p: dict(OK, notes=[a for a, _b in SAID])
 check(rpc(ui.port, "query_view", {"view": "style_box"})[1]["notes"] == [b for _a, b in SAID], "notes keep what they say about the data")
 for text in ("Missing credential 'eia_api_key'. Add the free EIA key with Setup-Keys.cmd (or setup-keys.sh).",
+             "FRED's public download did not answer (no answer in time). Try again in a minute, or add the free FRED key in Settings › Keys.",
              "Card read failed (HTTP 400): [Error] -> Missing credential 'fmp_api_key'.",
              "FRED series X could not be loaded: no FRED key is set and FRED's public download did not answer. Add the free FRED key."):
     def refuse(p, text=text):

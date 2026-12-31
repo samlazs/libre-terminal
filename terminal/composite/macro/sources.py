@@ -51,7 +51,7 @@ def _eia_key():
         k = None
     k = k or os.environ.get("EIA_API_KEY")
     if not k:
-        raise C.CompositeError("Missing credential 'eia_api_key'. Add the free EIA key with Setup-Keys.cmd (or setup-keys.sh).")
+        raise C.CompositeError("Missing credential 'eia_api_key'. Add the free EIA key in Settings › Keys.")
     return k
 
 
@@ -316,6 +316,6 @@ def _fred_points(sid, start):
         if keyless:
             raise C.CompositeError(
                 f"FRED series {sid} could not be loaded: no FRED key is set and FRED's public download did not answer ({e}). "
-                "Add the free FRED key with Setup-Keys.cmd (or setup-keys.sh)."
+                "Add the free FRED key in Settings › Keys."
             ) from None
         raise first_err from None

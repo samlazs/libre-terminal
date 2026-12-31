@@ -545,7 +545,7 @@
       item, def, ctx, eff, own, newsListOn,
       empty, changeChart, clearBody, nonUSNote, SCATTER, receivedAt,
       pickList, drawParams, invalidate, refresh, FUNDAMENTAL, cur,
-      renderData, columnPicker, exportItems, stripParams, pdef,
+      renderData, columnPicker, exportItems, stripParams, pdef, facts,
       get live() { return live; },
       get narrowNow() { return narrowNow; },
       get research() { return research; },
@@ -1543,7 +1543,7 @@
       if (shown === null) message("load", "Loads when scrolled into view…");
     }
     async function fetchNow(force, silent) {
-      pending = pendingQuiet = failed = false;
+      pending = pendingQuiet = failed = false; faultRef = null;
       if (force && !repeating) slowRetries = 0;
       repeating = false;
       retryAt = 0;
@@ -1574,14 +1574,10 @@
       var waiting = (ctx.groupsOf ? ctx.groupsOf(item) : []).filter(function (g) { return (g.prompt || g.syncFrom) && empty(g.value); })[0];
       if (waiting) { drawTools(); clearFoot(); return message("info", waiting.prompt || "Select a matching " + waiting.name + " for this " + waiting.syncFrom + "."); }
       delete item._keyBlocked;
-      if (item.needsKey) {                        // the dashboard builder knows this key is not set: say so without a doomed request
-        item._keyBlocked = true;
-        var kc = T.classifyError("Missing credential '" + item.needsKey + "'", 400, {
-          source: srcName(), provider: provName(), hasFreeOnTab: ctx.hasFreeOnTab ? ctx.hasFreeOnTab(item) : false
-        });
-        var ksh = sibsHint(true);
+      lockedBy = null;
+      if (keyless()) {                            // the dashboard builder knew this key was not set, and it still is not: no doomed request
         drawTools(); clearFoot();
-        return message("info", kc.text, ksh ? kc.hint + " " + ksh : kc.hint, kc.cls);
+        return sayKey(item.needsKey);
       }
       var missing = missingParams(p);
       if (missing.length) {
@@ -1898,11 +1894,17 @@
           tellFault(e, c, my, function (said) { reword(said ? "The line above the cards says why." : c.text); });
           return;
         }
-        if (c.cls === "key" || c.cls === "paid") item._keyBlocked = true;
+        if (c.cls === "paid") item._keyBlocked = true;
+        if (c.cls === "key") return sayKey(c.key, c.keyName);
         if (c.cls === "input" && c.param && item.compact) { item.compact = false; drawParams(); }
         if (c.cls === "bug") reportBug(c);
-        var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid" || c.cls === "key") ? sibsHint(c.cls === "paid" || c.cls === "key") : null;
+        var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid") ? sibsHint(c.cls === "paid") : null;
         message(c.kind, c.text, sh ? (c.hint || "") + " " + sh : c.hint, c.cls);
+        if (c.cls === "denied" && c.key && T.keys.state(c.key) === "on") body.firstChild.append(el("button", { class: "btn", type: "button", onclick: function () {
+          var name = c.key.toUpperCase();
+          T.settings.open("keys", { key: name, card: ctx.about ? Object.assign({ id: c.key, key: name }, ctx.about(item)) : null });
+        } }, "Check the " + c.keyName + " key"));
+        if (c.cls === "bug") { faultRef = c.ref; body.firstChild.append(el("button", { class: "btn", type: "button", onclick: function () { T.report(facts()); } }, "Report this…")); }
         tellFault(e, c, my, function (said) { reword(said ? "The line above the cards says why." : c.text, said ? sh || "" : sh ? (c.hint || "") + " " + sh : c.hint); });
         if (def.reader === "transcript") {
           body.firstChild.appendChild(T.transcriptLinks(eff().symbol));
@@ -1910,6 +1912,34 @@
           if (item.call && eff().report === item.call.call) body.firstChild.appendChild(el("button", { class: "btn", type: "button", onclick: function () { pref("call", null); refresh(false); } }, "Back to the call of the tab"));
         }
       }
+    }
+    /** The key this card was built without, as long as it is not there. */
+    function keyless() { return !!item.needsKey && T.keys.lacks(item.needsKey); }
+    var lockedBy = null, faultRef = null;          // the key the card asks for right now: {id, name, state}; the reference of a fault of ours
+    function sayKey(id, name) {
+      var before = lockedBy, held = body.contains(document.activeElement);
+      name = name || T.classifyError("Missing credential '" + id + "'", 400, {}).keyName;
+      item._keyBlocked = true;
+      lockedBy = { id: id, name: name, state: T.S.restarting && before ? before.state : T.keys.state(id) };
+      var s = T.keys.say(id, name, ctx.about ? function () { return ctx.about(item); } : null, sibsHint(true));
+      message("info", s.text, s.hint, "key");
+      if (s.act) body.firstChild.insertBefore(el("button", { class: "btn", type: "button", onclick: s.act.run }, s.act.label), body.querySelector(".hint"));
+      if (held && s.act) body.querySelector(".btn").focus({ preventScroll: true });
+      if (!T.keys.list()) T.keys.load().catch(function () { /* the card says what it needs without it */ });      // lt-allow: only finer words would come of it
+    }
+    /** A key was saved, cleared or taken in: the card says what holds now, and asks once for its figures when the key is there. */
+    function keysChanged() {
+      if (!alive) return document.removeEventListener("keys", keysChanged);
+      if (!lockedBy) return;
+      if (!T.S.restarting && !T.keys.lacks(lockedBy.id) && lockedBy.state !== "on") { lockedBy.state = "on"; return refresh(true); }
+      sayKey(lockedBy.id, lockedBy.name);
+    }
+    document.addEventListener("keys", keysChanged);
+    /** What the card says of itself for a report: its built-in name, never a name, note or row of the reader's. */
+    function facts() {
+      var at = ctx.about ? ctx.about(item).built : null, p = cardFrame.provenance || {}, sym = eff().symbol;
+      return { name: at && at.name || def.name, page: at && at.page, id: at && at.id || def.widgetId, source: String(p.source || srcName()).replace(/^Source: /, ""), asOf: p.asOf || (p.meta || {}).undated || null,
+        ref: faultRef, symbol: !def.symbolList && typeof sym === "string" && sym ? sym : "" };
     }
     /** Other words in the message that is on the card. */
     function reword(text, hint) {
@@ -1941,7 +1971,7 @@
       if (!alive) return;
       measure();
       if (!visible) {
-        if (node.isConnected && (item.needsKey || item.manual || missingParams(eff()).length)) return load(false);
+        if (node.isConnected && (keyless() || item.manual || missingParams(eff()).length)) return load(false);
         pending = true;
         pendingQuiet = false;
         if (force) { pendingForce = true; dropCached((/^https?:/.test(def.endpoint) ? "" : base) + def.endpoint + qs(eff())); }
@@ -1973,7 +2003,7 @@
       checkNarrow();
       measure();
       if (far && inFlight) giveUp();
-      if ((visible || item.needsKey || item.manual) && pending) { var f = pendingForce, q = pendingQuiet; pendingForce = pendingQuiet = false; load(f, q); }
+      if ((visible || keyless() || item.manual) && pending) { var f = pendingForce, q = pendingQuiet; pendingForce = pendingQuiet = false; load(f, q); }
       else if (every && !inFlight && !slowTimer && askedAt !== null && Date.now() - askedAt >= every && seen()) { caughtUp = Date.now(); load(true, true); }      // due while nobody looked
     }
     var ro = new ResizeObserver(T.debounce(function () { if (alive) checkNarrow(); }, 120));       // a chart follows its own box (T.followBox)
@@ -2026,7 +2056,7 @@
         var fr = body.querySelector("iframe");
         return !!(alive && win && fr && fr.contentWindow === win && (!origin || new URL(fr.src, location.href).origin === origin));
       },
-      check: check,
+      check: check, facts: facts,
       /** Reload only if the last attempt failed (used when a backend comes back). */
       retryIfFailed: function () {
         if (!failed || !alive) return;
@@ -2065,7 +2095,7 @@
         drawParams(); paintTitle(); paintSource();
         if ((isFrame || isFiles) && node.isConnected) load(false); else refresh(false);
       },
-      destroy: function () { alive = false; ++seq; clearFault(); if (heldTimer) clearTimeout(heldTimer); if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }
+      destroy: function () { alive = false; document.removeEventListener("keys", keysChanged); ++seq; clearFault(); if (heldTimer) clearTimeout(heldTimer); if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }
     };
   };
 })(window.T);

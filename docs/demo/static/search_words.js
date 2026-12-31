@@ -294,16 +294,18 @@
     ["new-dashboard", "Create a new dashboard", "Sidebar › My dashboards", "new dashboard|create dashboard|add dashboard|new desk|my own dashboard"],
     ["add-widget", "Add a widget to this tab", "Top bar › Add widget", "add widget|add card|widget library|new card|add a chart"],
     ["refresh", "Refresh this tab", "Top bar › Refresh", "refresh|reload|refresh tab|update data"],
-    ["export", "Export layouts to a file", "Top bar › More", "export|export dashboard|export dashboards|export layout|export layouts|save layout|backup|back up"],
-    ["import", "Import layouts from a file", "Top bar › More", "import|import dashboard|import dashboards|import layout|import layouts|restore layout|load layout"],
-    ["keys", "Settings: API keys (EIA, BLS, FRED, Congress.gov)", "Top bar › Settings", "add key|api key|api keys|keys|add keys|settings|preferences|setup keys|key settings"],
-    ["key-eia", "Add a free EIA key", "Top bar › Settings", "eia key|add eia key|energy key"],
-    ["key-bls", "Add a free BLS key", "Top bar › Settings", "bls key|add bls key"],
-    ["key-fred", "Add a free FRED key", "Top bar › Settings", "fred key|add fred key"],
-    ["ai-settings", "Settings: AI connection", "Top bar › Settings › AI", "ai settings|ai connection|connect ai|ai provider|ai key"],
+    ["export", "Export layouts to a file", "Settings › Data", "export|export dashboard|export dashboards|export layout|export layouts|save layout|backup|back up"],
+    ["import", "Import layouts from a file", "Settings › Data", "import|import dashboard|import dashboards|import layout|import layouts|restore layout|load layout"],
+    ["keys", "Settings: keys (EIA, BLS, FRED, Congress.gov)", "Settings › Keys", "add key|api key|api keys|keys|add keys|settings|preferences|setup keys|key settings"],
+    ["key-eia", "Add a free EIA key", "Settings › Keys", "eia key|add eia key|energy key"],
+    ["key-bls", "Add a free BLS key", "Settings › Keys", "bls key|add bls key"],
+    ["key-fred", "Add a free FRED key", "Settings › Keys", "fred key|add fred key"],
+    ["ai-settings", "Settings: AI connection", "Settings › AI", "ai settings|ai connection|connect ai|ai provider|ai key"],
     ["ai-chat", "Open AI Chat", "Top bar › AI Chat", "ai chat|ask ai|open ai chat"],
     ["chat", "Open Libre Chat", "Top bar › Chat", "libre chat|community|community chat|chat room"],
-    ["help", "Quick guide and shortcuts", "Top bar › Quick guide", "help|guide|quick guide|shortcuts|keyboard shortcuts|how to"]
+    ["data", "Back up, restore, services", "Settings › Data", "backup data|private backup|restore backup|restore saved work|undo import"],
+    ["report", "Report a wrong number or a fault", "Settings › Help", "report|report bug|wrong number|report a wrong number|bug|feedback"],
+    ["help", "Shortcut keys and help", "Settings › Help", "help|guide|quick guide|shortcuts|keyboard shortcuts|keyboard|hotkeys|how to"]
   ];
 
   /* Ordinary words that are also tickers, or that begin many company names: with another word after them the phrase is meant. */

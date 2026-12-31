@@ -2080,83 +2080,8 @@
   }
 
   // ---------- settings ----------
-  var settingsOpen = null;
   function badge(on, last4, offText) {
     return el("span", { class: "key-badge " + (on ? "on" : "off") }, on ? "Configured" + (last4 ? " ••••" + String(last4).slice(-4) : "") : offText || "Not set");
-  }
-  function keysTab(host, goAI) {
-    host.textContent = "";
-    host.appendChild(el("div", { class: "muted" }, "Loading keys…"));
-    var restarting = false;
-    function render(j) {
-      host.textContent = "";
-      var keys = Array.isArray(j.keys) ? j.keys : [], aik = Array.isArray(j.ai_keys) ? j.ai_keys : [];
-      var restart = !!j.restart_needed || keys.some(function (k) { return k && k.needs_restart; });
-      if (restart) {
-        var rb = el("button", { class: "btn primary", type: "button" }, restarting ? "Restarting…" : "Restart data services now");
-        rb.disabled = restarting;
-        rb.addEventListener("click", function () {
-          if (!T.restartServices) return;
-          restarting = true; rb.disabled = true; rb.textContent = "Restarting…";
-          Promise.resolve(T.restartServices()).catch(noop).then(function () { restarting = false; load(); });
-        });
-        host.appendChild(el("div", { class: "ai-banner" }, [el("span", null, "Some key changes take effect after the data services restart."), rb]));
-      }
-      var note = el("div", { class: "key-note" });
-      function row(label, desc, url, on, last4, field, isSecret, kind, current) {
-        var input;
-        if (kind === "select") {
-          input = el("select", { class: "key-input" }, [el("option", { value: "" }, "Default"), el("option", { value: "sandbox" }, "sandbox"), el("option", { value: "live" }, "live")]);
-          input.value = current || "";
-        } else {
-          input = el("input", { class: "key-input", type: isSecret ? "password" : "text", autocomplete: "off", spellcheck: "false", placeholder: on ? "Enter a new value to replace" : "Paste the key" });
-          if (!isSecret && current) input.value = String(current);
-        }
-        var msg = el("span", { class: "key-msg small" });
-        function post(val) {
-          var body = field.ai ? { ai_updates: {} } : { updates: {} };
-          (field.ai ? body.ai_updates : body.updates)[field.name] = val;
-          msg.textContent = "Saving…"; msg.className = "key-msg small muted";
-          postJSON("/api/keys", body).then(function (res) {
-            render(res);
-            T.toast(val ? label + " saved" : label + " cleared");
-          }, function (e) { msg.textContent = errText(e); msg.className = "key-msg small err"; });
-        }
-        var link = url ? linkNode("Get a key", url, [String(url)]) : null;
-        if (link && link.tagName === "A") link.className = "key-link";
-        else link = null;
-        return el("div", { class: "key-row" }, [
-          el("div", { class: "key-info" }, [el("div", { class: "key-label" }, [el("b", null, label), badge(on, last4, kind === "select" ? (current ? String(current) : "Default") : null)]),
-            desc ? el("div", { class: "muted small" }, desc) : null, link]),
-          el("div", { class: "key-ctl" }, [input,
-            el("button", { class: "btn", type: "button", onclick: function () { var v = String(input.value || "").trim(); if (!v && kind !== "select") { msg.textContent = "Enter a value first"; msg.className = "key-msg small err"; return; } post(v); } }, "Save"),
-            el("button", { class: "btn", type: "button", disabled: !on && !current, onclick: function () { post(""); } }, "Clear"), msg])
-        ]);
-      }
-      function group(title, list, make) {
-        if (!list.length) return;
-        host.appendChild(el("h4", { class: "key-group" }, title));
-        list.forEach(function (k) { host.appendChild(make(k)); });
-      }
-      function dataRow(k) {
-        var sel = !k.is_secret && k.env_name === "TRADIER_ACCOUNT_TYPE";
-        return row(String(k.label || k.env_name), k.description ? String(k.description) : "", k.signup_url, !!k.configured, k.last4,
-          { name: String(k.env_name) }, k.is_secret !== false, sel ? "select" : "text", k.is_secret === false ? k.value : null);
-      }
-      group("Free Data Keys", keys.filter(function (k) { return k && k.tier === "free"; }), dataRow);
-      group("Paid / Other Data Keys", keys.filter(function (k) { return k && k.tier !== "free"; }), dataRow);
-      group("AI Provider Keys (your account only)", aik.filter(Boolean), function (k) {
-        return row(String(k.label || k.provider), "Windows seals the saved key to your user account (DPAPI). macOS and Linux keep it unencrypted in a file only your account can read. Used only in Bring Your Own Key mode.", null, !!k.configured, k.last4,
-          { name: String(k.provider), ai: true }, true, "text", null);
-      });
-      note.appendChild(document.createTextNode("Keys are stored on this computer only. Values are never shown again after saving; the badge shows the last four characters."));
-      host.appendChild(note);
-      if (goAI) host.appendChild(el("button", { class: "btn jump", type: "button", onclick: goAI }, "AI connection settings"));
-    }
-    function load() {
-      getJSON("/api/keys").then(render, function (e) { host.textContent = ""; host.appendChild(el("div", { class: "ai-error" }, "Keys could not be read: " + errText(e))); });
-    }
-    load();
   }
   var MODES = [
     { id: "acp", label: "Local CLI (ACP / print mode)", tip: "An assistant command-line tool already installed and signed in on this computer." },
@@ -2488,32 +2413,12 @@
       if (cfg.mode === "acp") askTools(false); else plan();
     }, function (e) { host.textContent = ""; host.appendChild(el("div", { class: "ai-error" }, "AI connection status could not be read: " + errText(e))); });
   }
-  function openSettings(tab) {
-    if (settingsOpen) settingsOpen.close();
-    var body = el("div", { class: "ai-settings-body" });
-    var tabs = {}, cur = tab === "ai" ? "ai" : "keys";
-    function show(id) {
-      cur = id;
-      Object.keys(tabs).forEach(function (k) { tabs[k].classList.toggle("on", k === id); tabs[k].setAttribute("aria-selected", k === id ? "true" : "false"); });
-      if (id === "keys") keysTab(body, function () { show("ai"); }); else aiTab(body, function () { show("keys"); });
-    }
-    tabs.keys = el("button", { class: "ai-tab", type: "button", role: "tab", onclick: function () { show("keys"); } }, "API Keys");
-    tabs.ai = el("button", { class: "ai-tab", type: "button", role: "tab", onclick: function () { show("ai"); } }, "AI Connection");
-    var m;
-    var box = el("div", { class: "modal ai-settings" }, [
-      T.modalTitle("Settings", function () { m.close(); }, [el("div", { class: "ai-tabs", role: "tablist" }, [tabs.keys, tabs.ai]), el("span", { class: "spacer" })]),
-      body
-    ]);
-    m = T.modal(box, function () { if (settingsOpen === m) settingsOpen = null; }, "Settings");
-    settingsOpen = m;
-    show(cur);
-    return m;
-  }
+  function openSettings(pane) { return T.settings.open(pane); }
 
   T.ai = {
     openDrawer: openDrawer, closeDrawer: closeDrawer, toggleDrawer: toggleDrawer,
     openWorkspace: openWorkspace, closeWorkspace: closeWorkspace,
-    openSettings: openSettings, renderSavedBlocks: renderSavedBlocks, renderMarkdownSafe: renderMarkdownSafe,
+    connection: aiTab, renderSavedBlocks: renderSavedBlocks, renderMarkdownSafe: renderMarkdownSafe,
     toggleCardContext: toggleCardContext, isCardTagged: isCardTagged, setPicking: setPicking, onScreenChange: onScreenChange,
     _test: {
       safeUrl: safeUrl, sseParser: sseParser, isolatedCtx: isolatedCtx, renderItem: renderItem,
