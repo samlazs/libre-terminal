@@ -189,7 +189,7 @@
       if (last) part("Where you were", [el("button", { class: "btn st-last", type: "button", onclick: function () { page.back(); } }, [T.icon("back"), el("span", null, last)])]);
       part("Companies you looked at", recent.map(company));
       part("Your dashboards", own.map(function (d) { return el("button", { class: "btn", type: "button", onclick: function () { page.open(d.id); } }, d.name); }));
-      if ((T.privateState().watchlists || []).length) part("Your list · " + active.name, active.symbols.slice(0, 10).map(company));
+      if ((T.privateState().watchlists || []).length) part("Your list · " + active.name + (active.symbols.length > 10 ? ", the first 10 of " + active.symbols.length : ""), active.symbols.slice(0, 10).map(company));
       return out;
     }
     function welcome() {
