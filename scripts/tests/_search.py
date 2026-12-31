@@ -28,4 +28,4 @@ def layouts(keys=None):
     def small(d):
         titled = {d.get("titleParam"), d.get("titleParam2"), "country"} - {None}
         return {**{k: d[k] for k in keep if d.get(k)}, "params": [{"paramName": p["paramName"], "options": p.get("options")} for p in d.get("params", []) if p["paramName"] in titled]}
-    return {"dashboards": out["dashboards"], "sections": out["sections"], "defs": {"x": {k: small(d) for k, d in own.items()}, "v5": {k: small(d) for k, d in v5.items()}}}
+    return {"dashboards": out["dashboards"], "sections": out["sections"], "guide": out["guide"], "defs": {"x": {k: small(d) for k, d in own.items()}, "v5": {k: small(d) for k, d in v5.items()}}}

@@ -108,8 +108,30 @@ def T(name, rows=None, auto=None, columns=None, cols=2, groups=None, h=None, who
     return {"name": name, "whole": whole, "rows": rows or [], "auto": auto or [], "columns": columns, "cols": cols, "groups": groups, "h": h}
 
 
-def D(did, name, section, desc, tabs, groups=None, more=None):
-    return {"id": did, "name": name, "section": section, "desc": desc, "tabs": tabs, "groups": groups or [], "more": more or []}
+# The words of a page's description P(). A person picks TOPICS and REGIONS; WAYS come with the card that describes them (static/pages.js).
+TOPICS = ("shares", "funds", "bonds", "fx", "commodities", "crypto", "options", "economy", "politics")
+WAYS = ("trade", "news", "research", "income", "picture", "data")
+REGIONS = ("us", "canada", "nordic", "euro", "world")
+
+
+def P(who, line, where=""):
+    """What a page is about, for the choice of pages (static/pages.js). Every tab of a dashboard has one, in about={"Tab name": P(...)}.
+    who: "bonds 2, shares 3 research": shown to people who follow bonds and want to see more than the essentials (1 essentials, 2 more, 3 all details),
+         and to people who follow shares, want all details and work by research. "all": whatever they follow.
+    where: only for people who follow one of these markets ("" for everybody). line: what the page is for, in one plain sentence."""
+    ways = []
+    for one in who.split(","):
+        topic, level, *how = one.split()
+        if topic not in (*TOPICS, "all") or level not in ("1", "2", "3") or set(how) - set(WAYS):
+            raise ValueError(f"no such description of a page: {one.strip()!r}")
+        ways.append([topic, int(level), how])
+    if set(where.split()) - set(REGIONS):
+        raise ValueError(f"no such market: {where!r}")
+    return {"for": ways, "where": where.split(), "line": line}
+
+
+def D(did, name, section, desc, tabs, groups=None, more=None, about=None):
+    return {"id": did, "name": name, "section": section, "desc": desc, "tabs": tabs, "groups": groups or [], "more": more or [], "about": about or {}}
 
 
 SYMBOL = {"name": "Symbol", "paramName": "symbol", "value": "AAPL"}

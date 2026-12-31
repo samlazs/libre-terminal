@@ -25,6 +25,7 @@
       S.dashboardsShown = source;
       S.cardRev = revOf(gen, source);
       S.layoutRev = source === "built" ? S.cardRev : "";                // what saved work is moved to (applyUidMoves)
+      S.guide = gen.guide || {};                                       // what each page is about (pages.js)
       S.concepts = gen.concepts || {};
       S.columns = gen.columns || {};
       S.titles = gen.titles || {};

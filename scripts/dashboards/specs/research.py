@@ -5,6 +5,7 @@ from ..dsl import (
     NEWS,
     T,
     D,
+    P,
     SYMBOL,
     PERF,
 )
@@ -23,7 +24,12 @@ DASHBOARDS = [
         # the regional feeds (not linked to the Symbol); world news needs a paid FMP plan (last)
         T("Regions", rows=[[NEWS(20, 46, subject="market", mode="monitor", feeds="ea", title="Regional news monitor", groups=[]), W("nasdaq/nordic/news", 20, 46, groups=[])]],
           auto=["news/world"]),
-    ], groups=[dict(SYMBOL, value="AAPL")], more=["news/*"]),
+    ], groups=[dict(SYMBOL, value="AAPL")], more=["news/*"],
+      about={
+          "Markets": P("all 1", "What matters today, by theme, with the latest headlines."),
+          "Company": P("shares 1, options 2", "News of one company beside its share price."),
+          "Regions": P("all 2 news picture", "News from exchanges and papers outside the U.S.", where="canada nordic euro world"),
+      }),
     # SEC filings, plus the SEC's enforcement and adviser data (folded in from the former SEC & Regulation dashboard)
     D("filings", "SEC Filings & Enforcement", "research", "Search and read SEC filings (full text, EDGAR, viewer, sections), enforcement actions and investment advisers.", [
         T("Search & Read", rows=[
@@ -34,7 +40,11 @@ DASHBOARDS = [
             [W("sec/exhibit", 20, 16), W("sec/htm_file", 20, 16)],
         ], auto=[W("sec/section_markdown", 40, 16, wid="sec_disclosures_sec_obb"), "https://www.sec.gov/edgar/search/", X("late_filings", 40, 16), X("deals_activism", 40, 18)]),
         T("Enforcement & Advisers", auto=["sec/rss_litigation", "regulators/sec/rss_litigation", "sec/adviser_*"], groups=[]),
-    ], groups=[SYMBOL], more=["sec/*", "regulators/*"]),
+    ], groups=[SYMBOL], more=["sec/*", "regulators/*"],
+      about={
+          "Search & Read": P("shares 3 research, bonds 3 research", "Search every report to the SEC by its words, and read it here.", where="us"),
+          "Enforcement & Advisers": P("politics 3, shares 3 data", "Whom the SEC took to court, and a register of advisers.", where="us"),
+      }),
     D("factors", "Factors & Styles", "funds",          # review G2: beside indices and ETFs, not under News & Research
         "Live factor, style and rotation views, plus Fama-French factor and portfolio returns.", [
         T("Live", rows=[[X("board", 16, 22, preset="us_factors"), X("perf_bars", 14, 22, preset="us_factors", period="YTD"), X("style_box", 10, 11)],
@@ -42,5 +52,9 @@ DASHBOARDS = [
                         # Stage 3 3a: how the main assets move together, and their risk over the same window (the former Correlation & Risk tab)
                         [X("correlation", 20, 18), W("x:risk_stats", 20, 18, wid="x_risk_stats")]]),
         T("Fama-French", auto=["famafrench/factors", "famafrench/us_portfolio_returns", "famafrench/*", X("factor_exposures", 40, 15), X("factor_history", 40, 20)]),
-    ]),
+    ],
+      about={
+          "Live": P("shares 2 picture, shares 3, funds 3", "Which styles lead today: cheap, fast-growing, small or steady shares."),
+          "Fama-French": P("shares 3, funds 3", "A century of returns by style, from the well-known research data."),
+      }),
 ]

@@ -97,8 +97,8 @@
       var d = S.cur || { tabs: [], groups: [] };
       return {
         title: text([d.name, d.description]),
-        side: text([S.cur && S.cur.id, S.state.ui && S.state.ui.collapsed, Object.keys(S.state.dashboards).map(function (k) { return [k, S.state.dashboards[k].name]; })]),
-        tabs: text(d.tabs.map(function (t) { return [t.id, t.name]; })),
+        side: text([S.cur && S.cur.id, S.state.ui && [S.state.ui.collapsed, S.state.ui.setup], Object.keys(S.state.dashboards).map(function (k) { return [k, S.state.dashboards[k].name]; })]),
+        tabs: text([d.tabs.map(function (t) { return [t.id, t.name]; }), S.state.ui && S.state.ui.setup]),
         groups: text(d.groups.map(function (g) { return Object.assign({}, g, { value: 0 }); }))
       };
     }

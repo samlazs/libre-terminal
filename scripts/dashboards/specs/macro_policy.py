@@ -7,6 +7,7 @@ from ..dsl import (
     NEWS,
     T,
     D,
+    P,
     MACRO_COUNTRY,
     PERF,
 )
@@ -39,7 +40,14 @@ DASHBOARDS = [
                                        plot={"x": "date", "ys": ["value"], "split": "country", "type": "line"})]],
           auto=[W("economy/available_indicators", provider="imf", params={"query": "inflation"}),
                 "usda/international_macroeconomic_data_set", "re:federal_reserve/dallas/global_.*"], groups=[]),
-    ], groups=[MACRO_COUNTRY]),
+    ], groups=[MACRO_COUNTRY],
+      about={
+          "Country Monitor": P("economy 1, bonds 3, fx 2", "Growth, prices, jobs and rates of many countries side by side.", where="canada nordic euro world"),
+          "Snapshot": P("economy 1", "One country's economy in pictures.", where="canada nordic euro world"),
+          "External Accounts": P("economy 3, fx 3", "Trade, investment and debt between countries.", where="canada nordic euro world"),
+          "Geopolitical Risk": P("economy 2, commodities 3, politics 2", "How much the press writes about war and threats, by country."),
+          "IMF & World Data": P("economy 3", "Forecasts of the IMF and other world statistics.", where="canada nordic euro world"),
+      }),
 
     D("macro-us", "U.S. Economy", "macro", "Growth nowcasts, inflation, jobs, productivity, consumers and housing, business surveys and every regional Federal Reserve bank.", [
         # from 2022: the swings of 2020 and 2021 flatten every later quarter
@@ -84,7 +92,16 @@ DASHBOARDS = [
                                  [LIB("Cleveland Fed", ["federal_reserve/cleveland/*"], 20, 22), LIB("Richmond Fed", ["federal_reserve/richmond/*"], 20, 22, first="federal_reserve/richmond/manufacturing_survey")],
                                  [LIB("San Francisco Fed", ["federal_reserve/sf/*"], 20, 22),
                                   LIB("Minneapolis, St. Louis and Boston Feds", ["federal_reserve/minneapolis/*", "federal_reserve/stl/*", "federal_reserve/boston/*"], 20, 22)]]),
-    ], more=["bls/*"]),
+    ], more=["bls/*"],
+      about={
+          "Overview": P("economy 1", "The U.S. economy at a glance: growth, prices and jobs.", where="us"),
+          "Growth & Activity": P("economy 2 research picture news, economy 3", "Whether the U.S. economy is speeding up or slowing down.", where="us"),
+          "Inflation": P("economy 2, bonds 2", "How fast U.S. prices rise, and what people and markets expect.", where="us"),
+          "Jobs": P("economy 2, bonds 3", "Unemployment, new jobs, wages and claims in the U.S.", where="us"),
+          "Consumers & Housing": P("economy 2 research picture news, economy 3", "How U.S. households spend, borrow and buy homes.", where="us"),
+          "Business Surveys": P("economy 3", "What U.S. companies report about orders and prices.", where="us"),
+          "Regional Feds": P("economy 3", "The data of each regional Federal Reserve bank.", where="us"),
+      }),
     # owner 2026-11-19: built around what bank supervisors and credit analysts read; the Bank picker drives the Bank Lookup tab only
     D("banking", "Money & Banking", "macro", "Bank credit quality, loans and deposits, securitization, one bank against its peers, and what bank supervisors publish. Money, reserves and central-bank balance sheets: Rates & Curves.", [
         T("Credit Quality", rows=[[M("delinquencies", 14, 16, since="2007"), M("charge_offs", 13, 16, since="2007"), M("problem_loans", 13, 16, since="2007")],
@@ -109,7 +126,13 @@ DASHBOARDS = [
                                          LIB("Bank and holding-company reports (FFIEC)", ["rest:federal_reserve/ffiec/*"], 20, 26, groups=["RSSD"])]], groups=[]),
         # layout review 2.3: money and central-bank balance sheets are in Rates & Curves > Money Markets (Fed holdings: Government Finance), the ECB cards in Rates > Euro Area and Data Explorers > ECB
     ], groups=[{"name": "Bank", "paramName": "symbol", "value": "JPM"},
-               {"name": "RSSD", "paramName": "rssd_id", "value": "1039502", "syncFrom": "Bank", "syncUrl": "/x/bank_rssd"}]),
+               {"name": "RSSD", "paramName": "rssd_id", "value": "1039502", "syncFrom": "Bank", "syncUrl": "/x/bank_rssd"}],
+      about={
+          "Credit Quality": P("bonds 3, economy 3", "How many U.S. loans are not paid back.", where="us"),
+          "Loans & Deposits": P("bonds 3, economy 3", "How much U.S. banks lend and hold for their customers.", where="us"),
+          "Bank Lookup": P("bonds 3, economy 3 data", "One U.S. bank against others of its size.", where="us"),
+          "Regulators & Reports": P("bonds 3 research, economy 3 research", "What bank supervisors publish.", where="us"),
+      }),
 
     D("trade", "Trade & Shipping", "macro", "Shipping chokepoints (Hormuz, Red Sea, Suez, Black Sea, Panama, Taiwan Strait), disruptions, ports, freight and shipping stocks, trade flows, tariffs and trade-policy uncertainty.", [
         T("Chokepoints", rows=[[X("chokepoint_monitor", 24, 18), M("chokepoint_tankers", 16, 18, since="2023")],
@@ -122,7 +145,13 @@ DASHBOARDS = [
                                          [M("dollar", 20, 16, since="2006")]],
           auto=["economy/direction_of_trade", W("economy/export_destinations", params={"country": "united_states"}, sort="value:desc", title="Main export destinations (change the country in settings)"),
                 "economy/balance_of_payments", "usda/agricultural_trade", X("customs_duties", 20, 16)]),
-    ]),
+    ],
+      about={
+          "Chokepoints": P("commodities 2, economy 3", "How many ships pass Hormuz, Suez, Panama and other narrow points."),
+          "Disruptions": P("commodities 3, economy 3", "Storms and other events that stop ports."),
+          "Ports & Trade Volumes": P("commodities 3, economy 3", "How much goes through each port."),
+          "Trade Flows & Tariffs": P("economy 3, politics 2, commodities 3, fx 3", "What countries sell each other, and what tariffs bring in.", where="us"),
+      }),
     D("explorers", "Data Explorers", "macro", "Search and pull any series from FRED, BLS, EIA, IMF, OECD, ECB and the Federal Reserve. Data status: what is down upstream and which keys are missing.", [
         # every explorer opens on a working example; change the settings to pull anything else
         T("FRED & BLS", auto=["economy/fred_search", W("economy/fred_series", params={"symbol": "DGS10,DGS2"}, title="FRED series: 10-year and 2-year Treasury yields"),
@@ -139,7 +168,15 @@ DASHBOARDS = [
                        [W("ecb/release_document", 20, 22), W("ecb/eligible_assets", 20, 22)]]),      # from Money & Banking (layout review 2.3)
         # EIA's data browsers are in Energy > Data Library
         T("Federal Reserve", auto=["federal_reserve/fed_data", "federal_reserve/list_datasets", "federal_reserve/list_releases"]),
-    ], more=["imf/*", "ecb/*"]),
+    ], more=["imf/*", "ecb/*"],
+      about={
+          "FRED & BLS": P("economy 3, bonds 3 data", "Find any U.S. economic series and draw it.", where="us"),
+          "IMF": P("economy 3 data", "Find any series of the IMF."),
+          "OECD": P("economy 3 data", "Find any series of the OECD."),
+          "ECB": P("economy 3 data", "Find any series of the European Central Bank.", where="euro"),
+          "Federal Reserve": P("economy 3 data", "Find data sets and releases of the Federal Reserve.", where="us"),
+          "Data status": P("all 3 data", "Which sources are down, and which keys are missing."),
+      }),
 
     # ============================================================ GOVERNMENT
     # Journey: a bill (by topic or number) > who is behind it and how they voted > the member > the committee and its calendar. What is selected
@@ -177,7 +214,15 @@ DASHBOARDS = [
                {"name": "Committee", "paramName": "committee", "value": None, "optionsEndpoint": "/x/congress_committee_choices", "startUrl": "/x/congress_start",
                 "prompt": "Choose a committee: click one in any list, or pick it in Committee at the top."},
                {"name": "Law", "paramName": "law_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click a law in the list to read it here."},
-               {"name": "Amendment", "paramName": "amendment_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click an amendment in the list to read it here."}]),
+               {"name": "Amendment", "paramName": "amendment_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click an amendment in the list to read it here."}],
+      about={
+          "This Week": P("politics 1", "What the U.S. Congress does this week.", where="us"),
+          "Legislation": P("politics 2", "Find a bill, read it and see how far it is.", where="us"),
+          "Votes": P("politics 2", "How members of Congress voted.", where="us"),
+          "Members & Committees": P("politics 2", "Who sits in Congress and on which committee.", where="us"),
+          "Laws & Amendments": P("politics 3", "Laws that were passed, and changes to bills.", where="us"),
+          "Calendars & Reports": P("politics 3", "The official calendars and documents of Congress.", where="us"),
+      }),
     D("spending", "Federal Spending", "policy", "U.S. federal contracts and grants by agency, industry, recipient, and listed parent company. "
       "Deficit, debt, Treasury cash and auctions: Government Finance.", [
         T("Awards & Agencies", rows=[[X("spending_new", 25, 24), X("spending_listed", 15, 24)],
@@ -198,5 +243,10 @@ DASHBOARDS = [
                # its choices are the recipient's own awards, so a new recipient clears it
                {"name": "Award", "paramName": "award_id", "value": None, "optionsEndpoint": "/x/spending_award_choices", "optionsParams": {"recipient_id": "$recipient_id", "award_id": "$award_id"},
                 "startUrl": "/x/spending_start", "prompt": "Choose an award: click one in the list of awards, or pick it in Award at the top."}],
-       more=["ustreasury/*"]),
+       more=["ustreasury/*"],
+      about={
+          "Awards & Agencies": P("politics 2", "Which contracts the U.S. government gave out, and to whom.", where="us"),
+          "Recipient & Award": P("politics 2", "What one company gets from the U.S. government.", where="us"),
+          "Search & Whole Budget": P("politics 3", "The whole U.S. budget, and a search for any payment.", where="us"),
+      }),
 ]

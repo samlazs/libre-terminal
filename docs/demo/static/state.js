@@ -183,6 +183,7 @@
       if (api.project) x = api.project(x);
       x.ui = x.ui || {}; x.ui.collapsed = x.ui.collapsed || {};
       if (x.ui.addr === undefined) x.ui.addr = true;
+      if (x.ui.setup !== undefined && T.pageRules && !(x.ui.setup = T.pageRules.clean(x.ui.setup))) delete x.ui.setup;      // what a person sees is never decided by a damaged answer
       return x;
     }
     /** Merge the edits made here into what the file holds now. False when a question stayed open: nothing changes then. */

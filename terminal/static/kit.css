@@ -11,7 +11,7 @@
   :is(#topbar, .ai-ws-bar, .tabs, .modal, .pop, #sidebar, .ai-sb, #chat-drawer, #ai-drawer, .ai-chat, .empty, .toast) { --c-h: 28px; --c-f: 13px; }
 
   /* ----- a button ----- the rows left out are content that can be pressed: a tile, a list line, a word in a sentence */
-  button:where(:not(.own-t, .opt, .dash-item, .dash-sec, .tab-go, .tab-arrow, .rg-btn, .comp-excl-btn, .w-src, .dd-btn, .notes-chip, .link-btn, .lib-area, .st-job,
+  button:where(:not(.own-t, .opt, .dash-item, .dash-sec, .tab-go, .tab-arrow, .rg-btn, .comp-excl-btn, .w-src, .dd-btn, .notes-chip, .link-btn, .lib-area, .pg-card, .tab-more,
     .news-co, .news-n, .news-rest, .chart-cfg-fold, .ai-figure, .ai-starter-btn, .ai-sb-sec-head, .chat-thread, .chat-row-name, .chat-requests-row,
     .chat-mention-item, .chat-inline-link, .chat-author, .chat-ticker, .chat-card-btn, .chat-tab)) {
     align-items: center; justify-content: center; gap: 5px; height: var(--c-h); min-height: 0; min-width: var(--c-h); padding: 0 9px;
@@ -67,6 +67,7 @@
     &:hover { border-color: var(--text-2); }
     &:checked { border-color: transparent; background: var(--cta) var(--i-tick) center / 14px no-repeat; }
     &[type=radio] { border-radius: var(--r-full); }
+    &:indeterminate:not([type=radio]) { border-color: transparent; background: linear-gradient(var(--cta-ink) 0 0) center / 8px 2px no-repeat var(--cta); }      /* some of what is below it */
     &[type=radio]:checked { background: radial-gradient(circle, var(--cta-ink) 0 3px, var(--cta) 3.75px); }
     &:disabled { border-color: var(--c-edge); cursor: default; }
   }
