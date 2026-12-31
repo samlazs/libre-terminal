@@ -280,6 +280,8 @@ else:
     check([m["w"] for m in out["concepts"]["company.filing_viewer"]["members"]] == ["sec_filing_viewer_sec_obb", "tmx_equity_filings_viewer_obb"], "company.filing_viewer resolves SEC + TMX viewers")
     sec_lib = next(it for it in co_fil["items"] if it.get("title") == "More SEC tools")
     check(all(c["g"] != c["l"] for c in sec_lib["choices"]), "SEC tools: choice group labels do not duplicate the item label")
+    check(sec_lib["widgetId"] == "sec_company_filings_sec_obb", "SEC tools open with the light list: the overview can hold up the whole data service")
+    check([c["w"] for c in sec_lib["choices"]].count("sec_company_overview_sec_obb") == 1, "and the overview is still a choice")
     co_keyless = next(t for d in keyless["dashboards"] if d["id"] == "d:eq-company" for t in d["tabs"] if t["id"] == "filings-sec-data")
     check(co_keyless["items"][-1]["widgetId"] == "equity_fundamental_reported_financials_intrinio_obb"
           and co_keyless["items"][-1].get("needsKey") == "intrinio_api_key", "keyed Intrinio reported_financials sorted last on Filings & SEC Data")

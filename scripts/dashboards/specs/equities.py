@@ -103,9 +103,10 @@ DASHBOARDS = [
             [X("filings", 16, 46), X("filing", 24, 46)],
             [W("sec/as_filed_statement", 20, 18), W("equity/compare/company_facts", 20, 18, params={"fact": "NetIncomeLoss"})],        # every filer has it; "Revenues", the default, ends in 2018 for Apple
             # the SEC income, balance and cash flow statements are the Source menu of Financials (layout review 2.5)
+            # not first: the overview turns a whole report into text inside the data service, which stops all cards for a minute on a long 20-F (Petrobras)
             [LIB("More SEC tools", [
-                W("sec/company_overview"),
                 W("sec/company_filings"),
+                W("sec/company_overview"),
                 W("sec/filing_headers"),
                 W("sec/filing_viewer_app"),
                 W("sec/exhibit"),
@@ -116,7 +117,7 @@ DASHBOARDS = [
                 W("sec/section_markdown", wid="sec_disclosures_sec_obb"),
                 W("sec/section_markdown", wid="sec_legal_proceedings_sec_obb"),
                 W("nasdaq/equity/filings_viewer"),
-            ], w=40, h=18, first="sec_company_overview_sec_obb")],
+            ], w=40, h=18, first="sec_company_filings_sec_obb")],
         ], auto=["equity/fundamental/reported_financials"]),
     ], groups=[SYMBOL, REPORT], more=["equity/fundamental/*"],
       about={
