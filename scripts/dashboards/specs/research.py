@@ -32,17 +32,20 @@ DASHBOARDS = [
       }),
     # SEC filings, plus the SEC's enforcement and adviser data (folded in from the former SEC & Regulation dashboard)
     D("filings", "SEC Filings & Enforcement", "research", "Search and read SEC filings (full text, EDGAR, viewer, sections), enforcement actions and investment advisers.", [
+        # one place to find a filing, by company, by its words or by its kind; a click opens it in the reader beside it
         T("Search & Read", rows=[
-            [W("sec/company_filings", 20, 14),
-             W("sec/full_text_search", 20, 14, params={"query": "artificial intelligence"}, title='Full-text search: "artificial intelligence"')],
-            [W("sec/latest_financial_reports", 20, 14), W("sec/filing_headers", 20, 14)],
-            [W("sec/filing_viewer_app", 40, 24)],
-            [W("sec/exhibit", 20, 16), W("sec/htm_file", 20, 16)],
-        ], auto=[W("sec/section_markdown", 40, 16, wid="sec_disclosures_sec_obb"), "https://www.sec.gov/edgar/search/", X("late_filings", 40, 16), X("deals_activism", 40, 18)]),
+            [LIB("Find a filing", [
+                X("filings"),
+                W("sec/full_text_search", params={"query": "artificial intelligence"}, title="Full-text search"),
+                W("sec/latest_financial_reports"),
+                X("late_filings"),
+                X("deals_activism"),
+             ], w=16, h=46, first="x_filings"), X("filing", 24, 46)],
+        ], auto=["https://www.sec.gov/edgar/search/"]),
         T("Enforcement & Advisers", auto=["sec/rss_litigation", "regulators/sec/rss_litigation", "sec/adviser_*"], groups=[]),
     ], groups=[SYMBOL], more=["sec/*", "regulators/*"],
       about={
-          "Search & Read": P("shares 3 research, bonds 3 research", "Search every report to the SEC by its words, and read it here.", where="us"),
+          "Search & Read": P("shares 3 research, bonds 3 research", "Find a report to the SEC by company, by its words or by its kind, and read it beside the list."),
           "Enforcement & Advisers": P("politics 3, shares 3 data", "Whom the SEC took to court, and a register of advisers.", where="us"),
       }),
     D("factors", "Factors & Styles", "funds",          # review G2: beside indices and ETFs, not under News & Research

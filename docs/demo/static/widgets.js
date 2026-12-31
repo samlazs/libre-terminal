@@ -563,7 +563,7 @@
       sibsHint, expectedSources, STALE, node, fitTools, head,
       rz } = cardFrame;
 
-    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, gridMemo = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
+    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, filed = {}, gridMemo = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
     var came = ctx.initialPlace || null;                       // where the reader was in this card when they left it: used once, for the first figures
     if (came) { filterVal = came.filter || ""; wlFilter = !!came.wl; gridMemo = came.grid || {}; reading = came.reading || {}; }
     var shown = null, content = null, heldTimer = null;   // the choice whose answer is on screen, else null: only that answer outlives a refresh that fails
@@ -672,6 +672,7 @@
       if (T.bankReport(def.widgetId) && live.rssd_id) delete out.symbol;
       if (def.symbolList === "peers") delete out.peers;
       if (def.reader === "transcript") out.report = T.transcriptReport(item.call, out);
+      if (def.reader === "filing") { filed = Object.assign({}, out); T.filingAsk(reading, out); }
       return out;
     }
     // The Compare chart on a yield picked for the dashboard: the overlays, view and studies set up for shares do not
@@ -904,7 +905,7 @@
         // a format hint, not "a,b,c": examples from the parameter's own options or description when it has them
         var ex = (p.options || []).slice(0, 2).map(function (o) { return o.value; }).filter(function (x) { return x != null && x !== ""; });
         var dm = !ex.length && /\b(?:e\.g\.|for example|such as)[:,]?\s*['"`]?([^'"`;)]{1,40})/i.exec(p.description || "");
-        var hint = p.multiple ? (ex.length ? "e.g. " + ex.join(",") : dm && /^[A-Z0-9][\w.,:-]*$/.test(dm[1].trim()) ? "e.g. " + dm[1].trim() : "any") : p.optional === false ? "" : "any";
+        var hint = p.placeholder || (p.multiple ? (ex.length ? "e.g. " + ex.join(",") : dm && /^[A-Z0-9][\w.,:-]*$/.test(dm[1].trim()) ? "e.g. " + dm[1].trim() : "any") : p.optional === false ? "" : "any");
         if (p.multiple) wrap.title += "\nSeveral: separate them with commas";
         c = el("input", { type: "text", value: v == null ? "" : Array.isArray(v) ? v.join(",") : v, placeholder: hint, spellcheck: "false",
           onchange: function () { setParam(p, c.value === "" ? null : c.value); },
@@ -1083,6 +1084,10 @@
       } else if (reader && !reader.empty) {
         // unlike a table's, the line under a text is not a CSV cell
         var told = function () { return reader.toText() + (cardFrame.provenance ? "\r\n\r\n" + T.provenanceLine(cardFrame.provenance) : ""); };
+        if (reader.label) {
+          out.push({ label: "Copy the " + reader.label, onClick: function () { T.copyText(told(), "Text"); } });
+          return out.concat({ label: "Download the " + reader.label + " (TXT)", onClick: function () { T.download(T.fileName(name, "txt"), told(), "text/plain"); } });
+        }
         out.push({ label: "Copy transcript", onClick: function () { T.copyText(told(), "Transcript"); } });
         out.push({ label: "Download transcript (TXT)", onClick: function () { T.download(T.fileName(name, "txt"), told(), "text/plain"); } });
         out.push({ label: "Download CSV", onClick: function () { T.download(T.fileName(name, "csv"), withSource(reader.toCSV(",")), "text/csv"); } });
@@ -1228,6 +1233,19 @@
         },
         onCount: function (part, all) { stamp({ count: part, details: [all] }); } });
       reader = view;
+    }
+    /** One filing to read (filing.js): it asks for its other sections itself, and the page stays while they come. */
+    function renderFiling(env) {
+      eff();
+      var params = filed;                       // the filing the card is on, without the section and words picked in the reader
+      reader = T.filing(body, { env: env, params: params, keep: reading,
+        load: function (more) { return getJSON((/^https?:/.test(def.endpoint) ? "" : base) + def.endpoint + qs(Object.assign({}, params, more)), false, undefined, false, null, function () { return 0; }); },
+        onShown: function (json) {
+          lastJson = lastEnvelope = json; content = contentOf(json);
+          if (Array.isArray(json.sources)) { cardFrame.answerSources = json.sources; paintSource(); }
+          drawTools();
+        },
+        onCount: function (all) { stamp({ count: "", details: all ? [all] : [] }); } });
     }
     function renderQuickChart(data) {
       var holder = el("div", { style: { display: "none" } });
@@ -1460,6 +1478,7 @@
             clearFoot(); return message("info", "Spillover response does not match the selected event.");
           }
           if (def.reader === "transcript") renderTranscript(d);
+          else if (def.reader === "filing") renderFiling(d);
           else if (item.view === "chart") renderQuickChart(data);
           else if (def.widgetId === "x_board" && eff().preset === "glance" && empty(eff().symbols) && item.view !== "table") renderGlance(data);
           else renderTable(data);
@@ -1859,7 +1878,11 @@
           if (my !== seq || !alive) return;
         }
         var now0 = contentOf(json);
-        if (quiet && !reader && now0 === content) {                              // nothing new: only the footer has another time
+        if (quiet && reader && def.reader === "filing" && now0 !== content && (json.filing || {}).url !== ((lastJson || {}).filing || {}).url) {
+          cardFrame.hourly = "A newer filing can be read now: \u21bb opens it";      // the page being read stays
+          return stamp(cardFrame.stampInfo);
+        }
+        if (quiet && (!reader || def.reader === "filing") && now0 === content) {                              // nothing new: only the footer has another time
           var had = T.sourceLabel(sources());
           lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
           if (lastEnvelope && Array.isArray(json.sources)) cardFrame.answerSources = json.sources;

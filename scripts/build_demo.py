@@ -44,6 +44,7 @@ STATIC_FILES = (
     "table.js",
     "statements.js",
     "transcript.js",
+    "filing.js",
     "controls.js",
     "securities.js",
     "search_words.js",

@@ -253,16 +253,17 @@ else:
           "More estimates library card stays on Company > Estimates and includes Reported EPS history")
     co_fil = next(t for d in dashes if d["id"] == "d:eq-company" for t in d["tabs"] if t["id"] == "filings-sec-data")
     co_wids =[it["widgetId"] for it in co_fil["items"]]
-    for req_wid in ("sec_company_filings_sec_obb", "sec_filing_headers_sec_obb", "sec_filing_viewer_sec_obb",
-                    "sec_exhibit_sec_obb", "sec_financial_statements_sec_obb", "equity_compare_company_facts_sec_obb"):
-        check(req_wid in co_wids, f"Company > Filings & SEC Data places {req_wid}")
+    check(co_wids[:4] == ["x_filings", "x_filing", "sec_financial_statements_sec_obb", "equity_compare_company_facts_sec_obb"], f"Company > Filings: the list, the reader, then the figures ({co_wids})")
+    co_more = [c["w"] for it in co_fil["items"] if it.get("title") == "More SEC tools" for c in it["choices"]]
+    for req_wid in ("sec_company_filings_sec_obb", "sec_filing_headers_sec_obb", "sec_filing_viewer_sec_obb", "sec_exhibit_sec_obb", "sec_htm_file_sec_obb", "sec_company_overview_sec_obb",
+                    "equity_fundamental_management_discussion_analysis_sec_obb", "sec_risk_factors_sec_obb", "sec_segment_revenue_sec_obb", "sec_disclosures_sec_obb",
+                    "sec_legal_proceedings_sec_obb", "nasdaq_equity_filings_viewer_custom_obb"):
+        check(req_wid in co_more, f"Company > Filings & SEC Data keeps {req_wid} among its tools")
     # layout review 2.5: the SEC income / balance / cash flow statements are the Source menu of Financials, not cards here
     check(not {"sec_income_statement_facts_sec_obb", "sec_balance_sheet_facts_sec_obb", "sec_cash_flow_facts_sec_obb"} & set(co_wids),
           "Company > Filings & SEC Data: the SEC statements left to the Financials Source menu")
     check("equity_fundamental_filings_yfinance_obb" not in co_wids, "redundant Yahoo-only Filings card replaced by company.filings concept")
-    viewer_co = next(it for it in co_fil["items"] if it["widgetId"] == "sec_filing_viewer_sec_obb")
-    check(viewer_co.get("require") == ["document_url"] and not viewer_co.get("params") and viewer_co.get("groups") == ["Symbol"],
-          "Company Filing Viewer requires document_url and tracks Symbol for CA/US concept switching")
+    check(all(it.get("groups") == ["Symbol"] for it in co_fil["items"][:2]), "the list and the reader follow the company of the page")
     stmt_wids = {c: [m["w"] for m in out["concepts"][c]["members"]] for c in ("company.income", "company.balance", "company.cash")}
     for _c, _x, _sec, _tmx in (("company.income", "x_financials", "sec_income_statement_facts_sec_obb", "tmx_equity_fundamental_income_view_obb"),
                                ("company.balance", "x_financials_balance", "sec_balance_sheet_facts_sec_obb", "tmx_equity_fundamental_balance_view_obb"),
@@ -277,25 +278,20 @@ else:
     check([(m["w"], m.get("mk")) for m in ch.get("members", [])][:3] == [("derivatives_options_chains_yfinance_obb", ["us"]), ("derivatives_options_chains_tmx_obb", ["ca"]),
           ("derivatives_options_chains_deribit_obb", ["crypto"])], "option chains route by listing: Yahoo (U.S.), TMX (SU.TO), Deribit (BTC-USD)")
     check([m["w"] for m in out["concepts"]["company.filing_viewer"]["members"]] == ["sec_filing_viewer_sec_obb", "tmx_equity_filings_viewer_obb"], "company.filing_viewer resolves SEC + TMX viewers")
-    sec_lib = next((it for it in co_fil["items"] if it.get("title") == "SEC Filing Sections"), None)
-    check(sec_lib is not None and [c["w"] for c in sec_lib["choices"]] == [
-        "sec_risk_factors_sec_obb", "sec_segment_revenue_sec_obb", "sec_disclosures_sec_obb", "sec_legal_proceedings_sec_obb"
-    ], "SEC Filing Sections library exposes all 4 section_markdown variants")
-    check(all(c["g"] != c["l"] for c in sec_lib["choices"]), "SEC Filing Sections choice group labels do not duplicate item label")
+    sec_lib = next(it for it in co_fil["items"] if it.get("title") == "More SEC tools")
+    check(all(c["g"] != c["l"] for c in sec_lib["choices"]), "SEC tools: choice group labels do not duplicate the item label")
     co_keyless = next(t for d in keyless["dashboards"] if d["id"] == "d:eq-company" for t in d["tabs"] if t["id"] == "filings-sec-data")
     check(co_keyless["items"][-1]["widgetId"] == "equity_fundamental_reported_financials_intrinio_obb"
           and co_keyless["items"][-1].get("needsKey") == "intrinio_api_key", "keyed Intrinio reported_financials sorted last on Filings & SEC Data")
     co_nov4 = next(t for d in no_v4["dashboards"] if d["id"] == "d:eq-company" for t in d["tabs"] if t["id"] == "filings-sec-data")
     check("equity_fundamental_reported_financials_intrinio_obb" not in [it["widgetId"] for it in co_nov4["items"]]
-          and "sec_company_filings_sec_obb" in [it["widgetId"] for it in co_nov4["items"]], "--skip-v4 preserves Filings & SEC Data")
+          and "x_filings" in [it["widgetId"] for it in co_nov4["items"]], "--skip-v4 preserves Filings & SEC Data")
 
     sr = next(t for d in dashes if d["id"] == "d:filings" for t in d["tabs"] if t["id"] == "search-read")
     sr_wids = [it["widgetId"] for it in sr["items"]]
-    for req_wid in ("sec_company_filings_sec_obb", "sec_full_text_search_sec_obb", "sec_latest_financial_reports_sec_obb",
-                    "sec_filing_headers_sec_obb", "sec_filing_viewer_sec_obb", "sec_exhibit_sec_obb", "sec_htm_file_sec_obb"):
-        check(req_wid in sr_wids, f"Search & Read places {req_wid}")
-    viewer_sr = next(it for it in sr["items"] if it["widgetId"] == "sec_filing_viewer_sec_obb")
-    check(viewer_sr.get("require") == ["document_url"], "Search & Read Filing Viewer requires document_url")
+    sr_find = [c["w"] for c in sr["items"][0].get("choices") or []]
+    check(sr_wids[:2] == ["x_filings", "x_filing"] and sr_find == ["x_filings", "sec_full_text_search_sec_obb", "sec_latest_financial_reports_sec_obb", "x_late_filings", "x_deals_activism"],
+          f"Search & Read: the ways to find a filing beside the same reader as on Company ({sr_wids}, {sr_find})")
 
     for w in ("sec_company_filings_sec_obb", "sec_full_text_search_sec_obb", "sec_latest_financial_reports_sec_obb",
               "sec_filing_headers_sec_obb", "equity_fundamental_filings_tmx_obb", "equity_fundamental_filings_yfinance_obb"):
@@ -359,9 +355,7 @@ else:
         _tail = min(it["y"] for it in _t["items"] if it["y"] + it["h"] == _last)
         if _t["id"] not in ("options", "filings-sec-data"):
             check(all(_rows.get(_y) == 40 for _y in range(_tail)), f"Company > {_t['name']}: every row above the last is full ({[(_y, _rows.get(_y)) for _y in range(_tail) if _rows.get(_y) != 40][:3]})")
-    check([_wids(t)[-1] for t in (_tab("d:eq-calendar", "corporate"), _tab("d:filings", "search-read"))] == ["x_offerings", "x_deals_activism"]
-          and _wids(_tab("d:filings", "search-read"))[-2] == "x_late_filings",
-          "offerings, late-filing notices and deal filings come last on their tabs, so the cards before keep their ids")
+    check(_wids(_tab("d:eq-calendar", "corporate"))[-1] == "x_offerings", "offerings come last on their tab, so the cards before keep their ids")
     check(next(d for d in dashes if d["id"] == "d:eq-calendar").get("section") == "overview"
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")

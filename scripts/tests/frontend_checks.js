@@ -4549,7 +4549,7 @@ window.__fcPromise = (async function (T) {
       ok(shown().join() === "XOM · Results · 8-K" && /Company filings/.test(q(".news-hid").textContent), "news: a saved filter is read as data; what is not a choice is ignored");
       q(".news-open").click();
       Array.from(card.node.querySelectorAll(".news-acts button")).find(function (b) { return /Read the filing/.test(b.textContent); }).click();
-      ok(jumps[jumps.length - 1].param === "document_url" && jumps[jumps.length - 1].value === stories[3].document, "news: a filing opens in the terminal's reader");
+      ok(jumps[jumps.length - 1].param === "url" && jumps[jumps.length - 1].value === stories[3].document, "news: a filing opens in the terminal's reader");
       places = card.place(); delete item.news;
       await make();
       ok(card.node.querySelectorAll(".news-more-box").length === 1 && places.news.open.length === 1, "news: back again, the story that was open is open");
@@ -5492,6 +5492,57 @@ window.__fcPromise = (async function (T) {
       card.node.querySelector(".msg .btn").click();
       ok(await until(function () { return card.node.querySelector(".tr-turn"); }) && it.call === null, "and it works");
     } finally { window.fetch = saved; T.closePop(); card.destroy(); stage.remove(); }
+  })();
+
+  // ---- the filing reader (filing.js): contents, parts, search over sections, late answers, markup as text
+  await (async function () {
+    var AT = "https://www.sec.gov/Archives/edgar/data/1/000000000126000001/";
+    function answer(section, find) {
+      var said = { "0": [{ n: 1, kind: "h", level: 1, text: "Item 1. Business" }, { n: 2, kind: "p", text: "We make <b>pumps</b> under tariffs." }],
+        "1": [{ n: 1, kind: "h", level: 1, text: "Item 7. Results" }, { n: 2, kind: "p", text: "Tariffs and more tariffs." },
+          { n: 3, kind: "table", text: "x", rows: [{ c: ["", "2026", "2025"], b: true }, { c: ["Sales", "$1,234", "(56)"] }, { c: ["Total", "12", "7%"], b: true }] }] }[section || "1"];
+      return { filing: { company: "Example Corp", form: "10-K", what: "Annual report", filed: "2026-11-03", period: "2026-09-26", index: AT + "i.htm" }, document: AT + "a.htm",
+        documents: [{ value: AT + "a.htm", label: "Report" }, { value: AT + "e.htm", label: "Exhibit 21: Subsidiaries" }], sections: [{ value: "0", label: "Item 1. Business", chars: 9 }, { value: "1", label: "Item 7. Results", chars: 9 }],
+        section: section || "1", quick: [{ value: "1", label: "Results explained", part: "mda" }, { value: "0", label: "Business", part: "business" }], results: said,
+        found: find ? { q: find, hits: /tariffs/i.test(find) ? [{ section: "0", n: 1 }, { section: "1", n: 2 }] : [] } : null };
+    }
+    var host = document.createElement("div"), keep = {}, asked = [], hold = null, shown = [];
+    host.style.cssText = "position:fixed;left:0;top:0;width:1200px;height:500px;display:flex;flex-direction:column";
+    document.body.appendChild(host);
+    function open(params) { host.textContent = ""; return T.filing(host, { env: answer(), params: params || { symbol: "EXC" }, keep: keep, onCount: function () {}, onShown: function (j) { shown.push(j.section); },
+      load: async function (more) { asked.push(more); var j = answer(more.section, more.find); if (hold) await hold; return j; } }); }
+    function text() { return host.querySelector(".fil-text").textContent; }
+    function count() { return host.querySelector(".tr-count").textContent; }
+    async function tick() { await new Promise(function (r) { setTimeout(r, 0); }); }
+    try {
+      var view = open(), nav = host.querySelectorAll(".fil-nav button");
+      ok(nav.length === 2 && nav[1].getAttribute("aria-current") === "true" && /Item 7/.test(text()) && /Example Corp · 10-K/.test(host.textContent) && /filed 2026-11-03/.test(host.textContent), "the filing, its contents and the section shown");
+      var cells = Array.prototype.map.call(host.querySelectorAll("tr"), function (r) { return r.className + ":" + Array.prototype.map.call(r.children, function (c) { return c.tagName + (c.className ? "." + c.className : ""); }).join(","); });
+      ok(cells.join("|") === "head:TH,TH.num,TH.num|:TD,TD.num,TD.num|sum:TD,TD.num,TD.num", "years head a table, figures stand right, totals stand out: " + cells.join("|"));
+      nav[0].click(); await tick();
+      ok(asked[0].section === "0" && /under tariffs/.test(text()) && !host.querySelector(".fil-text b") && /<b>pumps<\/b>/.test(text()), "another section; markup in a filing stays text");
+      ok(document.activeElement === host.querySelector(".fil-nav .on"), "the contents keep the focus for the keyboard");
+      ok(T.filingAsk(keep, { symbol: "EXC" }).section === "0" && T.filingAsk(keep, { symbol: "OTH" }).section === undefined && T.filingAsk(keep, { symbol: "EXC", url: AT + "b.htm" }).section === undefined,
+        "the section is remembered for this company's report, not for another company or filing");
+      var find = host.querySelector(".tr-find");
+      function enter(shift) { find.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: !!shift, bubbles: true, cancelable: true })); }
+      find.value = "Tariffs"; enter(); await tick();
+      ok(asked[1].find === "Tariffs" && asked[1].section === "0" && count() === "1 of 3" && host.querySelectorAll("mark.on").length === 1, "a search starts in the section being read: " + count());
+      enter(); await tick();
+      ok(asked[2].section === "1" && count() === "2 of 3" && /Item 7/.test(text()), "Enter goes on into the next section: " + count());
+      enter(); ok(count() === "3 of 3" && asked.length === 3, "and within it without asking");
+      enter(true); enter(true); await tick(); ok(count() === "1 of 3" && /Item 1/.test(text()), "Shift+Enter goes back: " + count());
+      find.value = "zebra"; enter(); await tick(); ok(count() === "No match" && !host.querySelector("mark") && host.querySelector(".tr-search .icon-btn").disabled, "nothing found is said");
+      find.value = ""; enter(); await tick();
+      var free; hold = new Promise(function (r) { free = r; });
+      host.querySelectorAll(".fil-nav button")[1].click(); host.querySelectorAll(".fil-nav button")[0].click();
+      var n = shown.length; free(); hold = null; await tick(); await tick();
+      ok(shown.length === n + 1 && /Item 1/.test(text()), "of two picks in a row the later one counts");
+      ok(/^Example Corp 10-K filed 2026-11-03\r\nItem 1\. Business\r\nhttps:/.test(view.toText()), "the copied text says what it is and where it is from");
+      host.textContent = "";
+      var none = T.filing(host, { env: { results: [], notes: ["Keine AG does not file with the SEC."] }, params: { symbol: "NONE.SW" }, keep: {}, load: function () {}, onCount: function () {}, onShown: function () {} });
+      ok(none.empty && /does not file/.test(host.textContent) && !host.querySelector("input"), "a company that does not file: one sentence, no empty tools");
+    } finally { host.remove(); }
   })();
 
   // ---- Agent Workspace: lazy ai.js, DOM-only markdown, drawer and 3-pane workspace that never edit the layout,

@@ -1493,7 +1493,7 @@
   function urlParam(c, value) {
     if (!c.def) return null;
     var sec = /^https?:\/\/([^/]+\.)?sec\.gov\//i.test(String(value));
-    if (sec ? c.def.widgetId === "tmx_equity_filings_viewer_obb" : /^(regulators_)?sec_(filing_headers|htm_file|filing_viewer)_sec_obb$/.test(c.def.widgetId)) return null;
+    if (sec ? c.def.widgetId === "tmx_equity_filings_viewer_obb" : /^(x_filing|(regulators_)?sec_(filing_headers|htm_file|filing_viewer)_sec_obb)$/.test(c.def.widgetId)) return null;
     return c.hasParam("url") ? "url" : c.hasParam("document_url") ? "document_url" : null;
   }
   /** Does a pick of this value stay in the terminal? A choice of the dashboard takes it, or a viewer on this tab. */

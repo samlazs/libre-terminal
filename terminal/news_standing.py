@@ -46,6 +46,8 @@ PRICE_MOVE = re.compile(
     r"moving average|trending|gaps? (?:up|down)|gains as|dips?|slips?|rises?|falls?|climbs?|drops?|gestiegen|gefallen|im (?:Plus|Minus)|unver(?:ä|ae)ndert)\b|"
     r"\b(?:rises?|falls?|slides?|slips?|climbs?|drops?|gains?|dips?|jumps?|sinks?|advances?|edges?|inches|closes)\b(?: \w+){0,3} (?:mon|tues|wednes|thurs|fri)day\b|\b(?:bergauf|bergab|Achterbahnfahrt|rutscht ab)\b|\bon Wall Street\b|"
     r"\b(?:top |biggest )?(?:gainers|losers|gap ups?|movers|Fr(?:ü|ue)hmover|Verlierer|Gewinner)\b|\bB(?:ö|oe)rsen-Ticker\b", re.I)
+# the line a machine writes of every share every evening: "X slides Wednesday, still outperforms market"
+DAILY = re.compile(r"\b(?:mon|tues|wednes|thurs|fri)day, (?:still )?(?:out|under)performs (?:the )?(?:market|competitors|peers)\b", re.I)
 CAUSE = re.compile(r"\b(?:after|as|on(?! \w+day)|amid|following|because|due to|nach|wegen|apr(?:è|e)s|tras|dopo|na)\b", re.I)
 # a view, a question, a guide, a comparison: written about the share, not reported
 VIEW = re.compile(
@@ -103,7 +105,7 @@ def _bare(title, subj):
 
 def says_nothing(title, tier, subj):
     """A quote page, a security with the company's name, somebody's trade or an offer: no line of a company's news."""
-    if SECURITY.search(title) or BOARD.search(title) or AD.search(title):
+    if SECURITY.search(title) or BOARD.search(title) or AD.search(title) or DAILY.search(title):
         return True
     said = _bare(title, subj)
     return not said or len(said) == 1 and tier > 2 and not ACT.search(said[0])

@@ -615,6 +615,39 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
 .tr-who time { color: var(--muted); font-size: var(--t-cap); font-variant-numeric: tabular-nums; }
 .tr mark { background: color-mix(in srgb, var(--warn) 38%, transparent); color: inherit; border-radius: var(--r-s); }
 .tr mark.on { background: var(--warn); color: var(--on-warn); }
+/* one SEC filing: contents on the left, a column of text of reading width beside it, tables as wide as they need */
+.fil { container-type: inline-size; }
+.fil-what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: var(--t-sm); color: var(--text-2); }
+.fil-what b { font-size: var(--t-body); color: var(--text); font-weight: 600; }
+.fil-pick { display: none; }
+.fil-body { flex: 1; min-height: 0; display: flex; }
+.fil-nav { width: 270px; flex: none; overflow-y: auto; padding: 6px 4px 10px; border-right: 1px solid var(--hair); box-sizing: border-box; position: relative; }
+.fil-nav[hidden], .fil-pick[hidden], .tr-note[hidden] { display: none; }
+.fil-go { display: flex; align-items: baseline; gap: 6px; width: 100%; min-height: 24px; padding: 3px 8px; background: transparent; border: 0; border-left: 2px solid transparent; cursor: pointer;
+  height: auto; justify-content: flex-start; white-space: normal; color: var(--text-2); font: inherit; font-weight: 400; font-size: var(--t-sm); line-height: 1.35; text-align: left; }
+.fil-go span { flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.fil-go i { font-style: normal; color: var(--warn); font-variant-numeric: tabular-nums; }
+.fil-go:hover { background: var(--surface-2); color: var(--text); }
+.fil-go.on { background: var(--surface-3); color: var(--text); border-left-color: var(--accent); }
+.fil-text { padding: 4px 22px 24px; min-width: 0; }
+.fil-text > :is(p, h3, h4, h5) { max-width: 96ch; overflow-wrap: anywhere; }
+.fil-text p { margin: 0 0 10px; font-size: var(--t-body); line-height: 1.6; color: var(--text); }
+.fil-text p.fil-li { padding-left: 1.2em; text-indent: -1em; margin-bottom: 5px; }
+.fil-text p.fil-img { color: var(--muted); font-size: var(--t-sm); }
+.tr-list.fil-text :is(h3, h4, h5) { text-transform: none; letter-spacing: 0; color: var(--text); font-weight: 600; line-height: 1.35; margin: 18px 0 6px; font-size: var(--t-body); }
+.tr-list.fil-text h3 { font-size: var(--t-page); margin-top: 10px; }
+.tr-list.fil-text h4 { font-size: var(--t-title); }
+.fil-text pre { font-family: var(--mono, monospace); font-size: var(--t-sm); line-height: 1.4; overflow-x: auto; margin: 0 0 12px; }
+.fil-table { overflow-x: auto; margin: 4px 0 14px; }
+.fil-table table { border-collapse: collapse; font-size: var(--t-sm); line-height: 1.4; }
+.fil-table :is(td, th) { padding: 3px 10px 3px 0; text-align: left; vertical-align: bottom; max-width: 62ch; font-weight: 400; color: var(--text); }
+.fil-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; padding-left: 12px; }
+.fil-table th.num { white-space: normal; }
+.fil-table tr { border-bottom: 1px solid var(--hair); }
+.fil-table tr.head th { color: var(--muted); font-size: var(--t-cap); }
+.fil-table tr:is(.sum, .group) td { font-weight: 600; }
+.fil-next { margin-top: 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 900px) { .fil-nav { display: none; } .fil-pick { display: flex; } .fil-text { padding: 4px 12px 18px; } }
 .stmt-note { color: var(--muted); font-size: var(--t-cap); margin-left: 4px; }
 .tv tr.sub td { font-weight: 600; color: var(--text); }
 .tv tr.tot td { font-weight: 700; color: var(--text); border-top: 1px solid var(--axis); background: var(--surface-2); }

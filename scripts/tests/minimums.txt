@@ -113,9 +113,10 @@ test_execution 64 64 64
 test_expr 107 107 107
 test_filed_lines 149 149 149
 test_filing_pages 42 42 42
+test_filing_reader 52 52 52
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1843 1843 1843 browser page migration
+test_frontend 1858 1858 1858 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15
@@ -167,7 +168,7 @@ test_news_companies 139 139 139
 test_news_days 48 48 48
 test_news_entities 166 166 166
 test_news_lists 130 130 130
-test_news_rank 125 125 125
+test_news_rank 127 127 127
 test_news_story 46 46 46
 test_news_topics 150 150 150
 test_nordic_swiss 32 32 32

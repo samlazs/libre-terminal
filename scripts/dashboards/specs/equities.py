@@ -98,20 +98,26 @@ DASHBOARDS = [
                                       [W("yfinance/company_calendar", 14, 14), W("equity/fundamental/dividends", 13, 14), W("equity/fundamental/historical_splits", 13, 14)]],
           auto=["equity/calendar/events"]),
         T("Options", rows=[[W("derivatives/options/chains", 40, 16, provider="yfinance", groups=["Symbol"])]], auto=["cboe/options/term_structure", "cboe/options/smile", "cboe/options/surface", "cboe/options/stats"]),
-        # filings & header drill-down into the viewer first, then overview/MD&A/sections/exhibits, then XBRL & as-filed statements
+        # what the company filed beside the reader; a click in the list opens there. The single tools behind it, for one part or one exhibit, share a card below
         T("Filings & SEC Data", rows=[
-            [W("sec/company_filings", 20, 14), W("sec/filing_headers", 20, 14)],
-            [W("sec/filing_viewer_app", 40, 24, groups=["Symbol"])],
-            [W("sec/company_overview", 20, 16), W("equity/fundamental/management_discussion_analysis", 20, 16)],
-            [LIB("SEC Filing Sections", [
+            [X("filings", 16, 46), X("filing", 24, 46)],
+            [W("sec/as_filed_statement", 20, 18), W("equity/compare/company_facts", 20, 18, params={"fact": "NetIncomeLoss"})],        # every filer has it; "Revenues", the default, ends in 2018 for Apple
+            # the SEC income, balance and cash flow statements are the Source menu of Financials (layout review 2.5)
+            [LIB("More SEC tools", [
+                W("sec/company_overview"),
+                W("sec/company_filings"),
+                W("sec/filing_headers"),
+                W("sec/filing_viewer_app"),
+                W("sec/exhibit"),
+                W("sec/htm_file"),
+                W("equity/fundamental/management_discussion_analysis"),
                 W("sec/section_markdown", wid="sec_risk_factors_sec_obb"),
                 W("sec/section_markdown", wid="sec_segment_revenue_sec_obb"),
                 W("sec/section_markdown", wid="sec_disclosures_sec_obb"),
                 W("sec/section_markdown", wid="sec_legal_proceedings_sec_obb"),
-            ], w=20, h=16, first="sec_risk_factors_sec_obb"), W("sec/exhibit", 20, 16)],
-            [W("sec/as_filed_statement", 40, 16)],        # the SEC income, balance and cash flow statements are the Source menu of Financials (layout review 2.5)
-        ], auto=[W("nasdaq/equity/filings_viewer", 20, 16), W("equity/compare/company_facts", 20, 16, params={"fact": "NetIncomeLoss"}),        # every filer has it; "Revenues", the default, ends in 2018 for Apple
-                "equity/fundamental/reported_financials"]),
+                W("nasdaq/equity/filings_viewer"),
+            ], w=40, h=18, first="sec_company_overview_sec_obb")],
+        ], auto=["equity/fundamental/reported_financials"]),
     ], groups=[SYMBOL, REPORT], more=["equity/fundamental/*"],
       about={
           "Overview": P("shares 1, options 2, bonds 3 research", "One company at a glance: key figures, chart, what happened last, what comes next, and its peers."),
@@ -124,7 +130,7 @@ DASHBOARDS = [
           "Shorts & Dark Pool": P("shares 2 trade, shares 3, options 3", "How many bet on a falling price, and trading away from the exchange.", where="us"),
           "Dividends & Events": P("shares 1", "Dividends paid, splits and what the company announced."),
           "Options": P("options 2", "All options on this share, and the volatility they imply."),
-          "Filings & SEC Data": P("shares 2 research, shares 3, bonds 3 research", "The company's official reports to the SEC, readable here.", where="us"),
+          "Filings & SEC Data": P("shares 2 research, shares 3, bonds 3 research", "The company's official reports to the SEC, in plain words, with a reader to search each text."),
       }),
 
     D("eq-screen", "Screeners & Movers", "equities", "Find stocks: screeners, daily movers, sectors and industries, relative rotation, symbol lookup.", [

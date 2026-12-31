@@ -101,6 +101,7 @@ CLICK_DAY = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupB
 # a manager's other holdings (Screener > Lookup & Reference) and one insider's trades (the card of transactions on the same tab)
 CLICK_MANAGER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "manager_cik", "valueField": "cik"}}}
 CLICK_INSIDER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "insider", "valueField": "owner_cik"}}}
+READ_FILING = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "url", "valueField": "url"}}}
 CLICK_REPORT = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "report", "valueField": "date"}}}
 # which earnings report the scorecard and the release show: the latest, or one picked from the company's own list
 REPORT_PARAM = {"paramName": "report", "label": "Report", "value": "", "type": "endpoint", "optionsEndpoint": "/x/earnings_reports",
@@ -1463,7 +1464,7 @@ def _form_13f():
 
 def _offerings():
     """Prospectus supplements and late-filing notices from EDGAR full-text search (composite/equity/offerings.py)."""
-    from composite.equity import deals_activism as da, offerings as of        # imported late: the modules import composite
+    from composite.equity import deals_activism as da, filing_reader, offerings as of        # imported late: the modules import composite
     link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
     acc = _col("accession", "Accession", "text", "The filing's number on SEC EDGAR.", hide=True)
     return [
@@ -1482,6 +1483,29 @@ def _offerings():
                  _col("method", "Method", "text", "At the market: sold over time at market prices. Sale by holders: the company receives nothing from their part."),
                  _col("stage", "Stage", "text", "Preliminary (terms not set yet) or Final."),
                  _col("form", "Form", "text"), link, acc]),
+        _w("x_filings", "Filings", "What a company filed with the SEC, newest first, each in plain words. Reports and news are listed by default; insiders' trades, "
+           "prospectuses and large holders are a choice away. A share listed outside the U.S. is read as the company of the same name at the SEC. A click opens the filing in the reader.",
+           "table", "/x/filings",
+           [_p("symbol", "Symbol", "AAPL", "Ticker of any listing."),
+            _p("show", "Show", "news", "Which filings to list.", options=filing_reader.SHOW_OPTIONS)],
+           "Filings", ["SEC EDGAR"], w=16, h=30, refetch=1800000, strip=[{"param": "show", "kind": "param"}],
+           cols=[_col("filed", "Filed", "dateString", "Day it was filed.", pinned="left"),
+                 _col("form", "Form", "text", "The SEC's name of the form. Click to read the filing.", **READ_FILING),
+                 _col("what", "What it is", "text", "In plain words; an 8-K by the items it names, a 6-K by its own headline. Click to read the filing.", **READ_FILING),
+                 _col("period", "Period", "dateString", "End of the period it covers, or the day of the event."),
+                 _col("url", "Original", "text", "The document as filed: at the SEC, or at SEDAR+ for a Canadian company that does not file there.", linkLabel="Open")]),
+        _w("x_filing", "Read a filing", "One SEC filing to read here: its own table of contents, the parts most asked for on buttons, its exhibits, and search through the whole document. "
+           "Without a choice it opens the newest annual or quarterly report of the company; an 8-K or 6-K opens at its press release.",
+           "table", "/x/filing",
+           [_p("symbol", "Symbol", "AAPL", "Ticker of any listing."),
+            _p("url", "SEC address", "", "Address of a filing on sec.gov. Empty: the company's newest report.", placeholder="paste a link"),
+            _p("document", "Document", "", "Address of one document of the filing, exactly this one.", show=False),
+            _p("section", "Section", "", "mda, risk, business, legal, figures, or a value of sections.", show=False),
+            _p("find", "Search", "", "Words to count in every section.", show=False)],
+           "Filings", ["SEC EDGAR"], w=24, h=30, refetch=21600000, reader="filing",
+           cols=[_col("n", "Line", tip="Its place in the section.", decimalPlaces=0), _col("kind", "Kind", "text", "h: heading, p: paragraph, table, img: a picture, pre: text as set."),
+                 _col("level", "Level", tip="Of a heading.", decimalPlaces=0), _col("text", "Text", "text"),
+                 _col("rows", "Cells", "text", "The rows of a table, cell by cell; text has them too, a line each.", hide=True)]),
         _w("x_late_filings", "Late-filing notices (NT 10-K, NT 10-Q)", "Companies that told the SEC an annual or quarterly report will be late, and the report filed since "
            "for the same period. Days run from the notice to the report, or to today while none is found. The list does not say whether a company is within "
            "the extra time the rule gives.",

@@ -197,6 +197,7 @@ NOTHING = [("AAPL", "Apple Inc.", t) for t in ("Apple Inc. (AAPL)", "AAPL Puts: 
     [("JPM", "JPMorgan Chase & Co.", t) for t in ("Guarantor: JPMorgan Chase & Co.", "Gross loans to total deposits of JPMorgan Chase & Co. (TAH) – EURONEXT:2JPMC", "JPMorgan Chase Bank, N.A. Capped Point to Point CD ACQROXX (ACQROXX) Performance History",
                                                    "Law firm reminds JPMorgan Chase investors of the lead plaintiff deadline")] + \
     [("SAP.DE", "SAP SE", t) for t in ("BE9QPF | Call Turbo-Optionsschein Open End auf SAP von Vontobel | DE000BE9QPF6", "FB2Q1N | Best Unlimited Turbo-Optionsschein auf SAP von Société Générale | DE000FB2Q1N2")] + \
+    [("NESN.SW", "Nestlé S.A.", "Nestle India slides Wednesday, outperforms competitors"), ("AAPL", "Apple Inc.", "Apple Inc. stock falls Friday, still outperforms market")] + \
     [("AZN.L", "AstraZeneca PLC", "TRX to AZN: Convert TRON to AZN"), ("VALE", "Vale S.A.", "Port Vale 1-0 Bristol Rovers: League Two match report")]
 for sym, name, title in NOTHING:
     check(not company(sym, name, [(title, 1)]), f"{sym}: nothing said of the company: {title}")
@@ -204,7 +205,7 @@ for sym, name, title in NOTHING:
 BESIDE = [("AAPL", "Apple Inc.", "Apple reports record revenue and earnings", ["Apple Stock (AAPL): A Premium Business Worth a Premium Price", "Apple Stock (AAPL): Forecasting the rally after an Elliott Wave flat correction",
                                                                       "Apple Inc. $AAPL Stock Holdings Boosted by 49 Wealth Management LLC", "Is Apple stock still worth its price after these earnings?"]),
           ("JPM", "JPMorgan Chase & Co.", "JPMorgan Chase settles mortgage lawsuit", ["JPMorgan raises Nvidia price target to $300", "Ex-JPMorgan banker sues over dismissal", "Acme Upgraded to Buy by JPMorgan"]),
-          ("RY.TO", "Royal Bank of Canada", "Royal Bank of Canada to buy a wealth manager", ["Royal Bank of Canada stock rises Tuesday, outperforms market"]),
+          ("RY.TO", "Royal Bank of Canada", "Royal Bank of Canada to buy a wealth manager", ["Royal Bank of Canada stock rises 2% on Tuesday"]),
           ("SAP.DE", "SAP SE", "SAP übernimmt Pigment für drei Milliarden Euro", ["SAP-Aktie: Dritter Tag in Folge Gewinne", "SAP SE Aktie News: SAP SE am Nachmittag mit Kursplus"]),
           ("BMW.DE", "Bayerische Motoren Werke Aktiengesellschaft", "BMW ruft 213.600 Autos zurück: Rückruf wegen Brandgefahr", ["Weeze: BMW der 3er-Reihe gestohlen", "BMW in Amberg zerkratzt: 1000 Euro Schaden"]),
           ("KO", "The Coca-Cola Company", "Coca-Cola cuts 500 jobs in Atlanta", ["Coca-Cola India profit drops 14.7 per cent as demand slows"]),

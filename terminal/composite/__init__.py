@@ -594,6 +594,11 @@ OFFERING_VIEWS = {v: ("composite.equity.offerings", v) for v in ("offerings", "l
 LATE_VIEWS.update(OFFERING_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in OFFERING_VIEWS.items()})
 _contract.COLUMNS["late_filings"] = {"days": ("days", "calendar days from the notice to the report, or to today while no report is found")}
+# What a company filed with the SEC, and the words of one filing (composite/equity/filing_reader.py)
+READER_VIEWS = {v: ("composite.equity.filing_reader", v) for v in ("filings", "filing")}
+LATE_VIEWS.update(READER_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in READER_VIEWS.items()})
+_contract.COVERAGE.update(dict.fromkeys(READER_VIEWS, "global"))
 # Tender offers, merger proxies, target responses and activist proxy material of all companies (composite/equity/deals_activism.py)
 LATE_VIEWS["deals_activism"] = ("composite.equity.deals_activism", "deals_activism")
 ROUTES["deals_activism"] = _late(*LATE_VIEWS["deals_activism"])

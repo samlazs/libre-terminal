@@ -98,7 +98,7 @@
   }
   function pickDay(value) { T.S.cards.forEach(function (c) { if (c.def && c.hasParam("day")) c.setParamValue("day", value); }); }
   function readFiling(url) {
-    T.jumpTo({ dash: "d:filings", tab: "search-read", param: "document_url", value: url, label: "Filing" });
+    T.jumpTo({ dash: "d:filings", tab: "search-read", param: "url", value: url, label: "Filing" });
   }
 
   /**
