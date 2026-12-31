@@ -324,7 +324,8 @@
     function pick(list) { var out = []; (list || []).forEach(function (f) { if (by[f] && out.indexOf(by[f]) < 0) out.push(by[f]); }); return out; }
     if (opts.cols && opts.cols.length) { var u = pick(opts.cols); if (u.length) return u; }
     var want = opts.itemCols || (spec && spec.show);
-    if (want) { var p = pick(want); if (p.length >= 2) return p; }
+    // a column of the card's own choice that says showIfAny (the hour of a report, which the source leaves out for whole weeks) goes while no row fills it
+    if (want) { var p = pick(want).filter(function (c) { return !c.def.showIfAny || rows.some(function (r) { return r && r[c.field] != null && r[c.field] !== ""; }); }); if (p.length >= 2) return p; }
     if (opts.curated || rows.length <= 3 || rows.some(function (r) { return r && r._section; })) return avail;
     // the columns the source declared, unless they are only keys (period, fiscal year...) while the data has the rest
     var declared = avail.filter(function (c) { return c.fromDef; });
@@ -1137,6 +1138,7 @@
         } else {
           var isDate = type === "date" || DATE_RE.test(s);
           s = isDate ? T.fmtDate(s, c.clock) : s;
+          if (isDate && opts.fromNow && tier >= 3 && s.length > 10) { td.title = s; s = s.slice(5); }      // a narrow calendar: the day and the hour, the year on hover
           // a source that writes the level of a row as ">  >  gold": the level as an indent
           var level = /^((?:>\s+)+)(?=\S)/.exec(s);
           if (level) { s = s.slice(level[1].length); td.style.paddingLeft = 8 + 14 * level[1].match(/>/g).length + "px"; }
@@ -1326,6 +1328,13 @@
     });
 
     render();
+    if (opts.fromNow && state.sortField === opts.fromNow && state.sortDir > 0) startAtNow();
+    /** A day already half over opens at what comes next, the last two that are out above it. */
+    function startAtNow() {
+      var now = T.mtlParts(new Date()).slice(0, 16), i = view.rows.findIndex(function (r) { return String(r[opts.fromNow] || "").replace("T", " ") > now; });
+      var tr = i > 2 && table.tBodies[0] && table.tBodies[0].rows[i - 2];
+      if (tr) wrap.scrollTop = tr.offsetTop - (table.tHead ? table.tHead.offsetHeight : 0);
+    }
     if (window.ResizeObserver) { var sized = new ResizeObserver(function () { guardCut(); }); sized.observe(wrap); sized.observe(table); }
 
     return {

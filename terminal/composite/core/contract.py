@@ -32,6 +32,7 @@ NO_DATE = "This answer has no dated data points (links, a directory or a prompt)
 # point it used (derived from its rows or chart, or set by the view); one that does neither is a contract violation
 # (raised in strict mode, logged once in production, where the answer still carries NO_DATE).
 UNDATED = {
+    "company_latest": "Each line names its own day.",
     "data_status": "A status report on the data sources, not market data.",
     "company_links": "Links to the company's own pages, not dated data.",
     "etf_search": "ETF directory listings have no observation date.",

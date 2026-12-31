@@ -67,6 +67,7 @@ test_chat_unread 64 64 64
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
 test_columns 1018 1018 1018
+test_company_page 35 35 35
 test_comparison 50 50 50
 test_comps_stats 31 31 31
 test_congress_store 30 30 30
@@ -106,7 +107,7 @@ test_filed_lines 149 149 149
 test_filing_pages 42 42 42
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1836 1836 1836 browser page migration
+test_frontend 1843 1843 1843 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15

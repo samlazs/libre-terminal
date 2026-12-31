@@ -13,6 +13,7 @@
     if (!path) return obj;
     return path.split(".").reduce(function (o, k) { return o == null ? o : o[k]; }, obj);
   }
+  var MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
   function empty(v) { return v == null || v === "" || (Array.isArray(v) && !v.length); }
   function qs(params) {
     var u = new URLSearchParams();
@@ -1165,6 +1166,7 @@
         data: data, colDefs: pick(def, "data.table.columnsDefs"), dense: ctx.backend.id === "x", sort: item.sort, since: item.since,
         spec: T.colSpec ? T.colSpec(def.widgetId) : null, itemCols: item.cols, cols: ctx.colsel ? ctx.colsel(item) : null,
         curated: ctx.backend.id === "x", calendar: /calendar|upcoming/i.test(def.widgetId || ""),
+        fromNow: def.widgetId === "x_econ_calendar" ? "date" : null,
         sourceCard: item, onAction: function (param, value, row) { return ctx.broadcast(item, param, value, row); },
         opensHere: function (param, value) { return T.opensHere(item, param, value); },
         onCount: function (t, m) {
@@ -1274,9 +1276,48 @@
       body.appendChild(box);
       stamp("");
     }
+    /** Quotes side by side: name, last price with its unit, the day's change and the day it is of. The table stands behind it for a copy or a file. */
+    function renderGlance(data) {
+      var holder = el("div", { style: { display: "none" } });
+      tv = T.table(holder, { data: data, colDefs: pick(def, "data.table.columnsDefs"), curated: true });
+      var defs = {}, box = el("div", { class: "own glance" });
+      tv.cols.forEach(function (c) { defs[c.field] = c.def; });
+      function text(r, f) { return T.fmtNum(r[f], Object.assign({}, defs[f], r._fmt && r._fmt[f])); }
+      tv.baseRows.forEach(function (r) {
+        if (r._section || !r.symbol) return;
+        var f = typeof r.chg_pct === "number" ? "chg_pct" : "chg", v = r[f], has = typeof v === "number", move = has ? text(r, f) : "–", flat = !/[1-9]/.test(move);
+        var day = r.as_of ? +String(r.as_of).slice(8, 10) + " " + MONTHS[+String(r.as_of).slice(5, 7) - 1] : "", price = r.price == null ? "–" : text(r, "price"), unit = / \S+$/.exec(price);
+        if (has && v > 0 && !flat) move = "+" + move;
+        var tile = el("button", { class: "own-t" + (has && !flat ? v > 0 ? " up" : " down" : ""), type: "button", "aria-label": r.name + ", " + price + ", " + (has ? "change on the day " + move : "no change on the day") + (day ? ", " + day : "") + ". Open the chart",
+          title: r.name + (r.as_of ? " · last price of " + r.as_of : "") + (has ? "" : " · no change: the close before it is not known") + (r.note ? " · " + r.note : "") }, [
+          el("span", { class: "own-q" }, r.name), el("span", { class: "own-v" }, [el("b", null, unit ? price.slice(0, unit.index) : price), unit ? el("i", null, unit[0]) : null]),
+          el("b", { class: "own-m" }, move), el("span", { class: "own-d" }, day)]);
+        tile.addEventListener("click", function () { ctx.broadcast(item, "__open", r.symbol, r); });
+        box.appendChild(tile);
+      });
+      if (!box.children.length) { tv = null; return message("info", noData()); }
+      body.appendChild(box);
+      stamp({ warn: lastJson && typeof lastJson.warning === "string" ? lastJson.warning : "", conv: lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "", details: [box.children.length + " quotes"] });
+    }
+    /** A company on one card: who it is and its price, what it does, its figures in groups. The answer's text says the same for exports and the AI. */
+    function renderProfile(c) {
+      var up = /^\+/.test(c.change || "") && /[1-9]/.test(c.change), down = /^-/.test(c.change || "") && /[1-9]/.test(c.change), host = c.url ? c.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") : "";
+      var about = el("p", { class: "pf-about", tabindex: "0" }, c.about || "Yahoo Finance has no description of this company.");
+      body.appendChild(el("div", { class: "pf" }, [
+        el("header", null, [el("h3", null, c.name), el("code", null, c.symbol), el("b", { class: "pf-px" }, c.price), c.change ? el("b", { class: up ? "pos" : down ? "neg" : "" }, c.change) : null,
+          el("span", { class: "pf-facts" }, [(c.facts || []).join(" · "), c.url && T.safeUrl(c.url) ? " · " : null, c.url && T.safeUrl(c.url) ? el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, host) : null])]),
+        el("div", { class: "pf-b" }, [about].concat(c.groups.map(function (g) {
+          return el("section", null, [el("h4", null, g.title), el("dl", null, g.rows.map(function (r) {
+            return el("div", null, [el("dt", { title: r[0] }, r[0]), el("dd", /^(–|n\/m.*)$/.test(r[1]) ? { class: "na", title: r[1] === "–" ? "Yahoo Finance gives no figure" : r[1] } : null, r[1])]);
+          }))]);
+        }))),
+        c.note ? el("p", { class: "pf-note" }, c.note) : null]));
+      stamp("");
+    }
     function renderMarkdown(d) {
       var text;
       if (def.widgetId === "x_ownership" && lastJson && Array.isArray(lastJson.tiles) && lastJson.tiles.length) return renderTiles(lastJson.tiles);
+      if (def.widgetId === "x_snapshot" && lastJson && lastJson.card && Array.isArray(lastJson.card.groups)) return renderProfile(lastJson.card);
       if (typeof d === "string") text = d;
       else if (Array.isArray(d)) text = d.map(function (x) { return typeof x === "string" ? x : x && (x.content || x.markdown || x.text) || "```\n" + JSON.stringify(x, null, 1) + "\n```"; }).join("\n\n---\n\n");
       else if (d && typeof d === "object") text = d.content || d.markdown || d.text || "```\n" + JSON.stringify(d, null, 1) + "\n```";
@@ -1419,7 +1460,9 @@
             clearFoot(); return message("info", "Spillover response does not match the selected event.");
           }
           if (def.reader === "transcript") renderTranscript(d);
-          else if (item.view === "chart") renderQuickChart(data); else renderTable(data);
+          else if (item.view === "chart") renderQuickChart(data);
+          else if (def.widgetId === "x_board" && eff().preset === "glance" && empty(eff().symbols) && item.view !== "table") renderGlance(data);
+          else renderTable(data);
         }
       } catch (e) {
         var rc = T.classifyError("render: " + T.errDetail(e), 0, {});

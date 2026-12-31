@@ -555,7 +555,7 @@ input.le-add { width: 100%; font-size: var(--t-title); padding: 7px 9px; }
 .src-e b { color: var(--text); font-weight: 600; }
 .w-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 0 8px 4px 8px; flex: none; }
 .w-strip:empty { display: none; }
-.w.narrow .w-strip:has(> .strip-date) { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; > * { flex: none; flex-wrap: nowrap; } }     /* a calendar in a narrow card: its days in one line that moves sideways */
+.w.narrow .w-strip:has(.strip-date) { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; > * { flex: none !important; flex-wrap: nowrap !important; max-width: none !important; } }     /* a calendar in a narrow card: its days in one line that moves sideways */
 .w-head > :is(.w-strip, .w-params) { flex-wrap: nowrap; padding: 0; margin-left: 8px; background: none; cursor: default; } .w-head > :is(.w-strip, .w-params) > * { flex: none; }
 .w-head:has(> :is(.w-strip, .w-params):not(:empty)) { > .w-tools { margin-left: auto; } > .w-src { flex: 0 0 auto; } }
 .chart-metrics { flex-wrap: wrap; }

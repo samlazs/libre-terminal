@@ -125,5 +125,6 @@ def company_latest(symbol="AAPL", **_):
     rows.sort(key=lambda r: order.index(r["what"]))
     none = [w for k, w in (("filings", "filings"), ("ratings", "rating changes")) if got[k] is None]
     sources = [YAHOO] + ([TMX if sym.endswith((".TO", ".V", ".CN", ".NE")) else SEC] if got["filings"] else [])
-    return {"results": rows, "sources": sources, "as_of_na": "Each line names its own day.",
-            **({"convention": f"No free source lists {' or '.join(none)} for this listing"} if none and "." in sym else {})}
+    said = (["EPS on Yahoo Finance's headline basis, GAAP or adjusted"] if any("EPS" in r["said"] for r in rows) else []) \
+        + ([f"No free source lists {' or '.join(none)} for this listing"] if none and "." in sym else [])
+    return {"results": rows, "sources": sources, "as_of_na": "Each line names its own day.", **({"convention": ". ".join(said)} if said else {})}

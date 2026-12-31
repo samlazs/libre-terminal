@@ -2832,9 +2832,14 @@ window.__fcPromise = (async function (T) {
       });
       var g = real.golden, desk = "d:eq-company";
       ["state_1.8.2", "state_1.9.0"].forEach(function (name, index) {
-        T.S.state = JSON.parse(JSON.stringify(g[name]));
+        if (!index) {
+          T.S.state = JSON.parse(JSON.stringify(g[name]));          // its card is a choice of the records card since 2.0: no other card gets its picks
+          T.applyUidMoves({});
+          ok(!JSON.stringify(T.S.state).match(/price-peers-\d/), "golden picks of a card that is gone land on no other card");
+        }
+        T.S.state = JSON.parse(JSON.stringify(g[name]).replace(/price-peers-2/g, "price-peers-1"));
         T.applyUidMoves({});
-        var st = T.S.state, uid = index ? "segments-0" : "price-peers-3";
+        var st = T.S.state, uid = index ? "segments-0" : "price-peers-2";
         ok(st.cardview[desk][uid].compact && st.colsel[desk][uid][0] === "Revenue" &&
           st.srcsel[desk][uid] === "source" && st.private.wlsel[desk + ":" + uid] === "list-a" &&
           st.dashboards[desk].overrides[uid.replace(/-\d+$/, "")].hidden[0] === uid &&
@@ -6292,6 +6297,37 @@ window.__fcPromise = (async function (T) {
   })();
 
   // Company > Ownership & Insiders: summary tiles, cards of another market folded away, a click on a manager or an insider
+  await (async function () {          // the strip of the markets and the company card
+    var keepCur = T.S.cur, keepTab = T.S.tabId, origFetch = window.fetch;
+    function answer(o) { return Promise.resolve(new Response(JSON.stringify(Object.assign({ sources: [] }, o)), { status: 200, headers: { "Content-Type": "application/json" } })); }
+    window.fetch = function (u, opts) {
+      var s = String(u && u.url || u);
+      if (/\/x\/board/.test(s)) return answer({ as_of: "2026-12-31", results: [{ name: "S&P 500", symbol: "^GSPC", price: 7331.44, chg: -61.96, chg_pct: -0.00838, as_of: "2026-12-30" },
+        { name: "U.S. 10-year yield", symbol: "^TNX", price: 5.06, chg: 2, chg_pct: null, as_of: "2026-12-31", _fmt: { price: { suffix: "%", decimalPlaces: 2 }, chg: { suffix: " bp", decimalPlaces: 0 } } },
+        { name: "Still", symbol: "ES=F", price: 10, chg: 0, chg_pct: 0, as_of: "2026-12-31" }, { name: "Unknown", symbol: "CL=F", price: 70, chg: null, chg_pct: null, as_of: "2026-12-31" }] });
+      if (/\/x\/snapshot/.test(s)) return answer({ as_of: "2026-12-30", content: "text", results: [], card: { name: "Test <b>Co</b>", symbol: "TST", price: "100.00 EUR", change: "-1.00%", facts: ["Xetra"], url: "javascript:alert(1)", about: "", note: "",
+        groups: [{ title: "Valuation", rows: [["P/E", "20.0x"], ["EV / Sales", "–"]] }] } });
+      return origFetch(u, opts);
+    };
+    T.S.state.dashboards["user:first"] = { id: "user:first", name: "First", description: "", source: "user", groups: [], tabs: [{ id: "main", name: "Main", items: [
+      { uid: "a", widgetId: "x_board", backend: "x", params: { preset: "glance" }, x: 0, y: 0, w: 40, h: 5, groups: [] }, { uid: "b", widgetId: "x_snapshot", backend: "x", params: { symbol: "TST" }, x: 0, y: 5, w: 40, h: 12, groups: [] }] }] };
+    try {
+      ok(T.openDashboard("user:first", "main", true), "the strip and the company card open");
+      var node = function (i) { return T.S.cards[i].node; }, t0 = Date.now();
+      while (Date.now() - t0 < 4000 && !(node(0).querySelector(".glance") && node(1).querySelector(".pf"))) await new Promise(function (done) { setTimeout(done, 30); });
+      var tiles = [].slice.call(node(0).querySelectorAll("button.own-t")), move = tiles.map(function (t) { return t.querySelector(".own-m").textContent; });
+      ok(tiles.length === 4 && move[0] === "-0.84%" && /^\+2(\.0)? bp$/.test(move[1]) && !/^\+/.test(move[2]) && move[3] === "–", "each quote with its own move: percent, basis points, none, not known (" + move + ")");
+      ok(tiles[0].classList.contains("down") && tiles[1].classList.contains("up") && !/ (up|down)/.test(tiles[2].className + tiles[3].className), "a colour only where something moved");
+      ok(tiles[0].querySelector(".own-d").textContent === "30 Dec" && tiles[1].querySelector(".own-d").textContent === "31 Dec" && /change on the day -0\.84%, 30 Dec/.test(tiles[0].getAttribute("aria-label")), "and its own day, read out too");
+      var pf = node(1).querySelector(".pf");
+      ok(pf.querySelector("h3").textContent === "Test <b>Co</b>" && !pf.querySelector("a") && /no description/.test(pf.textContent), "the company card: text from the source stays text, an unsafe address is no link, a missing text says so");
+      ok(getComputedStyle(pf.querySelector("header .neg")).color !== getComputedStyle(pf.querySelector(".pf-px")).color && pf.querySelectorAll("dd.na").length === 1, "a fall is coloured, a blank is muted");
+    } finally {
+      window.fetch = origFetch;
+      delete T.S.state.dashboards["user:first"];
+      if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
+    }
+  })();
   await (async function () {
     ok(T.fmtNum(-3170925, { formatterFn: "int", prefix: "$" }) === "-$3,170,925" && T.fmtNum(5, { formatterFn: "int", prefix: "$" }) === "$5", "the minus stands before the currency sign");
     var keepCur = T.S.cur, keepTab = T.S.tabId, origFetch = window.fetch, asked = [];

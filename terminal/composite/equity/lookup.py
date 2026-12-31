@@ -370,7 +370,9 @@ def snapshot(symbol="AAPL", **_):
         groups.append(("Analysts", [("Consensus", rec or "–"), ("Score, 1 best to 5 worst", C._num(st.get("recommendation_mean"), "{:.1f}")), ("Analysts", str(st.get("number_of_analysts") or "–")),
                                     ("Mean target", (f"{C._num(tgt)} {t_ccy}".strip() + (upside if same else "")) if tgt is not None else "–"),
                                     ("Median target", f"{C._num(st.get('target_median'))} {t_ccy}".strip() if st.get("target_median") is not None else "–"),
-                                    ("Target range", f"{C._num(st.get('target_low'))} – {C._num(st.get('target_high'))}")]))
+                                    ("Target range", f"{C._num(st.get('target_low'))} – {C._num(st.get('target_high'))}" if st.get("target_low") is not None and st.get("target_high") is not None else "–")]))
+        if fund or not p.get("sector"):                          # a fund or an index has no margins and no analysts: no table of dashes
+            groups = [g for g in groups if any(v != "–" for _, v in g[1])]
         out = {"content": "\n".join(md),
                "card": {"name": p.get("name") or q.get("name") or sym, "symbol": sym, "price": f"{C._num(last)} {ccy}".strip(), "change": chg.strip(" ()"), "facts": [EXCHANGES.get(b, b) for b in bits if b != ccy and not b.startswith("[")],
                         "url": url if str(url or "").startswith(("https://", "http://")) else None, "about": about, "note": e_["note"] if e_["note"] and not fund else "",

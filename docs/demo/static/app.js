@@ -1543,6 +1543,11 @@
       return true;
     }
     if (value == null || value === "") return false;
+    if (param === "__tab") {                          // a line of Latest and next: the tab of this company it is told on
+      var asks = S.cards.find(function (c) { return c.item === from; }), of = asks && asks.effParams().symbol;
+      if (of) jumpTo({ dash: "d:eq-company", tab: value, group: "Symbol", value: of });
+      return true;
+    }
     var ref = T.entities.resolve(param, value, row, from);
     if (param === "symbol" || param === "__open") {
       if (!ref) return false;

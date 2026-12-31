@@ -535,7 +535,8 @@
           T.lists.editWatchlist(T.lists.current(item).id, function (id) { if (id && id !== T.lists.current(item).id) pickList(id); else { paintTitle(); drawParams(); } });
         }, false, "edit", true));
       } else if (def.symbolList === "peers") {
-        tools.appendChild(tool("Peers", "Change the peer group of this company", function () {
+        var own = T.lists.request(def, item, eff());
+        tools.appendChild(tool(own ? "Your peers" : "Peers", own ? "Compared with the companies you chose. Change them, or go back to the automatic ones" : "Found automatically. Choose the companies to compare with", function () {
           (card.lastJson && card.lastJson.results || []).forEach(function (r) { T.sec.learn(r.symbol, r.name); });
           T.lists.editPeers(eff().symbol, card.lastJson && card.lastJson.auto ? card.lastJson.peers : null);
         }, false, "edit", true));

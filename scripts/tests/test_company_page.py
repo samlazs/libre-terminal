@@ -157,6 +157,11 @@ try:
         got = C.dispatch("snapshot", {"symbol": "SAP.DE"})
         check((got.get("as_of") or None) == want, f"the price is of the day whose close it is, and of no day when it is not that close ({last}: {got.get('as_of')})")
     C.history = kept
+    DATA.update({"equity/fundamental/metrics": {}, "equity/estimates/consensus": {}})
+    DATA["equity/profile"].pop("sector")
+    fresh()
+    fund = C.dispatch("snapshot", {"symbol": "VFIAX"})["card"]["groups"]
+    check([g["title"] for g in fund] == ["Price"], f"a fund without margins and analysts shows no table of dashes ({[g['title'] for g in fund]})")
     check(not apart, f"the card says what the text of the view says, and the median target beside it ({apart})")
 finally:
     C._first, C._usd_rates, C.cached_complete = saved
