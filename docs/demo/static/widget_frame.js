@@ -389,10 +389,17 @@
       if (fits[0] === (strip.parentNode === head) && fits[1] === (pbar.parentNode === head)) return;
       var had = strip.contains(at) || pbar.contains(at) ? at : null;
       if (had && had.matches("input[type=text], input:not([type])")) { had.addEventListener("blur", placeChoices, { once: true }); return; }      // not under a hand that types
-      [strip, pbar].forEach(function (row, i) { if (fits[i]) head.insertBefore(row, tools); else node.insertBefore(row, newsBar || body); });
+      [strip, pbar].forEach(function (row, i) {
+        if (fits[i] === (row.parentNode === head)) return;                      // the row that stays where it is keeps what is open in it
+        if (fits[i]) head.insertBefore(row, tools); else node.insertBefore(row, row === strip && pbar.parentNode === node ? pbar : newsBar || body);
+      });
       if (had) had.focus({ preventScroll: true });
     }
-    var seating = 0, seat = new ResizeObserver(function () { cancelAnimationFrame(seating); seating = requestAnimationFrame(placeChoices); });     // the next frame: it changes what is observed
+    var seating = 0;
+    /** Right after what runs now (it changes what is observed), without waiting for a frame: a page out of sight gets none. */
+    function seatSoon() { clearTimeout(seating); seating = setTimeout(placeChoices, 0); }
+    var seat = new ResizeObserver(seatSoon), filled = new MutationObserver(seatSoon);
+    [strip, pbar, tools].forEach(function (n) { filled.observe(n, { childList: true }); });
     [head, strip, pbar, title, tools].forEach(function (n) { seat.observe(n); });
 
     function message(kind, text, hint, reason) {

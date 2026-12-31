@@ -9,7 +9,8 @@ CASES = r"""
     o.observe(card.node, {childList: true, subtree: true, characterData: true}); return () => n; };
   await scenario("the same figures: nothing is drawn, only the time moves", async () => {
     const t = await scripted(); usual(t); t.answer["/x/one"] = () => people(200, {as_of: "2026-12-29"}); t.go(); await drawn(t, "s1");
-    const card = t.card("s1"), drawnAnew = changes(t, card);
+    const card = t.card("s1"); await until(() => card.q(".w-head > .w-strip"), "the choices beside the name");       // they find their place a frame after the first figures
+    const drawnAnew = changes(t, card);
     t.answer["/x/one"] = () => people(200, {as_of: "2026-12-30", cached: "saved 2 min ago"});
     assert(/2026-12-29/.test(card.foot()), "dated: " + card.foot());
     await tick(t, 0);

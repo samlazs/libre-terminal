@@ -146,7 +146,7 @@
     (p.options || []).forEach(function (o) {
       if (!o || typeof o !== "object" || typeof o.value !== "string" || (o.label != null && String(o.label) !== o.value)) return;
       if (/country/.test(p.paramName) && /^[a-z]{2}$/i.test(o.value)) {
-        try { o.label = new Intl.DisplayNames(["en"], { type: "region" }).of(o.value.toUpperCase()) || o.label; } catch (e) { /* the code stays */ }
+        try { o.label = new Intl.DisplayNames(["en"], { type: "region" }).of(o.value.toUpperCase()) || o.label; } catch (e) { o.label = o.value; }
         return;
       }
       if (!said) {
