@@ -32,8 +32,10 @@ for kind in ("acp", "byok"):
         check("PRIVATE" not in preview["evidence"] and "INTC" in preview["evidence"], "projected preview")
         for change in (dict(workspace_id="other"), dict(context={**ctx, "cards": [{"widgetId": "x_financials", "params": {"symbol": "AMD"}}]})):
             check(post("chat", {**body, **change, "message": "x", "preview_id": preview["preview_id"]})[0] == 409, "stale preview")
-        with patch.object(service, "RUNNER", return_value={"text": "KEEP_ANSWER"}):
+        with patch.object(service, "RUNNER", return_value={"text": "KEEP_ANSWER" + "!" * 3000}):
             service.run_turn(service.new_turn(ws["id"]), "KEEP_QUESTION", lambda *_: None, context=ctx)
+            check(post("chat", {**body, "message": "x", "preview_id": preview["preview_id"]})[0] == 409,
+                  "a completed answer since preview changes what will be sent")
         with patch.object(service, "RUNNER", return_value={"text": "BAD_PRIVATE", "stopped": "cancelled"}):
             service.run_turn(service.new_turn(ws["id"]), "STOP_PRIVATE", lambda *_: None, context=ctx)
         workspaces.add_chat(ws["id"], "user", "UNMATCHED_PRIVATE")
@@ -42,6 +44,7 @@ for kind in ("acp", "byok"):
                 patch.object(service, "CLI_WHICH", lambda x: x), patch.object(service.acp_client, "run_cli", side_effect=lambda _, prompt, **kw: bodies.append(prompt) or {"text": "Answer"}):
             result = service.run_turn(service.new_turn(ws["id"]), "CURRENT", lambda *_: None, context=ctx)
         check("final" in result and len(bodies) == 1, str(result.get("error")))
+        check(any("shortened" in n for n in result["final"].get("notices", [])), "history reduction visible on both routes")
         check("PRIVATE" not in bodies[0] and all(bodies[0].count(k) == 1 for k in ("CURRENT", "KEEP_ANSWER", "KEEP_QUESTION", "INTC")), kind)
         check("PRIVATE" not in json.dumps(tools.workspace_get(ws["id"])), "workspace not a back door")
 

@@ -99,6 +99,7 @@ class Turn:
         self.completed = True  # Direct tool sessions have no chat outcome.
         self.audience = None
         self.context = None
+        self.preview_history = None
 
     def check_destination(self, *_):
         if self.cancel.is_set():
@@ -469,23 +470,34 @@ def audience(cfg, workspace_id, context):
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
-def _history(ws: dict, message: str, recipient=None) -> list:
-    window = (ws.get("chat") or [])[-HISTORY_MESSAGES:]
+def _history(ws: dict, message: str, recipient=None, notices=None) -> list:
+    window = ws.get("chat") or []
     raw = []
-    for q, a in zip(window, window[1:]):
+    shortened = False
+    for n, (q, a) in enumerate(zip(window, window[1:])):
         if (q.get("role") == "user" and a.get("role") == "assistant" and q.get("text") and a.get("text")
                 and not any(m.get("stopped") or m.get("cancelled") or m.get("error") for m in (q, a))
                 and q.get("turn_id") == a.get("turn_id") and q.get("audience") == a.get("audience") == recipient
                 and (not recipient or (q.get("turn_id") and a.get("outcome") == "complete"))):
-            raw.extend((q, a))
+            if n < len(window) - HISTORY_MESSAGES:
+                shortened = True
+            else:
+                raw.extend((q, a))
     out = []
     recent_start = max(0, len(raw) - 2)
     for i, m in enumerate(raw):
         cap = 2500 if i >= recent_start else 1200
         text = str(m["text"])
+        shortened |= len(text) > cap
         out.append({"role": m["role"], "content": text if len(text) <= cap else text[:cap-1] + "…"})
+    if shortened and notices is not None:
+        notices.append("Earlier messages were shortened. Your question is unchanged.")
     out.append({"role": "user", "content": message})
     return out
+
+
+def preview_id(binding, history):
+    return binding + "." + hashlib.sha256(json.dumps(history, sort_keys=True).encode()).hexdigest()
 
 
 def _dynamic_system(ws: dict, message: str, context: dict | None) -> str:
@@ -506,7 +518,7 @@ def _http_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dic
         except tools.BudgetExceeded as e:
             return "", tools.fence(name, "-", {"error": {"kind": "rate_limited", "message": str(e)}, "sources": []}), True
         return res["tool_call_id"], tools.fence(name, res["tool_call_id"], res["result"]), res["is_error"]
-    hist = _history(ws, message, getattr(turn, "audience", None))
+    hist = getattr(turn, "history", None) or _history(ws, message, getattr(turn, "audience", None))
     cblk = context_block(context)
     if cblk:
         hist[-1]["content"] = f"{cblk}\n\n{hist[-1]['content']}"
@@ -526,7 +538,8 @@ def _http_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dic
 def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict, *, context: dict | None = None) -> dict:
     cli_id = cfg.get("cli") or "claude"
     separate_system = (providers.CLIS.get(cli_id) or {}).get("kind") in ("stream-json", "codex")
-    chat = "\n".join(f"{m['role']}: {m['content']}" for m in _history(ws, message, getattr(turn, "audience", None))[:-1])
+    hist = getattr(turn, "history", None) or _history(ws, message, getattr(turn, "audience", None))
+    chat = "\n".join(f"{m['role']}: {m['content']}" for m in hist[:-1])
     dyn = _dynamic_system(ws, message, context)
     cblk = context_block(context)
     if separate_system:
@@ -611,6 +624,12 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         turn.audience = audience(cfg, turn.workspace_id, ctx)
         turn.context = ctx
         turn.ctx.store.restrict(turn.audience)
+        notices = []
+        turn.history = _history(ws, message, turn.audience, notices)
+        if turn.preview_history is not None and turn.history[:-1] != turn.preview_history:
+            raise TurnError(409, "context_changed", "The chat changed. Review the question before sending.")
+        for notice in notices:
+            emit("notice", {"message": notice})
         binding = {"turn_id": turn.id, "audience": turn.audience}
         label = context_label(ctx)
         workspaces.add_chat(turn.workspace_id, "user", message, {**binding, **({"context_label": label} if label else {})})
@@ -620,6 +639,8 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
             res = _cli_runner(turn, message, cfg, emit, SYSTEM, ws, context=ctx) or {}
         else:
             res = _http_runner(turn, message, cfg, emit, SYSTEM, ws, context=ctx) or {}
+        if notices:
+            res = {**res, "notices": notices + (res.get("notices") or [])}
         if turn.cancel.is_set() or res.get("stopped") == "cancelled":
             outcome["cancelled"] = True
             emit("error", {"kind": "cancelled", "message": "The turn was cancelled."})
