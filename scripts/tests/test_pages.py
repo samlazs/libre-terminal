@@ -470,6 +470,31 @@ try:
     check(other.js("!!document.getElementById('whole-page') && !document.querySelector('.jumps') && document.getElementById('page-line').classList.contains('hidden')"), "the window of one card names its page and nothing else")
     other.call("Page.close")
 
+    # ---- the page the terminal opens with, in Settings
+    def opening(says):
+        page.js("T.settings.open('data'); 1")
+        page.until("!!document.querySelector('.modal [aria-label=\"The terminal opens with\"]')", "the setting")
+        for _ in range(100):                                     # the pane is still filling and moves the row under the pointer: then once more
+            page.click(".modal [aria-label=\"The terminal opens with\"]")
+            if page.js("!!document.querySelector('.pop-list .opt')"):
+                break
+            time.sleep(0.1)
+        ways = page.js("[...document.querySelectorAll('.pop-list .opt')].map(o => o.innerText.trim())")
+        page.type(says)
+        page.press("Enter")
+        page.press("Escape")
+        saved()
+        return ways
+
+    ways = opening("Always Company › Overview")            # the last page, the first page of the card chosen, this page
+    page.js("T.openDashboard('d:markets', 'equities'); 1")
+    reload("/")
+    check(len(ways) == 3 and page.js("location.hash").startswith("#/eq-company/overview"), f"always this page: {ways}, {page.js('location.hash')}")
+    opening("Where I left off")
+    page.js("T.openDashboard('d:markets', 'equities'); 1")
+    reload("/")
+    check(page.js("location.hash").startswith("#/markets/equities"), f"where the reader left off again: {page.js('location.hash')}")
+
     # ---- before the data service is up
     now["v5"] = False
     begin()
