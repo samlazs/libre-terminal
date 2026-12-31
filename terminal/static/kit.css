@@ -12,7 +12,7 @@
 
   /* ----- a button ----- the rows left out are content that can be pressed: a tile, a list line, a word in a sentence */
   button:where(:not(.own-t, .opt, .dash-item, .dash-sec, .tab-go, .tab-arrow, .rg-btn, .comp-excl-btn, .w-src, .dd-btn, .notes-chip, .link-btn, .lib-area, .pg-card, .tab-more,
-    .news-co, .news-n, .news-rest, .chart-cfg-fold, .ai-starter-btn, .ai-sb-sec-head, .chat-thread, .chat-row-name, .chat-requests-row,
+    .news-co, .news-n, .news-rest, .chart-cfg-fold, .ai-figure, .ai-starter-btn, .ai-sb-sec-head, .chat-thread, .chat-row-name, .chat-requests-row,
     .chat-mention-item, .chat-inline-link, .chat-author, .chat-ticker, .chat-card-btn, .chat-tab)) {
     align-items: center; justify-content: center; gap: 5px; height: var(--c-h); min-height: 0; min-width: var(--c-h); padding: 0 9px;
     border: 1px solid transparent; border-radius: var(--c-r); background: none; box-shadow: none; filter: none; opacity: 1;

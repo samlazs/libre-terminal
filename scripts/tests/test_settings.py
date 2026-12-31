@@ -71,7 +71,7 @@ for name, url in list(keys_api.TEST_URLS.items()):
 
 # ---- the data service: the keys it knows are those that were in the file when it last started
 listening = socket.create_server(("127.0.0.1", 0))
-service = {"knows": set(), "seq": 0, "busy": False, "hold": threading.Event(), "fails": False}
+service = {"knows": set(), "seq": 0, "busy": False, "hold": threading.Event(), "fails": False, "late": 0}
 service["hold"].set()
 
 
@@ -86,6 +86,9 @@ def starts(ago=0):
 def restart():
     service["hold"].wait(30)
     time.sleep(0.3)
+    if service["late"]:                       # the restart is over a moment before the service is seen to run
+        service["busy"] = False
+        time.sleep(service["late"])
     if not service["fails"]:
         starts()
     service["busy"] = False
@@ -275,7 +278,7 @@ try:
     paste(GOOD)
     press("Save and restart")
     page.until("/The key is saved, but the data service did not come back/.test(L.text())", "the failure is said")
-    service["fails"] = False
+    service.update(fails=False, late=3)
     press("Try again")
     page.until("!T.S.restarting && !/did not come back|waits/.test(L.text())", "the second time it works")
     check(page.js("!!document.querySelector('.modal')"), "without a card to go to, Settings stays")

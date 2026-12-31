@@ -5594,6 +5594,8 @@ window.__fcPromise = (async function (T) {
         groups: [], aiBlocks: [brief, chart, table], aiWorkspace: "ws1" } });
       if (su === "/api/ai/workspaces/ws-dcf1") return json({ workspace: { id: "ws-dcf1", v: 1, title: "AAPL DCF", created: 3, updated: 4, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
       if (su === "/api/ai/workspaces/ws-dcf2") return json({ workspace: { id: "ws-dcf2", v: 1, title: "MSFT DCF", created: 5, updated: 6, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
+      if (su === "/api/ai/context-preview") return json({ preview_id: "projected", destination: { provider: "local:ollama" },
+        history: [], screen: JSON.parse(body).context, evidence: JSON.parse(body).context ? "Card selection" : "", desk: "Current desk" });
       if (su === "/api/ai/chat") {
         var reqBody = {};
         try { reqBody = JSON.parse(body || "{}"); } catch (e) {}
@@ -5649,7 +5651,7 @@ window.__fcPromise = (async function (T) {
       ok(!node.querySelector("script, img, iframe, object, embed, svg"), "markdown: no script, img, iframe, object, embed or svg element");
       ok(links.length === 1 && links[0].href === "https://www.sec.gov/edgar" && links[0].target === "_blank" && links[0].rel === "noopener noreferrer", "markdown: only the allowlisted https link is a link");
       ok(!links.some(function (a) { return /^javascript:|evil\.example/.test(a.getAttribute("href")); }) && !/evil\.example/.test(links.map(function (a) { return a.href; }).join()), "markdown: no javascript: or untrusted host links");
-      ok(/<script>alert\(1\)<\/script>/.test(node.textContent) && node.querySelector(".ai-unverified").textContent === "12.5%" && /1 unverified figure flagged/.test(node.textContent), "markdown: tags shown as text; unverified figure highlighted and counted");
+      ok(/<script>alert\(1\)<\/script>/.test(node.textContent) && node.querySelector(".ai-unverified").textContent === "12.5%" && /1 old figure flag/.test(node.textContent), "markdown: tags shown as text; unverified figure highlighted and counted");
       var md2 = T.ai.renderMarkdownSafe("# Title\n- one **bold**\n- two *it* `code`\n1. first\n\nPara", null, null);
       ok(md2.querySelector("h3") && md2.querySelectorAll("ul li").length === 2 && md2.querySelector("ol li") && md2.querySelector("strong") && md2.querySelector("em") && md2.querySelector("code") && md2.querySelector("p"), "markdown: headings, lists, bold, italic, code, paragraphs");
       ok(T.ai._test.safeUrl("http://www.sec.gov/") === null && T.ai._test.safeUrl("https://user:pw@www.sec.gov/") === null && T.ai._test.safeUrl("https://evil.example/", ["https://evil.example/"]) === "https://evil.example/", "safe URL: https only, no credentials, turn allowlist honoured");
@@ -5678,7 +5680,7 @@ window.__fcPromise = (async function (T) {
       ok(mtds[0].querySelector("strong") && mtds[0].textContent === "AAPL" && mtds[1].querySelector("code") && mtds[1].querySelector("code").textContent === "a|b" && mtds[2].classList.contains("num"),
         "markdown table: inline formatting, escaped pipe inside code, numeric cells tabular");
       var mflag = mtds[6].querySelector(".ai-unverified");
-      ok(mflag && mflag.textContent === "12.5%" && tn.querySelectorAll(".ai-unverified").length === 1 && /1 unverified figure flagged/.test(tn.textContent), "markdown table: the unverified figure is flagged at its exact offset inside its cell");
+      ok(mflag && mflag.textContent === "12.5%" && tn.querySelectorAll(".ai-unverified").length === 1 && /1 old figure flag/.test(tn.textContent), "markdown table: the unverified figure is flagged at its exact offset inside its cell");
       ok(!tn.querySelector("script, img, a") && mtds[4].textContent === "<script>alert(1)</script>" && /^x\)?$/.test(mtds[5].textContent), "markdown table: script and javascript: cells stay inert text");
       var clip = [];
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: function (s) { clip.push(s); return Promise.resolve(); } } });
@@ -5750,7 +5752,7 @@ window.__fcPromise = (async function (T) {
         var errNode = T.ai._test.messageNode({ role: "assistant", text: "", tools: [], error: "Provider failed" }, { onRetry: function () {} });
         ok(errNode.querySelector(".ai-retry-btn") && !T.ai._test.messageNode({ role: "assistant", text: "ok", tools: [], final: { text: "ok" } }, { onRetry: function () {} }).querySelector(".ai-retry-btn"),
           "message actions: Retry only on an errored or cancelled answer");
-        ok(T.ai._test.messageNode({ role: "assistant", text: "x", tools: [], final: { text: "x", verification: { checked: 3, verified_n: 3, unverified: [] } } }).querySelector(".ai-pill.ok").textContent === "3 figures traced",
+        ok(T.ai._test.messageNode({ role: "assistant", text: "x", tools: [], final: { text: "x", verification: { checked: 3, verified_n: 3, unverified: [] } } }).querySelector(".ai-pill").title === "Old check recorded 3 of 3 figures",
           "verification pill counts verified_n");
         // a saved chat: tools, sources, allowed_urls and verification ({checked, verified_n, unverified: [raw]}) come back
         A0.ws = { id: "ws-hyd", chat: [
@@ -5762,7 +5764,7 @@ window.__fcPromise = (async function (T) {
         A0.wsId = "ws-hyd"; delete A0.chats["ws-hyd"];
         A0.panels.forEach(function (p) { p.paintChat(); });
         var hyd = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
-        ok(hyd && hyd.querySelector(".ai-unverified") && hyd.querySelector(".ai-unverified").textContent === "$1.0B" && /^1 unverified$/.test(hyd.querySelector(".ai-pill.warn").textContent)
+        ok(hyd && hyd.querySelector(".ai-unverified") && hyd.querySelector(".ai-unverified").textContent === "$1.0B" && /^No figure evidence saved. Old flags: 1$/.test(hyd.querySelector(".ai-pill.warn").textContent)
           && /2 of 3/.test(hyd.querySelector(".ai-pill.warn").title) && hyd.querySelector(".ai-src-pill") && hyd.querySelector("a[href='https://www.sec.gov/a']")
           && /^2 tools · 1\.2s · 1 failed/.test(hyd.querySelector(".ai-trace-toggle").textContent) && hyd.querySelectorAll(".ai-trace-row").length === 2
           && /company financials/.test(hyd.querySelector(".ai-trace-row").textContent), "hydrated chat: saved tools, sources, links and verification render like a live answer");
@@ -5859,9 +5861,11 @@ window.__fcPromise = (async function (T) {
       ok(!document.body.classList.contains("ai-picking"), "Escape exits pick mode cleanly");
       drawer.querySelector(".ai-input").value = "How is Apple doing?";
       drawer.querySelector(".ai-compose .btn.primary").click();
+      ok(await until(function () { return document.querySelector(".ai-share .primary"); }) && !posts["/api/ai/chat"], "first send waits for review");
+      document.querySelector(".ai-share .primary").click();
       ok(await until(function () { return !T.ai._test.state().turn && /5 items/.test(drawer.querySelector(".ai-preview").textContent); }, 4000), "chat: the turn completes and the workspace update arrives live");
       var sent = JSON.parse(posts["/api/ai/chat"] || "{}");
-      ok(sent.workspace_id === "ws1" && sent.message === "How is Apple doing?" && sent.context && sent.context.mode === "cards" && sent.context.cards.length === 1 && sent.context.cards[0].uid === firstCard.uid,
+      ok(sent.preview_id === "projected" && sent.workspace_id === "ws1" && sent.message === "How is Apple doing?" && sent.context && sent.context.mode === "cards" && sent.context.cards.length === 1 && sent.context.cards[0].uid === firstCard.uid,
         "chat: sends clean message and structured card context separately");
       var bot = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
       var doneChips = bot ? bot.querySelectorAll(".ai-tool-chip.done") : [];
@@ -5916,6 +5920,8 @@ window.__fcPromise = (async function (T) {
       // Concurrent drafts + background SSE isolation + 429 draft retention
       wsNode.querySelector(".ai-sb-new").click();
       T.ai._test.send("dcf-1", false);
+      ok(await until(function () { return document.querySelector(".ai-share .primary"); }), "changed selection gets a new review");
+      document.querySelector(".ai-share .primary").click();
       ok(await until(function () { return T.ai._test.state().wsId === "ws-dcf1" && !!wsNode.querySelector(".ai-ws-main.mode-chat"); }), "Agent Workspace: first draft promotes to ws-dcf1 in centered chat-only mode");
       wsNode.querySelector(".ai-sb-new").click();
       T.ai._test.send("dcf-2", false);

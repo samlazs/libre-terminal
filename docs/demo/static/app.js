@@ -2175,12 +2175,15 @@
     if (T.ai) return Promise.resolve(T.ai);
     if (aiLoad) return aiLoad;
     aiLoad = new Promise(function (resolve, reject) {
-      var s = document.createElement("script");
-      s.src = "/static/ai.js" + (T.version ? "?v=" + encodeURIComponent(T.version) : "");
-      s.async = true;
+      var s = document.createElement("script"), panel = document.createElement("script");
+      var version = T.version ? "?v=" + encodeURIComponent(T.version) : "";
+      panel.src = "/static/ai_evidence.js" + version;
+      panel.onerror = function () { aiLoad = null; panel.remove(); reject(new Error("Figure evidence could not be loaded")); };
+      s.src = "/static/ai.js" + version;
       s.onload = function () { if (T.ai) resolve(T.ai); else { aiLoad = null; reject(new Error("ai.js loaded without T.ai")); } };
       s.onerror = function () { aiLoad = null; s.remove(); reject(new Error("ai.js could not be loaded")); };
-      document.head.appendChild(s);
+      panel.onload = function () { document.head.appendChild(s); };
+      document.head.appendChild(panel);
     });
     return aiLoad;
   };
@@ -2288,7 +2291,11 @@
           b.up = true;
         }
       }));
-      if (T.keys.list()) await T.keys.load().catch(function () { /* the cards ask for themselves */ });      // lt-allow: which keys the new process took in
+      // which keys the new process took in; a service that has only just come up may answer that a moment later
+      for (var ask = 0; T.keys.list() && ask < 6 && (!ask || T.keys.waits().length); ask++) {
+        if (ask) await new Promise(function (r) { setTimeout(r, 700); });
+        await T.keys.load().catch(function () { /* the cards ask for themselves */ });      // lt-allow: the same question again, or the card's own
+      }
       restoreBtn();
       failedBackends.forEach(watchBackend);
       paintStatus();

@@ -9,7 +9,7 @@ Rules for a program that is run (refusal(), _open()):
   * never from the current folder or a project folder (node_modules/.bin, a git checkout), wherever PATH points;
   * never from a place another user of the computer can change (the file, its folder or a folder above it);
   * a Windows .cmd wrapper made by a package manager is read, not run: the program it starts is started directly, so no
-    command interpreter sees the arguments. A wrapper that cannot be read runs only with harmless arguments;
+    command interpreter sees the arguments. An unreadable wrapper is refused;
   * the Store alias or launcher of a desktop app is evidence of the app, never a command-line tool.
 No path leaves this module except towards subprocess; places are named by their template (%APPDATA%\\npm, ~/.local/bin).
 
@@ -255,7 +255,10 @@ def _var_dir(env: dict, host: Host, name: str, *tail: str, up: bool = False) -> 
     if not base.is_absolute():
         return None
     out = Path(base.parent if up else base, *tail)
-    judged = base.parent if name in ("NVM_DIR", "ASDF_DATA_DIR") else out
+    installer = name == "ASDF_DATA_DIR" or (name == "NVM_DIR" and (base / "nvm.sh").is_file())
+    if _norm(_real(base)) == _norm(_real(host.cwd or Path.cwd())):
+        return None
+    judged = base.parent if installer else out
     return None if project_folder(judged, host) or project_folder(_real(judged), host) else out
 
 
@@ -731,6 +734,12 @@ def _open(cli: str, place: Place, path: Path, host: Host) -> Found:
                 f.refused = _shared_why(nxt, host)
                 return f
             target = nxt
+        if target.suffix.lower() == ".cmd":
+            # Only this fixed Volta dispatch has no executable path to resolve.
+            wrapper = " ".join((_read_small(target) or "").lower().split())
+            if wrapper != "@echo off volta run %~n0 %*" or target.parent.name.lower() != "bin" or target.parent.parent.name.lower() != "volta":
+                f.refused = "wrapper"
+                return f
         if target.suffix.lower() in _SCRIPT:
             node = _node(host, how, path.parent)
             if node is None:

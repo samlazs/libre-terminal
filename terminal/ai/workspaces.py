@@ -208,7 +208,8 @@ def _read(ws_id: str) -> dict:
 
 def public(ws: dict) -> dict:
     """The workspace as the page sees it (history depths instead of the snapshots)."""
-    out = {k: v for k, v in ws.items() if k not in ("undo", "redo")}
+    out = {k: v for k, v in ws.items() if k not in ("undo", "redo", "_handles")}
+    out["items"] = [{k: v for k, v in it.items() if k != "_recipient"} for it in ws.get("items", [])]
     out["can_undo"], out["can_redo"] = bool(ws.get("undo")), bool(ws.get("redo"))
     out["cards"] = sum(1 for it in ws.get("items", []) if it.get("kind") == "card")
     return out
@@ -313,6 +314,14 @@ def redo(ws_id: str) -> dict:
         ws["title"], ws["items"] = snap["title"], snap["items"]
         _write(ws)
         return ws
+
+
+def remember_handles(ws_id, calls, derived):
+    """Keep the counters even when old chat messages and datasets roll off."""
+    with _lock:
+        ws = _read(check_id(ws_id))
+        ws["_handles"] = {"t": calls, "d": derived}
+        _write(ws)
 
 
 def add_chat(ws_id: str, role: str, text: str, extra: dict | None = None) -> None:
@@ -491,8 +500,10 @@ def validate_card(spec: dict, catalog: dict | None = None) -> dict:
     return item
 
 
-def add_card(ws_id: str, spec: dict, catalog: dict | None = None) -> tuple:
+def add_card(ws_id: str, spec: dict, catalog: dict | None = None, *, recipient=None) -> tuple:
     item = validate_card(spec, catalog)
+    if recipient:
+        item["_recipient"] = recipient
     apply_position(item, spec)
 
     def fn(ws):
@@ -512,7 +523,7 @@ def _find(ws: dict, item_id) -> dict:
     raise WorkspaceError(f"No item {item_id!r} in this workspace.", "not_found")
 
 
-def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = None) -> tuple:
+def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = None, *, recipient=None) -> tuple:
     if not isinstance(changes, dict):
         raise WorkspaceError("changes must be an object.")
 
@@ -533,6 +544,8 @@ def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = 
             if changes.get("title") is not None:
                 spec["title"] = changes["title"]
             new = validate_card(spec, catalog)
+            if ("title" in changes or "params" in changes) and it.get("_recipient") != recipient:
+                it.pop("_recipient", None)
             for k in ("params", "title", "coverage"):
                 it[k] = new[k]
         else:

@@ -242,27 +242,65 @@ def child_env(token: str, port: int, base: dict | None = None) -> dict:
     return env
 
 
+def _join_job(proc):
+    """Attach before the CLI can start any helpers. Closing the last handle ends the group even after CLI exit."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    class Limits(ct.Structure):
+        _fields_ = [("times", ct.c_int64 * 2), ("flags", wt.DWORD), ("working_set", ct.c_size_t * 2),
+                    ("processes", wt.DWORD), ("affinity", ct.c_size_t), ("priority", wt.DWORD), ("scheduling", wt.DWORD),
+                    ("io", ct.c_uint64 * 6), ("memory", ct.c_size_t * 4)]
+
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = wt.HANDLE
+    job = wt.HANDLE(kernel.CreateJobObjectW(None, None))
+    limits = Limits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    child = wt.HANDLE(int(proc._handle))
+    try:
+        if (not job or not kernel.SetInformationJobObject(job, 9, ct.byref(limits), ct.sizeof(limits))
+                or not kernel.AssignProcessToJobObject(job, child)):
+            raise ct.WinError(ct.get_last_error())
+        if ct.WinDLL("ntdll").NtResumeProcess(child) != 0:
+            raise OSError("The command could not start.")
+    except BaseException:
+        if job:
+            kernel.CloseHandle(job)
+        raise
+    proc.close_job = lambda: kernel.CloseHandle(job)
+
+
 def spawn(argv: list, env: dict, cwd: Path):
     kw = {}
     if _WIN:
-        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW | 4  # CREATE_SUSPENDED
     else:
         kw["start_new_session"] = True
-    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(cwd),
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(cwd),
                             env=env, **kw)
+    if _WIN:
+        try:
+            _join_job(proc)
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+    return proc
 
 
 def kill_tree(proc) -> None:
     """End the process and all its children (no orphaned node or MCP server). The pipes are left to the threads that read
     them: closing one waits for its thread, which a helper that outlived the tool can hold up without end."""
-    if proc is None or (proc.poll() is not None and not _WIN):
+    if proc is None or proc.__dict__.setdefault("_lt_ended", threading.Event()).is_set():
         return
+    proc._lt_ended.set()
     try:
         if _WIN:
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
+            close = proc.__dict__.pop("close_job", None)
+            if close:
+                close()
         else:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            os.killpg(proc.pid, signal.SIGKILL)  # start_new_session, even if the leader already exited
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -427,23 +465,40 @@ def codex_approval_decision(method, params) -> tuple[bool, dict | None]:
 class _Proc:
     def __init__(self, argv, env, cwd):
         self.proc = spawn(argv, env, cwd)
-        self.lines: queue.Queue = queue.Queue()
+        self.lines: queue.Queue = queue.Queue(maxsize=512)
+        self.overflow = False
         self.stderr: list = []
         self._wlock = threading.Lock()
         threading.Thread(target=self._read, daemon=True, name="ai-cli-out").start()
         threading.Thread(target=self._err, daemon=True, name="ai-cli-err").start()
 
+    def ended_message(self):
+        # Tool diagnostics can include prompt text, paths and account details.
+        if any("not signed in" in line.lower() for line in self.stderr):
+            return "The command is not signed in."
+        return "The command ended before answering."
+
     def _read(self):
+        total = 0
         try:
-            for raw in iter(self.proc.stdout.readline, b""):
-                self.lines.put(raw.decode("utf-8", "replace").strip())
+            for raw in iter(lambda: self.proc.stdout.readline(1_000_001), b""):
+                total += len(raw)
+                if len(raw) > 1_000_000 or total > 8_000_000:
+                    raise queue.Full
+                self.lines.put_nowait(raw.decode("utf-8", "replace").strip())
+        except queue.Full:
+            self.overflow = True
+            kill_tree(self.proc)
         except (OSError, ValueError):
             pass
-        self.lines.put(None)
+        try:
+            self.lines.put_nowait(None)
+        except queue.Full:
+            self.overflow = True
 
     def _err(self):
         try:
-            for raw in iter(self.proc.stderr.readline, b""):
+            for raw in iter(lambda: self.proc.stderr.readline(4096), b""):
                 if len(self.stderr) < 200:
                     self.stderr.append(raw.decode("utf-8", "replace").rstrip()[:500])
         except (OSError, ValueError):
@@ -462,6 +517,8 @@ class _Proc:
 
     def next_line(self, cancel, deadline):
         while True:
+            if self.overflow:
+                raise RuntimeError("The command returned too much text. Try a shorter request.")
             if cancel is not None and cancel.is_set():
                 return "cancelled", None
             if time.monotonic() > deadline:
@@ -607,7 +664,7 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
             if what != "line":
                 stopped = None if what == "eof" else what
                 if what == "eof" and stop_reason is None:
-                    error = "The CLI ended before answering." + (f" {p.stderr[-1]}" if p.stderr else "")
+                    error = p.ended_message()
                 break
             try:
                 msg = json.loads(line)
@@ -773,7 +830,7 @@ def run_codex(argv: list, prompt: str, *, token: str, port: int, emit=_noop, can
             what, line = p.next_line(cancel, deadline)
             if what != "line":
                 if what == "eof":
-                    error = "Codex ended before answering." + (f" {message(p.stderr[-1])}" if p.stderr else "")
+                    error = p.ended_message()
                 else:
                     stopped = what
                 break
@@ -931,7 +988,7 @@ def run_claude(argv: list, prompt: str, *, token: str, port: int, emit=_noop, ca
                     error = "The CLI reported an error: " + str(msg.get("result") or msg.get("subtype") or "")[:300]
                 break
         if stopped is None and final is None and error is None:
-            error = "The CLI ended before answering." + (f" {p.stderr[-1]}" if p.stderr else "")
+            error = p.ended_message()
     except (OSError, ValueError) as e:
         error = error or f"The CLI could not be driven ({type(e).__name__})."
     finally:

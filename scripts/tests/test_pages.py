@@ -497,6 +497,7 @@ try:
 
     # ---- before the data service is up
     now["v5"] = False
+    page.size(1440, 700)                                    # a small window, so that the button is out of sight
     begin()
     check(page.js("!!document.getElementById('pages')"), "the choice is there while the service starts")
     page.click("[data-card=invest]")

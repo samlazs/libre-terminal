@@ -1,24 +1,14 @@
-"""Post-generation checks on model prose: every figure traced to the turn's tool payloads, links limited to data sources.
-
-verify_numbers(text, tool_results) finds the figures in a reply or brief (dates, years, filing names such as 10-K,
-8-K, Exhibit 99.1 or Item 2.02, list indices, small counts and digits inside tickers are not figures) and looks each one
-up among every number in the turn's tool answers and calc results as they were handed to the model (TurnContext.shown:
-rows kept only in a dataset store never count until data_read shows them), allowing for scale words (bn, mn, k, %, bp, x) and
-for the rounding of the printed decimals (or 0.5 % of the value). What cannot be traced is returned as unverified with
-its position, so the page can flag it inline.
-
-sanitize_links(text, turn_sources) strips raw HTML, images and frames and keeps only links to the data sources'
-own hosts or to a source URL a tool returned in this turn: an injected instruction cannot smuggle a watchlist or a
-question out through a link or an image URL.
-"""
+"""Check financial claims against the cells a turn showed. Offsets count UTF-16 code units."""
 
 from __future__ import annotations
 
 import bisect
+import math
 import re
+from decimal import Decimal
 from urllib.parse import urlsplit
 
-from composite.core.num import finite
+from . import citations, facts
 
 ALLOWED_HOSTS = frozenset({
     "sec.gov", "www.sec.gov", "fred.stlouisfed.org", "finance.yahoo.com", "www.nasdaq.com", "data.bis.org",
@@ -27,23 +17,6 @@ ALLOWED_HOSTS = frozenset({
     "data-explorer.oecd.org", "www.cftc.gov", "www.cboe.com", "banks.data.fdic.gov", "www.ffiec.gov", "www.multpl.com",
 })
 
-REL_TOL = 0.005                 # 0.5 % of the value
-MAX_SMALL_COUNT = 10            # unit-less whole numbers up to this are counts, not figures
-_MAX_DATA_NUMBERS = 200_000
-
-_SCALE = {
-    "": (1.0,), "%": (1.0, 0.01), "pct": (1.0, 0.01), "percent": (1.0, 0.01),
-    "bp": (1.0, 0.01, 0.0001), "bps": (1.0, 0.01, 0.0001),
-    "x": (1.0,), "×": (1.0,),
-    "k": (1e3, 1.0), "thousand": (1e3, 1.0),
-    "m": (1e6, 1e3, 1.0), "mn": (1e6, 1e3, 1.0), "mm": (1e6, 1e3, 1.0), "mln": (1e6, 1e3, 1.0), "million": (1e6, 1e3, 1.0),
-    "b": (1e9, 1e6, 1e3, 1.0), "bn": (1e9, 1e6, 1e3, 1.0), "bln": (1e9, 1e6, 1e3, 1.0), "billion": (1e9, 1e6, 1e3, 1.0),
-    "t": (1e12, 1e9, 1e6, 1.0), "tn": (1e12, 1e9, 1e6, 1.0), "trillion": (1e12, 1e9, 1e6, 1.0),
-}
-_UNIT = r"(?P<unit>%|\s?(?:percent|pct|bps|bp|billion|bln|bn|million|mln|mn|mm|thousand|trillion|tn|[xX×]|[bBmMkKtT])(?![A-Za-z0-9]))?"
-_NUM_RE = re.compile(
-    r"(?<![A-Za-z0-9_.^/@#&-])(?P<sign>[-+−])?(?P<cur>[$€£¥])?(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?![\d,]\d)"
-    + _UNIT)
 _DATE_RES = (
     re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?\b"),
     re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b"),
@@ -73,103 +46,6 @@ def _mask(text: str) -> str:
     return "".join(chars)
 
 
-def _parse(m) -> tuple:
-    """(value, decimals, unit) of one regex match."""
-    digits = m.group("int").replace(",", "")
-    dec = m.group("dec") or ""
-    v = float(digits + dec)
-    if m.group("sign") in ("-", "−"):
-        v = -v
-    unit = (m.group("unit") or "").strip()
-    unit = unit if unit in ("%", "×") else unit.lower()
-    return v, max(0, len(dec) - 1), unit
-
-
-def extract_numbers(text) -> list:
-    """The figures of a text: [{raw, start, end, value, decimals, unit}], dates, years, filings and counts left out."""
-    if not isinstance(text, str) or not text:
-        return []
-    masked = _mask(text)
-    out = []
-    for m in _NUM_RE.finditer(masked):
-        v, decimals, unit = _parse(m)
-        has_group = "," in m.group("int")
-        if not unit and not m.group("cur") and not decimals and not has_group:
-            whole = abs(v)
-            if whole <= MAX_SMALL_COUNT or 1900 <= whole <= 2099:
-                continue
-        out.append({"raw": text[m.start():m.end()].strip(), "start": m.start(), "end": m.end(), "value": v,
-                    "decimals": decimals, "unit": unit})
-    return out
-
-
-def _walk(obj, out: list, depth: int = 0) -> None:
-    if len(out) > _MAX_DATA_NUMBERS or depth > 40:
-        return
-    if isinstance(obj, bool) or obj is None:
-        return
-    if isinstance(obj, (int, float)):
-        f = finite(obj)
-        if f is not None:
-            out.append(abs(f))
-        return
-    if isinstance(obj, str):
-        if len(obj) > 20_000:
-            obj = obj[:20_000]
-        masked = obj
-        for rx in (_URL_RE, *_DATE_RES):
-            masked = rx.sub(lambda m: " " * (m.end() - m.start()), masked)
-        for m in _NUM_RE.finditer(masked):
-            v, _dec, unit = _parse(m)
-            out.append(abs(v))
-            for mult in _SCALE.get(unit, (1.0,))[:1]:
-                if mult != 1.0:
-                    out.append(abs(v) * mult)
-        return
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            if k in ("sources", "url", "document_url", "tool_call_id"):
-                continue
-            _walk(v, out, depth + 1)
-        return
-    if isinstance(obj, (list, tuple)):
-        for v in obj:
-            _walk(v, out, depth + 1)
-
-
-def data_numbers(tool_results) -> list:
-    """Every number in the turn's tool answers, as sorted absolute values."""
-    out: list = []
-    _walk(list(tool_results or []), out)
-    return sorted(set(out))
-
-
-def _found(pool: list, value: float, tol: float) -> bool:
-    i = bisect.bisect_left(pool, value - tol)
-    return i < len(pool) and pool[i] <= value + tol
-
-
-def _matches(item: dict, pool: list) -> bool:
-    v = abs(item["value"])
-    half_ulp = 0.5 * 10 ** (-item["decimals"])
-    for mult in _SCALE.get(item["unit"], (1.0,)):
-        c = v * mult
-        tol = max(REL_TOL * c, half_ulp * mult) * (1 + 1e-9)
-        if _found(pool, c, tol):
-            return True
-    return False
-
-
-def verify_numbers(text, tool_results) -> dict:
-    """{"verified": [...], "unverified": [{raw, start, end, value}], "checked": n} for the figures of `text`."""
-    pool = data_numbers(tool_results)
-    verified, unverified = [], []
-    for item in extract_numbers(text):
-        row = {k: item[k] for k in ("raw", "start", "end", "value")}
-        (verified if _matches(item, pool) else unverified).append(row)
-    return {"verified": verified, "unverified": unverified, "checked": len(verified) + len(unverified)}
-
-
 # ------------------------------------------------------------------ links
 _BLOCK_TAGS = re.compile(r"(?is)<(script|style|iframe|object|embed|svg|math|template|noscript)\b.*?(?:</\1\s*>|\Z)")
 _TAG = re.compile(r"(?s)<[!/?A-Za-z][^>]*>?")
@@ -194,15 +70,15 @@ def url_allowed(url: str, turn_sources=None, _urls: set | None = None) -> bool:
     if not isinstance(url, str) or not url or any(c.isspace() or ord(c) < 32 for c in url):
         return False
     urls = _urls if _urls is not None else _source_urls(turn_sources)
-    if url in urls:
-        return True
     try:
         parts = urlsplit(url)
+        if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443):
+            return False
     except ValueError:
         return False
-    if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443):
-        return False
-    return (parts.hostname or "").lower() in ALLOWED_HOSTS
+    if parts.hostname in ("sec.gov", "www.sec.gov") and parts.path.lower().startswith("/archives/"):
+        return url in urls
+    return url in urls or (parts.hostname or "").lower() in ALLOWED_HOSTS
 
 
 def sanitize_links(text, turn_sources=None) -> dict:
@@ -249,3 +125,166 @@ def sanitize_links(text, turn_sources=None) -> dict:
     out.append(s[last:])
     return {"text": "".join(out), "allowed_urls": allowed, "blocked_urls": blocked}
 
+
+_SCALE = dict.fromkeys("k thousand".split(), 10**3)
+_SCALE.update(dict.fromkeys("m mn mm mln million".split(), 10**6))
+_SCALE.update(dict.fromkeys("b bn bln billion".split(), 10**9))
+_SCALE.update(dict.fromkeys("t tn trillion".split(), 10**12))
+_MONEY = r"[$€£¥₹]|(?:USD|EUR|GBP|GBp|JPY|INR|BRL|IDR|CAD|AUD|CNY|TWD|CHF|KRW|HKD|MXN|ZAR)(?=\s|\d)"
+_NUM_RE = re.compile(
+    rf"(?<![\w.^/@#&-])(?P<sign>[-+−])?(?:US(?=\$))?(?P<cur>{_MONEY})?(?(cur)[ \t]*)(?P<inner>[-+−])?"
+    r"(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?![\d,]\d)"
+    r"(?P<unit>%|[ \t]?(?i:percent|pct|bps?|billion|bln|bn|million|mln|mn|mm|thousand|trillion|tn|[x×bmkt])(?!\w))?"
+    r"(?P<suffix>[ \t]+(?:GBp|GBP|EUR|USD|JPY|INR|IDR|BRL|shares|points|barrels|vessels|cuts|banks)\b)?")
+_LABELS = re.compile(r"(?i)\b(?:(?<!\.)\d+(?:st|nd|rd|th|[yds])|(?:Form|H\.R\.)\s*\d+|(?:public law|pub\. l\.)\s*\d+-\d+"
+                     r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d{4}|2s10s|13F(-HR)?)\b")
+_GOOD = ("Matched to source", "Calculated")
+
+
+def extract_numbers(text):
+    if not isinstance(text, str):
+        return []
+    masked = _LABELS.sub(lambda m: " " * len(m[0]), _mask(text))
+    out = []
+    for m in _NUM_RE.finditer(masked):
+        token = m["int"].replace(",", "") + (m["dec"] or "")
+        v = float(token)
+        unit = (m["unit"] or "").strip().lower()
+        cur = m["cur"] or ""
+        suffix = (m["suffix"] or "").strip()
+        if not (cur or suffix or unit or m["dec"] or "," in m["int"]) and (v <= 10 or 1900 <= v <= 2099):
+            continue
+        if not unit and not cur and not suffix and masked[m.end():m.end()+1].isalpha():
+            continue
+        kind = facts.CURRENCIES.get(cur, cur) or suffix
+        if unit in ("%", "percent", "pct", "bp", "bps", "x", "×"):
+            kind = "%" if unit in ("%", "percent", "pct") else "bp" if unit.startswith("bp") else "x"
+        invalid = bool((suffix and (cur or kind != suffix)) or (cur and kind != facts.CURRENCIES.get(cur, cur))
+                       or (m["sign"] and m["inner"]) or len(token) > 28)
+        sign = m["sign"] or m["inner"]
+        out.append(dict(raw=text[m.start():m.end()], start=m.start(), end=m.end(),
+                        value=(-v if sign in ("-", "−") else v) if math.isfinite(v) else None,
+                        unit=kind, scale=_SCALE.get(unit, 1), token=token, sign=sign, invalid=invalid))
+    return out
+
+
+def _rounds(n, item):
+    # Half a printed unit. On ties round away from zero. Never round a nonzero result to a claim of zero.
+    printed = Decimal(item["token"])
+    value = abs(Decimal(str(n)))
+    if not printed:
+        return not value
+    half = Decimal("0.5").scaleb(printed.as_tuple().exponent)
+    return printed - half <= value < printed + half
+
+
+def _compare(item, cell):
+    value = Decimal(str(cell["value"])) * Decimal(str(cell["scale"])) / item["scale"]
+    kind = cell["unit"].split("/")[0]
+    unit = item["unit"]
+    if unit == "GBp":
+        value *= 100
+        unit = "GBP"
+    if not _rounds(value, item):
+        if cell.get("issue") == "typed" and unit == "%" and _rounds(value * 100, item):
+            return "typed"
+        if kind == unit and any(_rounds(value.scaleb(n), item) for n in (-12, -9, -6, -3, -2, 2, 3, 6, 9, 12)):
+            return "scale"
+        return None
+    if cell.get("issue"):
+        return cell["issue"]
+    if value and (value < 0) != item["negative"]:
+        return "sign"
+    if kind and kind != unit and not (not unit and kind in ("index", "count", "ratio", "number", "fx")):
+        if not unit:
+            return "identity"
+        if {kind, unit} == {"%", "bp"}:
+            return "scale"
+        return "currency" if kind.isupper() and unit.isupper() else "unit"
+    return ""
+
+
+def _check(item, addressed, index):
+    if not item["ref"]:
+        # Legacy token-coverage diagnostics only. These cannot take part in
+        # verification, and are omitted from saved and displayed answers.
+        from itertools import islice
+        examples = [c for c in islice(_nearby(index, item), 4) if _compare(item, c) is not None]
+        return "Unclear", ["uncited"], None, examples
+    cell = addressed.get(item["ref"])
+    if not cell:
+        return "Not found", ["absent"], None, []
+    why = cell.get("issue") or citations.identity(item, cell)
+    if not why:
+        why = _compare(item, cell)
+        if why is None:
+            why = "amount"
+    if why in ("scope", "metric", "unit", "currency", "scale", "sign", "amount"):
+        return "Conflict", [why], cell, []
+    if why:
+        return "Unclear", [why], None, [cell]
+    return ("Calculated" if "expression" in cell else "Matched to source"), [], cell, []
+
+
+def _nearby(index, item):
+    if len(item["token"]) > 28:
+        return
+    n = Decimal(item["token"]) * item["scale"]
+    half = Decimal("0.5").scaleb(Decimal(item["token"]).as_tuple().exponent) * item["scale"]
+    for power in ((0, -2, 2, -3, 3, -6, 6, -9, 9, -12, 12) if n else (0,)):
+        start = bisect.bisect_left(index, ((n-half).scaleb(power),))
+        end = bisect.bisect_left(index, ((n+half).scaleb(power),))
+        for _, _, cell in index[start:end]:
+            yield cell
+
+
+def _excerpts(data):
+    """A mention in prose is evidence of the text only. It cannot establish the meaning."""
+    parts = [("content", data.get("content")), ("document", (data.get("document") or {}).get("text"))]
+    parts.extend((f"speech:{i}", r["speech"]) for i, r in enumerate(data.get("results") or []) if isinstance(r, dict) and r.get("speech"))
+    for key, prose in parts:
+        for item in extract_numbers(prose):
+            if item["value"] is not None:
+                yield dict(id=f"{data.get('tool_call_id')}:{key}:{item['start']}", field=key,
+                           value=item["value"], unit=item["unit"], scale=item["scale"], raw=item["raw"],
+                           offset=item["start"], issue="excerpt")
+
+
+def verify_numbers(text, tool_results, *, diagnostic=True):
+    """Five states for new consumers. Old clients get only positive rows in the legacy positive list."""
+    text = text if isinstance(text, str) else ""
+    text, refs = citations.unpack(text)
+    ledger, cells, addressed = facts.Ledger(), {}, {}
+    for i, data in enumerate(tool_results or []):
+        if not isinstance(data, dict) or data.get("error"):
+            continue
+        if not isinstance(data, facts.Shown):
+            data = ledger.capture({"tool_call_id": f"t{i+1}", **data})
+        for cell in [*data.cells, *_excerpts(data)]:
+            cells[cell["id"]] = cell
+            if ref := cell.get("citation"):
+                addressed[ref] = cell if ref not in addressed else None
+    index = [] if not diagnostic else sorted((abs(Decimal(str(c["value"]))) * Decimal(str(c["scale"])), k, c) for k, c in cells.items()
+                   if diagnostic != "excerpt" or c.get("issue") == "excerpt")
+    items = extract_numbers(text)
+    citations.bind(text, items, refs, addressed)
+    figures, passed, flagged = [], [], []
+    extra = last = 0
+    for item in items:
+        state, why, fact, candidates = _check(item, addressed, index)
+        row = {k: item[k] for k in ("raw", "start", "end", "value")}
+        extra += sum(ord(c) > 65535 for c in text[last:row["start"]])
+        last = row["end"]
+        row.update(start=row["start"]+extra, end=row["end"]+extra, state=state, why=why, fact=fact)
+        if candidates and (diagnostic or item["ref"]):
+            row["candidates"] = candidates
+        figures.append(row)
+        (passed if state in _GOOD else flagged).append({k: row[k] for k in ("raw", "start", "end", "value")})
+    return {"text": text, "figures": figures, "verified": passed, "unverified": flagged, "checked": len(figures)}
+
+
+
+def data_numbers(payloads):
+    """Tokenization diagnostic used by page clipping tests. Never used to judge a claim."""
+    return [n["value"] * n["scale"] for p in payloads for text in p.values()
+            for n in extract_numbers(text) if n["value"] is not None]

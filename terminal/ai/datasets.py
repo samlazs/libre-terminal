@@ -61,7 +61,7 @@ class Dataset:
     """One stored table: id, label, columns [{name, type, unit, convention?}], rows, key, order, meta, origin."""
 
     __slots__ = ("id", "label", "columns", "rows", "key", "xcol", "order", "meta", "notes", "origin", "truncated_store",
-                 "size")
+                 "size", "lineage")
 
     def names(self) -> list:
         return [c["name"] for c in self.columns]
@@ -171,6 +171,7 @@ def build(ds_id: str, rows: list, payload: dict, origin: dict) -> Dataset:
     if truncated:
         notes.append("Stored the newest rows only (store cap): older rows were not kept.")
     ds = Dataset()
+    ds.lineage = {}
     ds.id, ds.rows, ds.columns, ds.key, ds.order, ds.size = ds_id, rows, columns, key, order, size
     ds.xcol = key or next((c["name"] for c in columns if c["type"] == "str"), None)
     ds.meta = {k: payload[k] for k in M.META_KEYS if k in payload}
@@ -205,12 +206,19 @@ class DatasetStore:
         self.max_bytes = max_bytes
         self.prefix = prefix
         self.parents = list(parents or [])
+        self.audience = None
         self.retired = retired if retired is not None else {}
         self._sets: OrderedDict = OrderedDict()
         self._expired: dict = {}
         self._bytes = 0
         self._n = 0
         self._lock = threading.Lock()
+
+    def restrict(self, audience, *, earlier=True):
+        self.audience = audience
+        self.parents = [p for p in self.parents if earlier and p.audience == audience]
+        # Expired-handle errors contain the original tool arguments.
+        self.retired = {}
 
     def next_id(self) -> str:
         with self._lock:
@@ -299,19 +307,23 @@ class Conversation:
             store._n = self.dseq
             return store, self.seq
 
-    def end(self, store: DatasetStore, calls: int) -> None:
+    def end(self, store: DatasetStore, calls: int, *, keep=True) -> None:
         with self._lock:
             self.seq += max(0, int(calls))
             self.dseq = max(self.dseq, store._n)
             store.parents = []
+            if not keep:
+                return
             self.stores.append(store)
             while len(self.stores) > HISTORY_TURNS - 1:
                 gone = self.stores.pop(0)
-                self.retired.update(gone.origins())
+                if gone.audience is None:
+                    self.retired.update(gone.origins())
             while len(self.retired) > RETIRED_MAX:
                 self.retired.popitem(last=False)
             for s in self.stores:
-                s.retired = self.retired
+                if s.audience is None:
+                    s.retired = self.retired
 
 
 _CONVERSATIONS: OrderedDict = OrderedDict()
@@ -861,6 +873,7 @@ def read(store: DatasetStore, args: dict, new_id: str, soft: bool = False) -> tu
     if order not in ("asc", "desc"):
         raise ValueError("order must be asc or desc.")
     sel = rows[::-1] if order == "desc" else list(rows)
+    originals = sel
     if want:
         sel = [{k: r[k] for k in cols if k in r} for r in sel]
     offset = int(args.get("offset") or 0)
@@ -883,6 +896,9 @@ def read(store: DatasetStore, args: dict, new_id: str, soft: bool = False) -> tu
     ans = _fit_rows(base, sel, offset, page_limit(args.get("limit"), soft), len(sel))
     recorded = dict(base, results=sel, total_rows=len(sel))
     derived = build(new_id, sel, dict(meta), {"tool": "data_read", "args": args})
+    if not rs_label:
+        refs = {id(r): ds.lineage.get(id(r), (ds.id, i)) for i, r in enumerate(ds.rows)}
+        derived.lineage = {id(r): refs[id(original)] for r, original in zip(sel, originals)}
     derived.label = label
     return M.tidy(ans), recorded, derived
 

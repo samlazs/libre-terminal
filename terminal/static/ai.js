@@ -79,7 +79,7 @@
   function flag(str, uv) {
     var s = document.createElement("span");
     s.className = "ai-unverified";
-    s.title = "Not traced to any tool answer in this turn";
+    s.title = "Flag from an earlier check. No source row saved.";
     s.appendChild(txt(str, uv));
     return s;
   }
@@ -99,14 +99,15 @@
     var cuts = [];
     uv.ranges.forEach(function (r) {
       var a = Math.max(r[0], abs), b = Math.min(r[1], abs + str.length);
-      if (b > a) cuts.push([a - abs, b - abs]);
+      if (b > a) cuts.push([a - abs, b - abs, r[2]]);
     });
     cuts.sort(function (x, y) { return x[0] - y[0]; });
     var pos = 0;
     cuts.forEach(function (c) {
       if (c[0] < pos) return;
       emitRaw(parent, str.slice(pos, c[0]), uv);
-      parent.appendChild(flag(str.slice(c[0], c[1]), uv));
+      var part = str.slice(c[0], c[1]);
+      parent.appendChild(uv.mark ? uv.mark(c[2], part) : flag(part, uv));
       pos = c[1];
     });
     emitRaw(parent, str.slice(pos), uv);
@@ -151,6 +152,11 @@
           if (!img && m[9]) node.title = "Link not shown: not on the source allowlist";
           emitText(node, label, off, uv);
         }
+      }
+      if (node && node.tagName === "A" && node.querySelector(".ai-figure")) {
+        while (node.firstChild) parent.appendChild(node.firstChild);
+        node.textContent = " ↗";
+        node.setAttribute("aria-label", "Open source");
       }
       if (node) parent.appendChild(node);
       last = end;
@@ -257,9 +263,11 @@
    */
   function renderMarkdownSafe(text, verification, allowedUrls) {
     text = String(text == null ? "" : text);
-    var uv = unverifiedOf(text, verification);
+    var proof = verification && Array.isArray(verification.figures) && T.aiEvidence(text, verification.figures, safeUrl, copyToClipboard);
+    var uv = proof || unverifiedOf(text, verification);
     var root = document.createElement("div");
     root.className = "ai-md";
+    root.evidence = proof;
     var lines = text.split("\n"), offs = [], o = 0;
     lines.forEach(function (l) { offs.push(o); o += l.length + 1; });
     function lineAt(k) { return lines[k].replace(/\r$/, ""); }
@@ -348,8 +356,8 @@
       inline(para, line, at, uv, allowedUrls);
     }
     if (uv.count > 0) {
-      root.insertBefore(el("div", { class: "ai-verify-note", title: "These numbers were not found in any tool answer of this turn: check them before relying on them" },
-        uv.count + " unverified figure" + (uv.count === 1 ? "" : "s") + " flagged — not traced to tool data"), root.firstChild);
+      root.insertBefore(el("div", { class: "ai-verify-note", title: "Old flags are based on text alone" },
+        uv.count + " old figure flag" + (uv.count === 1 ? "" : "s") + " · No row evidence saved."), root.firstChild);
     }
     return root;
   }
@@ -555,7 +563,7 @@
           var bot = m.role === "assistant";
           return { role: m.role, text: String(m.text), context_label: m.context_label ? String(m.context_label) : "",
             tools: bot ? traceChips(m.tools) : [],
-            final: bot ? { text: String(m.text), verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
+            final: bot ? { text: String(m.text), stopped: m.stopped || m.outcome === "stopped", denied_count: m.denied_count, verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
               sources: Array.isArray(m.sources) ? m.sources : [] } : null,
             notices: bot && Array.isArray(m.notices) ? m.notices.map(String) : [] };
         });
@@ -646,6 +654,7 @@
   function deleteDesk(key) {
     if (!key || isBusy(key)) return Promise.resolve(false);
     function drop() {
+      reviews.delete(key);
       delete A.chats[key]; delete A.wsCache[key]; delete A.unread[key]; delete A.drafts[key]; delete A.unsent[key];
       A.list = A.list.filter(function (w) { return w.id !== key; });
       var si = A.settled.indexOf(key);
@@ -856,6 +865,7 @@
   }
   /** A saved assistant message's verification ({checked, verified_n, unverified: [raw, ...]}) in the live shape. */
   function savedVerification(m) {
+    if (Array.isArray(m.evidence)) return { figures: m.evidence };
     var v = m.verification && typeof m.verification === "object" ? m.verification : null;
     var list = v && Array.isArray(v.unverified) ? v.unverified : Array.isArray(m.unverified) ? m.unverified : [];
     if (!v && !list.length) return null;
@@ -874,32 +884,177 @@
   }
 
   // ---------- turns: one per desk, several desks at once, a client queue past the server's limit ----------
-  /**
-   * Send a prompt on a desk (the one in view unless key is given). Each desk runs its own turn; once maxActive() turns
-   * are running the prompt waits in A.queue and starts when a slot frees. Returns true when the prompt was accepted.
-   */
-  function send(text, withCtx, keyArg) {
+  // Keep consent in this window only. A fresh server preview is required even when
+  // the last choice is reusable. Only already seen history (possibly clipped) can pass.
+  var reviews = new Map(), lastScope = null, reviewing = false;
+  function knownHistory(history, prior) {
+    if (!history.length) return true;
+    if (!prior || history.length > prior.length) return false;
+    var offset = prior.length - history.length;
+    return history.every(function (m, i) {
+      var seen = prior[offset + i];
+      return m.role === seen.role && (m.content === seen.content ||
+        (m.content.endsWith("…") && seen.content.startsWith(m.content.slice(0, -1))));
+    });
+  }
+  function onComputer(dest) {
+    if (!dest.provider.startsWith("local:")) return false;
+    try { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(dest.endpoint).hostname); }
+    catch (e) { return false; }
+  }
+  function joinedTarget(dest) {
+    var id = dest.provider.split(":")[1];
+    var names = { ollama: "Ollama", lmstudio: "LM Studio", openai: "OpenAI", anthropic: "Anthropic",
+      openrouter: "OpenRouter", gemini: "Gemini", claude: "Claude", codex: "Codex", custom: "Custom server",
+      groq: "Groq", deepseek: "DeepSeek", agy: "Antigravity", opencode: "OpenCode" };
+    var name = names[id] || id;
+    if (onComputer(dest)) return name + " on this computer";
+    var to = { claude: "Anthropic", codex: "OpenAI", gemini: "Google" }[id];
+    return to ? name + ", sent to " + to : [name, dest.model].filter(Boolean).join(" · ");
+  }
+  function cardKey(c) { return JSON.stringify([c.title, c.widgetId, c.view, c.params]); }
+  function selected(obj, excluded) {
+    return obj && Object.assign({}, obj, { cards: obj.cards.filter(function (c) { return !excluded.has(cardKey(c)); }) });
+  }
+  function reviewBox(text, ctx, omit, current, preview, accept, dismiss, excluded) {
+    var modal, seq = 0, body = el("div", { class: "ai-proof-body" });
+    var screen = el("input", { type: "checkbox", class: "ai-share-screen" });
+    var history = el("input", { type: "checkbox", class: "ai-share-history" });
+    var held = el("input", { type: "checkbox", class: "ai-share-held" });
+    var submit = el("button", { type: "button", class: "btn primary" }, text ? "Send question" : "Use choices");
+    var details = el("div", { "aria-live": "polite" }), heading = el("div"), choices = el("div", { class: "ai-share-cards" });
+    var original = current.screen, cards = original && original.cards || [];
+    screen.checked = !!original;
+    history.checked = !omit;
+    function close() { modal.close(); }
+    cards.forEach(function (card) {
+      var box = el("input", { type: "checkbox" }), id = cardKey(card);
+      box.checked = !excluded.has(id);
+      box.onchange = function () { if (box.checked) excluded.delete(id); else excluded.add(id); refresh(); };
+      var label = card.title || (card.view || card.widgetId).replace(/_/g, " ");
+      var params = card.params || {};
+      choices.appendChild(el("label", null, [box, [label, params.symbol || params.ticker].filter(Boolean).join(" · ")]));
+    });
+    function fold(label, value) {
+      return el("details", null, [el("summary", null, label), el("div", { class: "ai-share-text" }, value)]);
+    }
+    function fill(j) {
+      current = j;
+      heading.replaceChildren(el("b", null, joinedTarget(j.destination)),
+        el("p", null, "This AI receives your question and the selections below. It can also request data from the terminal."));
+      if (text) heading.appendChild(el("div", { class: "ai-share-text" }, text));
+      details.replaceChildren();
+      if (history.checked) {
+        var past = el("details", null, el("summary", null, "Earlier messages (" + j.history.length + ")"));
+        j.history.forEach(function (m) {
+          past.appendChild(el("div", { class: "ai-share-text" }, [el("b", null, m.role === "user" ? "You" : "AI"), "\n" + m.content]));
+        });
+        details.appendChild(past);
+      }
+      if (j.evidence) details.appendChild(fold("Exact screen details", j.evidence));
+      details.appendChild(fold("Desk ID and layout", j.desk));
+      details.appendChild(fold("Connection details", [j.destination.model, j.destination.endpoint || j.destination.provider].filter(Boolean).join("\n")));
+      submit.disabled = false;
+    }
+    function refresh() {
+      var token = ++seq;
+      choices.hidden = !screen.checked;
+      held.disabled = !history.checked;
+      if (!history.checked) held.checked = false;
+      submit.disabled = true; // lt-allow: the previous preview no longer describes the selected fields
+      details.textContent = "Updating preview…";
+      preview(screen.checked ? selected(original, excluded) : null, !history.checked, held.checked).then(function (j) {
+        if (token === seq) fill(j);
+      }, function (e) {
+        if (token === seq) details.textContent = errText(e) + " Close and review again.";
+      });
+    }
+    screen.onchange = history.onchange = held.onchange = refresh;
+    var location = original && [original.dashboard, original.tab].filter(Boolean).join(" › ");
+    body.append(heading, el("div", { class: "ai-share-options" }, [
+      original ? el("label", null, [screen, [location || "Screen", cards.length + (cards.length === 1 ? " card" : " cards")].join(" · ")]) : null
+    ]), choices, el("div", { class: "ai-share-options" }, [
+      el("label", null, [history, " Earlier messages and tables"]),
+      current.held ? el("label", null, [held, " Include messages from older chats or other connections"]) : null
+    ]), details);
+    var box = el("div", { class: "modal ai-share" }, [
+      T.modalTitle("Review sharing", close), body, el("div", { class: "modal-acts" }, [
+        el("button", { type: "button", class: "btn", onclick: close }, "Back"), submit])
+    ]);
+    submit.onclick = function () {
+      close();
+      accept(current, screen.checked, !history.checked, held.checked);
+    };
+    fill(current);
+    modal = T.modal(box, dismiss, "Review sharing");
+    if (excluded.size) refresh();
+  }
+  function send(text, withCtx, keyArg, force, onSent, stillCurrent) {
     text = String(text || "").trim();
-    if (!text) return false;
+    if ((!text && !force) || reviewing) return;
     var key = keyArg || ensureKey();
-    if (A.turns[key]) return false;
+    if (A.turns[key]) return;
     if (A.status && !isConnected()) {
       T.toast("Allow an AI provider in Settings → AI Connection first");
       openSettings("ai");
-      return false;
+      return;
     }
+    function context() { return withCtx !== false ? buildContext() : { obj: null, label: "" }; }
+    var ctx = context(), snapshot = JSON.stringify(ctx.obj), prior = reviews.get(key), omit = !!(prior && prior.omit);
+    var excluded = new Set(prior && prior.excluded);
+    function preview(obj, skip, held) {
+      return postJSON("/api/ai/context-preview", { workspace_id: isDraftKey(key) ? null : key,
+        context: obj, omit_history: skip, include_held: !!held }).then(function (j) {
+        if (!j.preview_id || !j.destination || !j.destination.provider || !Array.isArray(j.history)) throw new Error("Sharing preview unavailable.");
+        return j;
+      });
+    }
+    function scope(j) {
+      // Switching symbol on an already reviewed card keeps the same sharing choice.
+      return JSON.stringify([j.destination, j.screen], function (k, v) {
+        return (k === "symbol" || k === "ticker") && typeof v === "string" && /^[A-Z0-9.^=-]{1,16}$/.test(v) ? "<symbol>" : v;
+      });
+    }
+    function valid() {
+      return key === activeKey() && !A.turns[key] && (!stillCurrent || stillCurrent()) && JSON.stringify(context().obj) === snapshot;
+    }
+    function accept(j, include, skip, held) {
+      reviewing = false;
+      if (!valid()) { T.toast("Selection changed. Review sharing again.", true); return; }
+      if (ctx.obj && !include) {
+        A.ctxMode = "none"; A.ctxCards = []; syncCardClasses();
+        if (A.drawer) A.drawer.paintCtx();
+      }
+      lastScope = scope(j);
+      var review = { scope: lastScope, history: j.history, omit: skip, held: !!held, excluded: Array.from(excluded) };
+      reviews.set(key, review);
+      if (!text) { paintChats(); return; }
+      if (onSent) onSent();
+      var label = excluded.size && j.screen ? j.screen.cards.length + " selected cards" : ctx.label;
+      enqueue(key, text, { obj: j.screen, label: j.screen ? label : "" }, j.preview_id, review);
+    }
+    reviewing = true;
+    preview(ctx.obj, omit).then(async function (full) {
+      var j = !force && excluded.size ? await preview(selected(full.screen, excluded), omit) : full;
+      if (!valid()) { reviewing = false; T.toast("Selection changed. Review sharing again.", true); return; }
+      if (!force && (onComputer(j.destination) || (scope(j) === lastScope &&
+          knownHistory(j.history, prior && prior.scope === lastScope && prior.history)))) {
+        accept(j, !!ctx.obj, omit);
+      } else reviewBox(text, ctx, omit, full, preview, accept, function () { reviewing = false; }, excluded);
+    }).catch(function (e) { reviewing = false; T.toast(errText(e) + " Review sharing and try again.", true); });
+  }
+  function enqueue(key, text, ctx, previewId, review) {
     if (isSettled(key)) { A.settled.splice(A.settled.indexOf(key), 1); saveSettled(); }
     if (isDraftKey(key)) A.drafts[key] = true;
-    var ctx = withCtx !== false ? buildContext() : { obj: null, label: "" };
     var msgs = msgsFor(key);
     if (!A.chats[key]) A.chats[key] = msgs;                 // an unloaded workspace: cache now that a message is added
     msgs.push({ role: "user", text: text, context_label: ctx.label || "", tools: [] });
     var msg = { role: "assistant", text: "", tools: [], live: true };
     msgs.push(msg);
-    var body = { message: text };
+    var body = { message: text, preview_id: previewId, omit_history: review.omit, include_held: review.held };
     if (!isDraftKey(key)) body.workspace_id = key;
     if (ctx.obj) body.context = ctx.obj;
-    var entry = { id: null, ctl: null, key: key, wsId: isDraftKey(key) ? null : key, msg: msg, body: body, started: false, done: false };
+    var entry = { id: null, ctl: null, key: key, review: review, wsId: isDraftKey(key) ? null : key, msg: msg, body: body, started: false, done: false };
     A.turns[key] = entry;
     delete A.unread[key];
     if (activeTurnCount() >= maxActive()) { msg.queued = true; A.queue.push(key); }
@@ -929,6 +1084,7 @@
     if (A.turns[old] === entry) delete A.turns[old];
     A.turns[wsId] = entry;
     entry.key = wsId; entry.wsId = wsId;
+    reviews.delete(old); reviews.set(wsId, entry.review);
     delete A.drafts[old];
     if (A.unsent[old]) { A.unsent[wsId] = A.unsent[old]; delete A.unsent[old]; }
     var qi = A.queue.indexOf(old);
@@ -989,6 +1145,9 @@
         paintLastKey(entry.key);
       } else if (name === "final") {
         msg.final = d; msg.text = String(d.text || msg.text);
+        if (!d.stopped && msg.text && !entry.review.omit) {
+          entry.review.history.push({ role: "user", content: entry.body.message }, { role: "assistant", content: msg.text });
+        }
         mergeTrace(msg, d.tools);
         finalizeToolChips(msg);
         if (d.workspace) upsertWs(d.workspace, { unread: true });
@@ -1055,12 +1214,11 @@
     return box.childNodes.length ? box : null;
   }
   function verifyPill(v) {
-    if (!v) return null;
+    if (!v) return el("span", { class: "muted small" }, "No figure evidence saved.");
     var n = Array.isArray(v.unverified) ? v.unverified.length : 0;
     var ok = typeof v.verified_n === "number" ? v.verified_n : Array.isArray(v.verified) ? v.verified.length : 0, checked = +v.checked || 0;
-    if (n) return el("span", { class: "ai-pill warn", title: "Figures not found in any tool answer of the turn" + (checked ? " (" + ok + " of " + checked + " traced)" : "") }, n + " unverified");
-    return el("span", { class: "ai-pill ok", title: (checked || ok) + " figures checked against tool answers" },
-      ok ? ok + " figure" + (ok === 1 ? "" : "s") + " traced" : checked ? "Figures traced" : "No figures");
+    return el("span", { class: "ai-pill" + (n ? " warn" : ""), title: "Old check recorded " + ok + " of " + checked + " figures" },
+      "No figure evidence saved." + (n ? " Old flags: " + n : ""));
   }
   var STARTER_PROMPTS = [
     "Summarize today's markets & yields",
@@ -1140,33 +1298,42 @@
       box.appendChild(liveStatus(m));
       if (tools.length) box.appendChild(toolChips(m));
     } else if (tools.length) box.appendChild(toolTrace(m));
-    (m.notices || []).forEach(function (t) { box.appendChild(el("div", { class: "ai-model-note", role: "status" }, t)); });
+    var notices = new Set((m.notices || []).concat(m.final && m.final.notices || []));
+    var denied = m.final && (m.final.denied_count || (m.final.denied || []).length);
+    if (denied) notices.add(denied + " tool call" + (denied === 1 ? " was" : "s were") + " refused. Ask about the data already shown.");
+    if (m.final && m.final.stopped) notices.add(m.final.stopped === "refusal" ? "The AI refused this request. Try rephrasing it."
+      : "The answer stopped early. Ask a narrower question.");
+    notices.forEach(function (t) {
+      if (/shortened/i.test(t)) t += " Repeat any essential details in your next question.";
+      box.appendChild(el("div", { class: "ai-model-note", role: "status" }, t));
+    });
     if (m.final) {
       var answerText = m.final.text != null ? m.final.text : m.text;
       copyText = String(answerText || "");
-      box.appendChild(renderMarkdownSafe(answerText, m.final.verification, m.final.allowed_urls));
-      foot = el("div", { class: "ai-msg-foot" }, [verifyPill(m.final.verification)]);
+      var answer = renderMarkdownSafe(answerText, m.final.verification, m.final.allowed_urls);
+      box.appendChild(answer);
+      foot = el("div", { class: "ai-msg-foot" }, [answer.evidence ? answer.evidence.summary : verifyPill(m.final.verification)]);
       var src = sourcePills(m.final.sources);
       if (src) foot.appendChild(src);
       if (m.final.links_removed) foot.appendChild(el("span", { class: "muted small" }, m.final.links_removed + " link" + (m.final.links_removed === 1 ? "" : "s") + " removed"));
-      if (Array.isArray(m.final.denied) && m.final.denied.length) foot.appendChild(el("span", { class: "muted small" }, m.final.denied.length + " tool call" + (m.final.denied.length === 1 ? "" : "s") + " refused"));
-      if (m.final.stopped) foot.appendChild(el("span", { class: "muted small" }, "stopped: " + String(m.final.stopped)));
       box.appendChild(foot);
     } else if (m.text) {
-      copyText = String(m.text);
-      var md = renderMarkdownSafe(m.text, null, null);                   // live: formatted as it streams, verified at the end
+      copyText = String(m.text).replace(/\[t\d+:[1-9]\d{0,6}:[A-Za-z_][\w.]{0,95}\]/g, "");
+      var md = renderMarkdownSafe(copyText, null, null);                   // live: formatted as it streams, verified at the end
       if (running) md.classList.add("streaming");
       box.appendChild(md);
     } else if (m.queued) {
       box.appendChild(el("div", { class: "ai-msg-text muted ai-queued" }, "Queued: starts when a running desk finishes"));
     }
-    if (m.error) box.appendChild(el("div", { class: "ai-error" }, m.error));
-    if (m.cancelled && !m.final) box.appendChild(el("div", { class: "muted small" }, "Cancelled"));
+    if (m.error) box.appendChild(el("div", { class: "ai-error", role: "alert" }, m.error +
+      (/too long|longer than|ran out of space/i.test(m.error) ? " Shorten your question and send again." :
+        /refused/i.test(m.error) ? " Ask about the data already shown." : "")));
+    if (m.cancelled && !m.final) box.appendChild(el("div", { class: "muted small", role: "status" }, "Cancelled. Retry to ask again."));
     if (!m.live) {
       var acts = [];
       if (copyText) {
         var copyBtn = el("button", { class: "ai-act-btn ai-copy-btn", type: "button", title: "Copy answer" }, "Copy");
-        copyBtn.addEventListener("click", function () { copyToClipboard(copyText, copyBtn, "Answer"); });
+        copyBtn.addEventListener("click", function () { copyToClipboard(answer && answer.evidence ? answer.evidence.cited() : copyText, copyBtn, "Answer"); });
         acts.push(copyBtn);
       }
       if ((m.error || m.cancelled) && hooks && hooks.onRetry) {
@@ -1199,7 +1366,13 @@
       input.style.height = Math.max(56, Math.min(180, input.scrollHeight + 2)) + "px";
     }
     function keep() { var k = activeKey(); if (k && input.value) A.unsent[k] = input.value; else if (k) delete A.unsent[k]; }
-    function doSend() { if (send(input.value, withCtx)) { input.value = ""; input.style.height = ""; keep(); } }
+    function doSend(force) {
+      var original = input.value;
+      send(original, withCtx, null, force === true, function () {
+        if (input.value === original) { input.value = ""; input.style.height = ""; keep(); }
+      }, function () { return input.isConnected && input.value === original; });
+    }
+    var shareBtn = el("button", { type: "button", class: "btn ai-review", onclick: function () { doSend(true); } }, "Review sharing");
     var hooks = {
       onRetry: function (m) {
         var msgs = msgsFor(activeKey()), i = msgs.indexOf(m);
@@ -1215,7 +1388,7 @@
     var connBanner = el("div", { class: "ai-conn-banner hidden" });
     var node = el("div", { class: "ai-chat" + (opts && opts.rail ? " rail" : "") }, [connBanner, el("div", { class: "ai-log-wrap" }, [log, jump]),
       el("div", { class: "ai-compose" }, [opts && opts.aboveInput ? opts.aboveInput : null, input,
-        el("div", { class: "ai-compose-bar" }, [opts && opts.extra ? opts.extra : null, el("span", { class: "spacer" }), cancelBtn, sendBtn])])]);
+        el("div", { class: "ai-compose-bar" }, [opts && opts.extra ? opts.extra : null, shareBtn, el("span", { class: "spacer" }), cancelBtn, sendBtn])])]);
     function paintConn() {
       connBanner.textContent = "";
       if (A.status && !isConnected()) {
@@ -1228,6 +1401,9 @@
     }
     function paintButtons() {
       var t = A.turn, busy = !!t;
+      shareBtn.disabled = busy;
+      var review = reviews.get(activeKey());
+      shareBtn.textContent = review && review.omit ? "Sharing · history off" : "Review sharing";
       sendBtn.disabled = busy; cancelBtn.disabled = !busy;
       cancelBtn.classList.toggle("hidden", !busy);
       sendBtn.textContent = t && !t.started ? "Queued" : "Send";
@@ -1365,22 +1541,6 @@
         });
       } else if (A.ctxMode === "none" && !A.picking) {
         chips.appendChild(el("span", { class: "muted small" }, "No screen context"));
-      }
-      if (A.ctxMode !== "none") {
-        chips.appendChild(el("button", { type: "button", class: "ai-ctx-pill", title: "See exactly which screen details the next question includes",
-          onclick: function () {
-            var ctx = buildContext();
-            postJSON("/api/ai/context-preview", { context: ctx.obj }).then(function (j) {
-              var box = el("div", { class: "modal ctx-box" }), modal;
-              box.appendChild(el("h3", null, "Screen context for this question"));
-              box.appendChild(el("p", null, "Selections and card references only. Tool calls may fetch data after you send."));
-              var pre = el("pre", null, j.evidence || "No screen context");
-              pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto";
-              box.appendChild(pre);
-              box.appendChild(el("button", { type: "button", class: "btn", onclick: function () { modal.close(); } }, "Close"));
-              modal = T.modal(box, null, "Screen context for this question");
-            }, function (e) { T.toast(errText(e)); });
-          } }, "Preview context"));
       }
       hint.classList.toggle("hidden", !A.picking);
       if (popOpen) paintPop();
@@ -1563,8 +1723,9 @@
   }
   function renderBrief(it, onRemove) {
     var node = el("div", { class: "ai-block ai-brief" });
-    node.appendChild(blockHead("Analyst Brief", it, [verifyPill(it.verification)], onRemove));
-    node.appendChild(el("div", { class: "ai-block-body" }, renderMarkdownSafe(it.markdown, it.verification, it.allowed_urls)));
+    var md = renderMarkdownSafe(it.markdown, it.verification, it.allowed_urls);
+    node.appendChild(blockHead("Analyst Brief", it, [md.evidence ? null : verifyPill(it.verification)], onRemove));
+    node.appendChild(el("div", { class: "ai-block-body" }, [md, md.evidence && md.evidence.summary]));
     return { node: node, destroy: noop };
   }
   /** A strip of 1-6 KPI tiles: label, value in its declared format, optional signed delta and caption. */
@@ -2429,6 +2590,7 @@
       view: function () { return A.view; },
       reset: function () {
         cancelAll(); closeWorkspace(); closeDrawer();
+        reviews.clear(); lastScope = null; reviewing = false;
         A.ws = null; A.wsId = null; A._draftKey = null; A.list = []; A.wsCache = {};
         Object.keys(lastTimers).forEach(dropLast);
         A.chats = {}; A.turns = {}; A.queue = []; A.unread = {}; A.drafts = {}; A.unsent = {};

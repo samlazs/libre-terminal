@@ -21,6 +21,8 @@ CTRL, SHIFT = 2, 8
 
 
 class Page:
+    covered = ""                                                  # what lay over the place of the last click
+
     def __init__(self, url, width=1440, height=900):
         self.profile = tempfile.mkdtemp(prefix="terminal-edge-")
         self.proc = subprocess.Popen(headless(self.profile, "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", f"--window-size={width},{height}",
@@ -125,7 +127,7 @@ class Page:
             time.sleep(0.02)
         with contextlib.suppress(AssertionError, OSError):
             what += ": " + " ".join(self.js("([...document.querySelectorAll('.modal')].at(-1) || document.body).innerText").split())[:600]
-        raise AssertionError("never: " + what)
+        raise AssertionError("never: " + (f"[the last click landed on {self.covered}] " if self.covered else "") + what)
 
     def type(self, text):
         self.calls(*[("Input.dispatchKeyEvent", {"type": t, "key": c, **({"text": c, "unmodifiedText": c} if t == "keyDown" else {})}) for c in text for t in ("keyDown", "keyUp")])
@@ -145,7 +147,17 @@ class Page:
         self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
 
     def click(self, selector):
-        x, y = self.at(selector)
+        """As a person does: scroll to it when it is out of sight, press once it stands still and nothing lies over it. What still did after three
+        seconds is named by the next until() that waits in vain."""
+        self.js("document.querySelector(%s).scrollIntoView({block: 'nearest', inline: 'nearest'}); 1" % json.dumps(selector))
+        x, y, end, self.covered = *self.at(selector), time.monotonic() + 3, ""
+        while time.monotonic() < end:
+            time.sleep(0.02)
+            was, (x, y) = (x, y), self.at(selector)
+            self.covered = self.js("(() => { const n = document.querySelector(%s), o = document.elementFromPoint(%s, %s); return !o ? 'outside the window at %s' : n.contains(o) || o.contains(n) ? '' : o.outerHTML.slice(0, 160); })()"
+                                   % (json.dumps(selector), x, y, (x, y)))
+            if was == (x, y) and not self.covered:
+                break
         self.calls(*[("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1}) for t in ("mousePressed", "mouseReleased")])
 
     def size(self, width, height):

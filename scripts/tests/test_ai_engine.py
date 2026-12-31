@@ -1472,7 +1472,7 @@ def model(request):
     elif n == 2:
         tc = [{"index": 0, "id": "c2", "function": {"name": "workspace_add_table", "arguments": json.dumps({"tool_call_id": "t1", "columns": ["period", "revenue"]})}}]
     else:
-        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "FY2024 revenue was $391.0bn vs $383.3bn; margin 99.9%."}}]}, "[DONE]"))
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "AAPL FY2024 revenue was $391.0bn[t1:1:revenue]; AAPL FY2023 revenue was $383.3bn[t1:2:revenue]; margin 99.9%."}}]}, "[DONE]"))
     return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tc}}]}, "[DONE]"))
 
 
@@ -1480,7 +1480,7 @@ service.HTTP_TRANSPORT = httpx.MockTransport(model)
 _, buf = read_stream({"workspace_id": rid, "message": "AAPL revenue trend"})
 evs = sse_events(buf)
 fin = dict(evs).get("final") or {}
-check(fin.get("text", "").startswith("FY2024 revenue was $391.0bn"), f"HTTP turn final text ({[e for e, _ in evs]})")
+check(fin.get("text", "").startswith("AAPL FY2024 revenue was $391.0bn"), f"HTTP turn final text ({[e for e, _ in evs]})")
 check([u["raw"] for u in fin["verification"]["verified"]] == ["$391.0bn", "$383.3bn"] and [u["raw"] for u in fin["verification"]["unverified"]] == ["99.9%"],
       "scaled figures verified against the USD-millions rows, the invented margin flagged")
 check(any(e == "workspace" for e, _ in evs) and any(i["kind"] == "table" for i in fin["workspace"]["items"]), "workspace event and table item")
@@ -1606,9 +1606,11 @@ local_reqs = []
 http_client.run_chat(
     {"api": "openai", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:14b", "key": None, "provider": "ollama", "cloud": False},
     "SYS", [{"role": "user", "content": "hi"}], [], execute, lambda e, d: None, threading.Event(),
-    transport=httpx.MockTransport(lambda req: local_reqs.append(json.loads(req.content)) or httpx.Response(200, content=sse({"choices": [{"delta": {"content": "ok"}}]}, "[DONE]"))),
+    transport=httpx.MockTransport(lambda req: local_reqs.append(json.loads(req.content)) or httpx.Response(
+        200, json={"message": {"content": "ok"}, "done": True} if req.url.path == "/api/chat" else {"model_info": {"test.context_length": 8192}})),
 )
-check("stream_options" not in local_reqs[0], "local ollama endpoint omits stream_options")
+check(len(local_reqs) == 2 and "stream_options" not in local_reqs[-1] and local_reqs[-1]["options"]["num_ctx"] == 8192,
+      "local ollama endpoint omits stream_options and uses the available context")
 
 # Concurrent read-only tool calls; below the hard cap the history stays append-only (no step-based compaction)
 multi_reqs = []

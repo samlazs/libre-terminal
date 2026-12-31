@@ -113,6 +113,19 @@ def _json_body(body: bytes, headers):
     return obj
 
 
+def _preview(req, ws_id, binding):
+    ws = workspaces.get(ws_id) if ws_id else {}
+    omit = req.get("omit_history") is True
+    include = not omit and req.get("include_held") is True
+    notices = []
+    prior = service._history(ws, "", binding, notices)
+    history = [] if omit else (service._history(ws, "", binding, include_held=True) if include else prior)[:-1]
+    desk = service.workspace_summary(ws, None if omit else binding) if ws_id else "New, empty desk"
+    context = service.normalize_context(req.get("context"))
+    return {"history": history, "preview_id": service.preview_id(binding, history, context, desk, omit, include),
+            "desk": desk, "screen": context, "held": any("private to" in msg for msg in notices)}
+
+
 def _status() -> dict:
     cfg = providers.load_config()
     out = {"config": cfg, "connected": providers.is_allowed(cfg), "active_provider": providers.provider_key(cfg),
@@ -147,7 +160,11 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
         req = _json_body(body, headers) if method == "POST" else {}
         if path == "/api/ai/context-preview" and method == "POST":
             ctx = service.normalize_context(req.get("context"))
-            return _ok({"evidence": service.context_block(ctx)})
+            cfg = providers.load_config()
+            ws_id = req.get("workspace_id")
+            binding = service.audience(cfg, ws_id, ctx)
+            return _ok({**_preview(req, ws_id, binding), "destination": service.destination(cfg),
+                        "evidence": service.context_block(ctx)})
         if path == "/api/ai/status" and method == "GET":
             return _ok(_status())
         if path == "/api/ai/config":
@@ -225,13 +242,29 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             if len(message) > service.MAX_MESSAGE:
                 return _fail(400, "bad_request", f"The question is longer than {service.MAX_MESSAGE} characters.")
             ctx = service.normalize_context(raw_ctx)
-            if not providers.is_allowed(providers.load_config()):
+            cfg = providers.load_config()
+            if not providers.is_allowed(cfg):
                 return _fail(403, "not_connected", "No AI provider is connected yet. Open Settings → AI Connection and allow a provider before chatting.")
+            history = None
+            if "preview_id" in req:
+                binding = service.audience(cfg, ws_id, ctx)
+                stale = _fail(409, "context_changed", "The chat, desk, selection or AI connection changed. Review the question before sending.")
+                if not str(req["preview_id"]).startswith(binding + "."):
+                    return stale
+                preview = _preview(req, ws_id, binding)
+                history = preview["history"]
+                if req["preview_id"] != preview["preview_id"]:
+                    return stale
             if not isinstance(ws_id, str) or not ws_id:
                 ws_id = workspaces.create(message[:60])["id"]
             turn = service.new_turn(workspaces.check_id(ws_id), port)
+            turn.preview_history = history
+            if history is not None:
+                turn.preview_desk = preview["desk"] if req.get("workspace_id") else None
+                turn.include_held = req.get("include_held") is True
+            turn.omit_history = req.get("omit_history") is True
             stream = ChatStream(turn)
-            stream.start(message, context=ctx)
+            stream.start(message, cfg, context=ctx)
             return 200, stream, {}
         if path == "/api/ai/cancel" and method == "POST":
             tid = req.get("turn_id")
