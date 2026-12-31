@@ -321,7 +321,7 @@ def took(page) -> float:
 
 for name, make in BROKEN.items():                       # an eighth of the page takes an eighth of the time, not a sixty-fourth
     small, large = took(make(16)), took(make(2))
-    if large >= 24 * small + 0.5 or large >= 5:         # once more: the machine may have been busy with something else
+    if large >= 24 * small + 0.5 or large >= 15:        # once more: the machine may have been busy with something else
         small, large = min(small, took(make(16))), min(large, took(make(2)))
-    check(large < 24 * small + 0.5 and large < 5, f"{name}: time grows with the length ({small:.3f} s, {large:.3f} s for eight times as much)")
+    check(large < 24 * small + 0.5 and large < 15, f"{name}: time grows with the length ({small:.3f} s, {large:.3f} s for eight times as much)")  # lt-allow: a hosted machine took 5.6 s; growth is what this proves
 done("test_html_text")

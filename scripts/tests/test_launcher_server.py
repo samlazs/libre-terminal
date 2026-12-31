@@ -54,7 +54,7 @@ check(server.validate_state({"dashboards": {"d:x": {"mode": "overrides", "overri
 check(server.validate_state({"dashboards": {"d:x": {"mode": "overrides", "overrides": {"t1": {"added": [1]}}}}}) is not None, "override added cards must be objects")
 check(server.validate_state({"dashboards": {"d:x": {"mode": "overrides", "hiddenTabs": [1]}}}) is not None, "hiddenTabs must be strings")
 owner = json.loads((ROOT / "local" / "state" / "state.json").read_text(encoding="utf-8")) if (ROOT / "local" / "state" / "state.json").exists() else {}
-check(server.validate_state(owner) is None, "the owner's current state passes (read only)")
+check(server.validate_state(owner, stored=True) is None, "the owner's current state passes (read only)")
 
 local_paths.ensure()
 
