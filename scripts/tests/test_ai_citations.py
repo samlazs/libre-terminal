@@ -1,0 +1,152 @@
+"""Offline cell citations. Selected rows from the public views, with unrelated columns removed."""
+
+from _common import check, done
+from ai import datasets, tools, verify
+
+
+def table(view, symbol, **row):
+    return dict(view=view, symbol=symbol, results=[row], as_of="2026-12-30")
+
+
+APPLE = table("financials", "AAPL", fiscal_year=2024, fiscal_period="FY", currency="USD",
+              period_ending="2024-09-28", filing_date="2024-11-01", revenue=391035000000, net_income=93736000000)
+ROWS = [
+    APPLE,
+    table("financials", "SAP.DE", period_ending="2025-12-31", fiscal_period="FY", reported_currency="EUR", revenue=36800000000),
+    table("ratios", "JPM", period="FY", period_ending="2025-12-31", pe=15.7388),
+    table("segments", "AMZN", segment="Amazon Web Services", measure="revenue", unit="USD mn", FY2024=107556.0),
+    table("holders_13f", "AAPL", date="2026-09-30", holders=6169, shares_mn=9449.0383),
+    table("insider_trades", "AAPL", trade_date="2026-12-29", filing_date="2026-12-30", insider="Newstead Jennifer",
+          kind="Sale (10b5-1 plan)", security="Common Stock", held_as="Direct", price=344.24, value_usd=-853715.2),
+    table("debt_maturity_wall", "AAPL", bucket="Year 1 (FY2027)", principal_bn=9.991),
+    table("yield_curve_table", "", maturity="1M", as_of="2026-12-30", source="US Treasury (par)", **{"yield": 4.33}),
+    dict(table("etf_overlap", "SPY", name="NVIDIA Corp", weight_a=7.517, weight_b=7.597),
+         as_of="2026-06-30", metadata={"date_delta_days": 0}, columns={"weight_a": "SPY weight", "weight_b": "QQQ weight"}),
+    dict(table("consensus", "AAPL", period="Q Dec 2026 (0q)", basis="GAAP", end_date="2026-12-31", rev=156576228620), currency="USD"),
+    table("policy_rates", "", country="Euro area", code="XM", as_of="2026-12-31", rate=2.75),
+    table("sec_ftd", "GME", settlement_date="2026-11-27", shares=42987),
+    dict(table("capital_alloc", "AAPL", period="FY", period_ending="2026-09-26", buybacks=86390.0), currency="USD"),
+    table("cds_indices", "", index="CDX IG", maturity="2031-12-20", date="2026-12-30", level=57.21, unit="bp"),
+]
+# Right and wrong pairs frozen before the first run. Same amount and address wherever possible.
+PAIRS = [
+    (0, "revenue", "In FY2024, Apple reported revenue of $391B", "In FY2023, Apple reported revenue of $391B"),
+    (1, "revenue", "SAP.DE revenue for FY2025 was €36.8B", "SAP.DE revenue for FY2025 was $36.8B"),
+    (2, "pe", "JPM's FY2025 P/E was 15.74x", "JPM FY pe = 15.74x"),
+    (3, "FY2024", "AMZN Amazon Web Services revenue was $107.6B in FY2024", "AMZN FY2024 revenue = $107.6B"),
+    (4, "holders", "AAPL had 6,169 13F holders on 2026-09-30", "AAPL had 6,169 13F holders on 2026-12-30"),
+    (5, "price", "Newstead Jennifer sold AAPL at $344.24 on 2026-12-29", "Newstead Jennifer sold AAPL at $344.24 on 2026-12-30"),
+    (5, "value_usd", "Newstead Jennifer sold $853,715 of AAPL on 2026-12-29", "Newstead Jennifer bought $853,715 of AAPL on 2026-12-29"),
+    (6, "principal_bn", "AAPL principal due in FY2027 was $9.991B", "AAPL principal due in FY2028 was $9.991B"),
+    (7, "yield", "The 1-month US Treasury yield was 4.33% on 2026-12-30", "10-year\nUS 2026-12-30 yield = 4.33%"),
+    (8, "weight_a", "NVIDIA Corp had a 7.517% weight in SPY on 2026-06-30", "SPY 2026-06-30 weight = 7.517%"),
+    (9, "rev", "Analysts expect AAPL revenue of $156.6B for the quarter ending 2026-12-31",
+     "Reported results:\nAAPL revenue of $156.6B for the quarter ending 2026-12-31"),
+    (10, "rate", "The Euro area policy rate stood at 2.75% on 2026-12-31", "The US policy rate stood at 2.75% on 2026-12-31"),
+    (11, "shares", "GME failures to deliver on 2026-11-27 totaled 42,987 shares", "GME shares outstanding on 2026-11-27 totaled 42,987 shares"),
+    (12, "buybacks", "In FY2026 AAPL buybacks totaled $86.39B", "In FY2026 AAPL buybacks totaled $86.39M"),
+    (13, "level", "CDX IG maturing 2031-12-20 was at 57.21 bp on 2026-12-30", "CDX IG maturing 2029-12-20 was at 57.21 bp on 2026-12-30"),
+]
+
+
+def cite(text, column, capture=0):
+    item = verify.extract_numbers(text)[capture]
+    end = item["end"]
+    return text[:end] + f"[t1:1:{column}]" + text[end:]
+
+
+def score(pairs):
+    good = bad = conflicts = 0
+    for i, col, yes, no in pairs:
+        for text in (yes, no):
+            source = [ROWS[i]]
+            bare = verify.verify_numbers(text, source)
+            check(not bare["verified"], text)
+            result = verify.verify_numbers(cite(text, col), source)
+            if text == yes:
+                good += bool(result["verified"])
+                conflicts += any(x["state"] == "Conflict" for x in result["figures"])
+                if not result["verified"]:
+                    print("miss", text, [x["why"] for x in result["figures"]])
+            else:
+                bad += bool(result["verified"])
+                check(not result["verified"], text)
+    print("Right", good, "of", len(pairs), "wrong positives", bad, "false conflicts", conflicts)
+    check(good >= len(pairs) * .9 and bad == conflicts == 0, "named cells in ordinary language")
+
+
+score(PAIRS)
+
+ORDINARY = [
+    'AAPL FY2024 revenue = $391.0B',
+    '- AAPL FY2024 revenue = $391.0B',
+    '* AAPL FY2024 revenue = $391.0B',
+    '1. AAPL FY2024 revenue = $391.0B',
+    '**AAPL FY2024 revenue** = $391.0B',
+    '- **AAPL FY2024 revenue:** $391.0B',
+    'AAPL FY2024 revenue = **$391.0B**',
+    'AAPL FY2024 revenue = $391.0B (SEC, 2024-09-28)',
+    'AAPL FY2024 revenue = $391.0B, source: SEC',
+    "Apple's revenue in FY2024 was $391.0B.",
+    'Revenue in FY2024 was $391.0B.',
+    "AAPL's FY2024 revenue was $391.0B.",
+    'AAPL revenue was $391.0B in FY2024.',
+    'In FY2024 AAPL revenue was $391.0B.',
+    'AAPL revenue rose from $383.3B in FY2023 to $391.0B in FY2024.',
+    'Apple earned $93.7B in FY2024 on revenue of $391.0B.',
+    '| AAPL | FY2024 | $391.0B |',
+    '| Period | revenue |\n|---|---|\n| FY2024 | $391.0B |\n| FY2023 | $383.3B |',
+    'AAPL FY2024 total revenue = $391.0B',
+    'AAPL FY2024 revenue = US$391.0B',
+    'AAPL FY2024 revenue = USD 391.0B',
+    'AAPL FY2024 revenue = 391.0 billion USD',
+    'AAPL FY2024 revenue = about $391B',
+    'AAPL 2024 revenue = $391.0B',
+    'AAPL FY 2024 revenue = $391.0B',
+    'AAPL FY24 revenue = $391.0B',
+]
+
+statement = dict(APPLE, results=APPLE["results"] + [dict(fiscal_year=2023, fiscal_period="FY", currency="USD", revenue=383285000000)])
+supported = total = 0
+for text in ORDINARY:
+    annotated = text.replace("$391.0B", "$391.0B[t1:1:revenue]").replace("$383.3B", "$383.3B[t1:2:revenue]")
+    annotated = annotated.replace("$391B", "$391B[t1:1:revenue]").replace("$93.7B", "$93.7B[t1:1:net_income]")
+    for amount in ("USD 391.0B", "391.0 billion USD"):
+        annotated = annotated.replace(amount, amount + "[t1:1:revenue]")
+    result = verify.verify_numbers(annotated, [statement])
+    check(result["text"] == text and result["checked"] > 0, "clean answer " + text)
+    check(all(f["state"] != "Conflict" for f in result["figures"]), "no false alarm")
+    check(not verify.verify_numbers(text, [statement])["verified"], "no implicit source")
+    supported += len(result["verified"])
+    total += result["checked"]
+    if result["unverified"]:
+        print("abstained", text)
+print("Review wordings", supported, "of", total)
+check(supported >= .9 * total, "ordinary presentation")
+
+for extra in (dict(approach="advanced"), dict(kind="guidance"), dict(segment="Cloud"), dict(holding="NVDA"),
+              dict(maturity="2Y"), dict(strike=100), dict(tenor="1M"), dict(holder="Vanguard")):
+    data = dict(APPLE, results=[dict(APPLE["results"][0], **extra)])
+    check(not verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue]", [data])["verified"], str(extra))
+for line in ("**10-year**\n", "This is false.\n", "Reported results:\n", "For another company, not Apple.\n"):
+    check(not verify.verify_numbers(line + "AAPL FY2024 revenue = $391B[t1:1:revenue]", [APPLE])["verified"], line)
+for ref in ("t1:2:revenue", "t1:1:net_income", "t2:1:revenue", "t1:1:made_up"):
+    check(not verify.verify_numbers(f"AAPL FY2024 revenue = $391B[{ref}]", [APPLE])["verified"], ref)
+check(not verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue]", [dict(APPLE, view="x")])["verified"], "undeclared table")
+
+# Signed quantities from the Q1 cash statement, including the original outflow.
+cash = dict(symbol="AAPL", period_ending="2025-12-27", fiscal_period="Q1", fiscal_year=2026,
+            reported_currency="USD", operating_cash_flow=53925000000, capex=-2373000000)
+ctx = tools.TurnContext("cash", None)
+tid = ctx.next_id("company_financials")
+data = dict(view="financials", results=[cash], tool_call_id=tid)
+ctx.store.put(datasets.build(tid, [cash], data, {"tool": "company_financials", "args": {}}))
+ctx.record(tid, "company_financials", {}, data, False, shown=False)
+ctx.note_shown("company_financials", data, 300, False)
+for op, amount, expected in (("-", "56.298", "Unclear"), ("+", "51.552", "Calculated")):
+    ref, payload, err = tools.execute("calc", dict(expression=f"o{op}c", label="fcf", vars={
+        "o": "t1.operating_cash_flow", "c": "t1.capex"}), ctx)
+    check(not err, str(payload))
+    out = verify.verify_numbers(f"AAPL Q1 FY2026 free cash flow = ${amount}B[{ref}:1:fcf]", ctx.payloads())
+    check(out["figures"][0]["state"] == expected, str(out)[:650])
+done("Cell citations")

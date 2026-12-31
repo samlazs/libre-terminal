@@ -1472,7 +1472,7 @@ def model(request):
     elif n == 2:
         tc = [{"index": 0, "id": "c2", "function": {"name": "workspace_add_table", "arguments": json.dumps({"tool_call_id": "t1", "columns": ["period", "revenue"]})}}]
     else:
-        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "AAPL FY2024 revenue was $391.0bn; AAPL FY2023 revenue was $383.3bn; margin 99.9%."}}]}, "[DONE]"))
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "AAPL FY2024 revenue was $391.0bn[t1:1:revenue]; AAPL FY2023 revenue was $383.3bn[t1:2:revenue]; margin 99.9%."}}]}, "[DONE]"))
     return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tc}}]}, "[DONE]"))
 
 

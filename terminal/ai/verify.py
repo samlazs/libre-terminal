@@ -8,7 +8,7 @@ import re
 from decimal import Decimal
 from urllib.parse import urlsplit
 
-from . import facts
+from . import citations, facts
 
 ALLOWED_HOSTS = frozenset({
     "sec.gov", "www.sec.gov", "fred.stlouisfed.org", "finance.yahoo.com", "www.nasdaq.com", "data.bis.org",
@@ -132,16 +132,12 @@ _SCALE.update(dict.fromkeys("b bn bln billion".split(), 10**9))
 _SCALE.update(dict.fromkeys("t tn trillion".split(), 10**12))
 _MONEY = r"[$€£¥₹]|(?:USD|EUR|GBP|GBp|JPY|INR|BRL|IDR|CAD|AUD|CNY|TWD|CHF|KRW|HKD|MXN|ZAR)(?=\s|\d)"
 _NUM_RE = re.compile(
-    rf"(?<![\w.^/@#&-])(?P<sign>[-+−])?(?P<cur>{_MONEY})?(?(cur)[ \t]*)(?P<inner>[-+−])?"
+    rf"(?<![\w.^/@#&-])(?P<sign>[-+−])?(?:US(?=\$))?(?P<cur>{_MONEY})?(?(cur)[ \t]*)(?P<inner>[-+−])?"
     r"(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?![\d,]\d)"
     r"(?P<unit>%|[ \t]?(?i:percent|pct|bps?|billion|bln|bn|million|mln|mn|mm|thousand|trillion|tn|[x×bmkt])(?!\w))?"
     r"(?P<suffix>[ \t]+(?:GBp|GBP|EUR|USD|JPY|INR|IDR|BRL|shares|points|barrels|vessels|cuts|banks)\b)?")
 _LABELS = re.compile(r"(?i)\b(?:(?<!\.)\d+(?:st|nd|rd|th|[yds])|(?:Form|H\.R\.)\s*\d+|(?:public law|pub\. l\.)\s*\d+-\d+"
                      r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d{4}|2s10s|13F(-HR)?)\b")
-_NEG = re.compile(r"\b(loss|decline|fell|down|decreased|dropped|negative|cut|cuts)\b", re.I)
-_POS = re.compile(r"\b(profit|positive|gain|rose|up|earned)\b", re.I)
-_PERIOD = re.compile(r"\b(?:Q[1-4]\s+FY\d{4}|FY\d{4}|LTM|YTD|\d{4}-\d\d(?:-\d\d)?|today|current)\b", re.I)
-_SEP = re.compile(r"[;\n]|(?<=\.)\s+")
 _GOOD = ("Matched to source", "Calculated")
 
 
@@ -170,95 +166,6 @@ def extract_numbers(text):
                         value=(-v if sign in ("-", "−") else v) if math.isfinite(v) else None,
                         unit=kind, scale=_SCALE.get(unit, 1), token=token, sign=sign, invalid=invalid))
     return out
-
-
-def _claims(text, figures):
-    """Only a single complete claim may earn a match. Never inherit a subject across clauses."""
-    start = i = 0
-    for sep in _SEP.finditer(text + "\n"):
-        end = sep.start()
-        first = i
-        while i < len(figures) and figures[i]["start"] < end:
-            i += 1
-        for item in figures[first:i]:
-            before = text[start:item["start"]].strip().strip("*").strip()
-            after = text[item["end"]:end].strip().strip(".*").strip()
-            parens = before.endswith("(") and after.startswith(")")
-            if parens:
-                before, after = before[:-1].rstrip(), after[1:].strip()
-            neg, pos = item["unit"] != "cuts" and bool(_NEG.search(before)), bool(_POS.search(before))
-            item["per_share"] = after == "per share"
-            item["negative"] = parens or neg or item["sign"] in ("-", "−")
-            if (item["negative"] and (pos or item["sign"] == "+")) or i - first > 1:
-                item["invalid"] = True
-            if after and re.fullmatch(r"in FY\d{4}", after, re.I):
-                before, after = before + " " + after[3:], ""
-            if after not in ("", "per share"):
-                item["invalid"] = True
-            item["claim"] = " ".join(before.replace("**", "").split()).strip(": =")
-        start = sep.end()
-
-
-def _words(s):
-    return " ".join(str(s or "").replace("_", " ").casefold().split())
-
-
-def _identity(item, f):
-    """Return a specific disagreement or an incomplete reading. Consume *all* claim words."""
-    if f.get("issue"):
-        return f["issue"]
-    claim = _words(item["claim"])
-    entity = _words(f["entity"])
-    period = _words(f["period"])
-    if not entity or not period or not f["unit"] or item["invalid"]:
-        return "identity"
-    if not claim.startswith(entity + " "):
-        if claim and _PERIOD.search(claim) and not _PERIOD.match(claim):
-            return "entity"
-        return "identity"
-    body = claim[len(entity):].strip()
-    if not body.startswith(period + " "):
-        return "period" if _PERIOD.search(body) else "identity"
-    body = re.sub(r"\s+(?:is|was|of|at)$", "", body[len(period):].strip())
-    label = _words(f["label"])
-    if body in ("loss", "net loss") and not f["scope"]:
-        return "identity"
-    basis = _words(f["basis"]).replace("-", " ")
-    if basis in ("ytd", "year to date") and "ytd" not in period:
-        return "period"
-    if re.fullmatch(r"fy\d{4}", period) and basis in ("quarter", "quarterly", "interim", "nine months", "six months",
-                                                      "three months", "3m", "6m", "9m", "ltm", "ttm"):
-        return "period"
-    if f["scope"] in ("attributable", "consolidated") and label in ("netincomeloss", "profitloss", "net income"):
-        scope = "attributable" if "attributable to" in body else "consolidated" if "including noncontrolling interests" in body else ""
-        if not scope:
-            return "identity"
-        if scope != f["scope"]:
-            return "scope"
-        names = {entity, _words(f["context"].get("name"))} - {""}
-        if entity == "intc":
-            names.add("intel")
-        if scope == "attributable" and not any(body.endswith("attributable to " + n) for n in names):
-            return "entity"
-        body = re.sub(r" (?:attributable to .+|including noncontrolling interests)$", "", body)
-        label = "net income"
-    if "eps" in label or "earnings per share" in label:
-        if f["basis"] not in ("basic", "diluted"):
-            return "identity"
-        if not re.search(r"\b(basic|diluted)\b", body):
-            return "identity"
-        if label in ("eps", "earnings per share"):
-            label = f["basis"] + " eps"
-        label = label.replace("earnings per share", "eps")
-    if body in ("net loss", "loss"):
-        body = "net income"
-    if item["per_share"] and not (f["unit"].endswith("/share") or label == "price"):
-        return "unit"
-    if body != label:
-        return "metric"
-    if f["stale"] and period in ("today", "current"):
-        return "period"
-    return ""
 
 
 def _rounds(n, item):
@@ -294,28 +201,29 @@ def _compare(item, cell):
         if {kind, unit} == {"%", "bp"}:
             return "scale"
         return "currency" if kind.isupper() and unit.isupper() else "unit"
-    return _identity(item, cell)
+    return ""
 
 
-def _check(item, cells):
-    choices = {}
-    for cell in cells:
-        why = _compare(item, cell)
-        if why is not None:
-            choices.setdefault(why, []).append(cell)
-    if item["invalid"]:
-        return "Unclear", ["context"], None, [c for group in choices.values() for c in group][:4]
-    if not choices:
+def _check(item, addressed, index):
+    if not item["ref"]:
+        # Legacy token-coverage diagnostics only. These cannot take part in
+        # verification, and are omitted from saved and displayed answers.
+        from itertools import islice
+        examples = [c for c in islice(_nearby(index, item), 4) if _compare(item, c) is not None]
+        return "Unclear", ["uncited"], None, examples
+    cell = addressed.get(item["ref"])
+    if not cell:
         return "Not found", ["absent"], None, []
-    exact = choices.get("", [])
-    if len(exact) == 1 and not any(k in choices for k in ("typed", "formula", "identity", "transformation")):
-        f = exact[0]
-        return ("Calculated" if "expression" in f else "Matched to source"), [], f, []
-    reasons = sorted(choices, key=lambda x: x == "scale")
-    why = reasons[0] if len(reasons) == 1 else "ambiguous"
-    if why in ("scope", "period", "entity", "metric", "unit", "currency", "scale", "sign"):
-        return "Conflict", [why], choices[why][0] if len(choices[why]) == 1 else None, []
-    return "Unclear", [why or "ambiguous"], None, [c for group in choices.values() for c in group][:4]
+    why = cell.get("issue") or citations.identity(item, cell)
+    if not why:
+        why = _compare(item, cell)
+        if why is None:
+            why = "amount"
+    if why in ("scope", "metric", "unit", "currency", "scale", "sign", "amount"):
+        return "Conflict", [why], cell, []
+    if why:
+        return "Unclear", [why], None, [cell]
+    return ("Calculated" if "expression" in cell else "Matched to source"), [], cell, []
 
 
 def _nearby(index, item):
@@ -342,10 +250,11 @@ def _excerpts(data):
                            offset=item["start"], issue="excerpt")
 
 
-def verify_numbers(text, tool_results):
+def verify_numbers(text, tool_results, *, diagnostic=True):
     """Five states for new consumers. Old clients get only positive rows in the legacy positive list."""
     text = text if isinstance(text, str) else ""
-    ledger, cells = facts.Ledger(), {}
+    text, refs = citations.unpack(text)
+    ledger, cells, addressed = facts.Ledger(), {}, {}
     for i, data in enumerate(tool_results or []):
         if not isinstance(data, dict) or data.get("error"):
             continue
@@ -353,22 +262,24 @@ def verify_numbers(text, tool_results):
             data = ledger.capture({"tool_call_id": f"t{i+1}", **data})
         for cell in [*data.cells, *_excerpts(data)]:
             cells[cell["id"]] = cell
-    index = sorted((abs(Decimal(str(c["value"]))) * Decimal(str(c["scale"])), k, c) for k, c in cells.items())
+            if ref := cell.get("citation"):
+                addressed[ref] = cell if ref not in addressed else None
+    index = [] if not diagnostic else sorted((abs(Decimal(str(c["value"]))) * Decimal(str(c["scale"])), k, c) for k, c in cells.items())
     items = extract_numbers(text)
-    _claims(text, items)
+    citations.bind(text, items, refs, addressed)
     figures, passed, flagged = [], [], []
     extra = last = 0
     for item in items:
-        state, why, fact, candidates = _check(item, _nearby(index, item))
+        state, why, fact, candidates = _check(item, addressed, index)
         row = {k: item[k] for k in ("raw", "start", "end", "value")}
         extra += sum(ord(c) > 65535 for c in text[last:row["start"]])
         last = row["end"]
         row.update(start=row["start"]+extra, end=row["end"]+extra, state=state, why=why, fact=fact)
-        if candidates:
+        if candidates and (diagnostic or item["ref"]):
             row["candidates"] = candidates
         figures.append(row)
         (passed if state in _GOOD else flagged).append({k: row[k] for k in ("raw", "start", "end", "value")})
-    return {"figures": figures, "verified": passed, "unverified": flagged, "checked": len(figures)}
+    return {"text": text, "figures": figures, "verified": passed, "unverified": flagged, "checked": len(figures)}
 
 
 

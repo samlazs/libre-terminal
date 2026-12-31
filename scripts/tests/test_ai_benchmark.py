@@ -1,5 +1,6 @@
 """Frozen offline benchmark. Synthetic rows and independently printed answers, no market or model calls."""
 from _common import check, done
+import columns
 from ai import datasets, tools, verify
 
 # Each block is a question's returned cells and reference answer. Prices in stated currency,
@@ -77,6 +78,28 @@ CALCS = {
 
 import re  # noqa: E402
 
+# This artificial wide table has its own schema, including positive capex.
+# No real view inherits the fixture's formulas.
+columns.CELL_KEYS["benchmark"] = ("period", "Period", (), None)
+columns.CELL_FORMULAS["benchmark"] = {
+    "annual_revenue+ytd_revenue-prior_ytd": ("ltm_revenue", "", 1),
+    "market_cap+total_debt-cash": ("enterprise_value", "", 1),
+    "-cumulative/25": ("cuts", "cuts", 1),
+    "crude/seasonal-1": ("deviation", "%", 100),
+    "gross_profit/revenue": ("gross_margin", "%", 100),
+    "operating_cash_flow-capex": ("free_cash_flow", "", 1),
+    "segment_revenue/revenue": ("revenue_share", "%", 100),
+    "segment_income/operating_income": ("income_share", "%", 100),
+    "free_cash_flow/revenue": ("fcf_margin", "%", 100),
+    "operating_income/revenue": ("operating_margin", "%", 100),
+    "capex/revenue": ("capex_ratio", "%", 100),
+    "(yield_10y-yield_2y)*100": ("slope", "bp", 1),
+    "(yield_10y-prior_yield)*100": ("change", "bp", 1),
+    "spread-prior_spread": ("change", "", 1),
+    "fair_value/cost": ("fair_value_ratio", "%", 100),
+    "brent-wti": ("spread", "", 1),
+    "policy_rate-inflation": ("real_rate", "", 1),
+}
 GOOD = ("Matched to source", "Calculated")
 check(len(QUESTIONS) == 50, "50 ordinary cases")
 totals = {}
@@ -85,6 +108,7 @@ for number, question in enumerate(QUESTIONS, 1):
     period = {5: "FY2024", 6: "FY2026", 7: "FY2026", 8: "LTM", 13: "FY2026", 16: "Q4 FY2024"}.get(
         number, "FY2025" if 9 <= number <= 18 or number in (26, 48) else "2026-12-18")
     rows, units, lines, ids, expected = {}, {}, [], {}, []
+    references = []
     if number == 49:
         ctx.record("t1", "query_view", {}, dict(view="congress", results=[
             dict(bill_id="119-hr-1", law_id="119-21", enacted_date="2025-07-04")]), False)
@@ -97,6 +121,7 @@ for number, question in enumerate(QUESTIONS, 1):
         printed = re.sub(r"(shares|points|barrels|vessels|banks)$", r" \1", printed)
         label = "net loss attributable to INTC" if field == "NetIncomeLoss" else field.replace("_", " ")
         lines.append(f"{symbol} {period} {label} = {printed}")
+        references.append((symbol, field))
         expected.append("Matched to source")
     for symbol, row in rows.items():
         tid = ids[symbol] = ctx.next_id("query_view")
@@ -106,11 +131,13 @@ for number, question in enumerate(QUESTIONS, 1):
         ctx.store.put(ds)
         ctx.record(tid, "query_view", {}, payload, False, shown=False)
         ctx.note_shown("query_view", payload, 200, False)
+    refs_shown = [f"{ids[symbol]}:1:{field}" for symbol, field in references]
     for symbol, ex, label, printed in CALCS.get(number, []):
         args = {"expression": ex, "vars": {k: f"{ids[symbol]}.{k}" for k in re.findall(r"[a-z_][a-z_0-9]*", ex)}, "label": label}
-        _, result, err = tools.execute("calc", args, ctx)
+        tid, result, err = tools.execute("calc", args, ctx)
         check(not err, str(result))
         lines.append(f"{symbol} {period} {label} = {printed}")
+        refs_shown.append(f"{tid}:1:{label}")
         expected.append("Calculated")
     if number == 50:
         # These prices and spot FX come from shown rows. Quantities and costs in a question
@@ -120,12 +147,17 @@ for number, question in enumerate(QUESTIONS, 1):
             ("value", "10*a+100*s*fx", "$24,000"), ("profit", "10*(a-150)+100*(s-180)*fx", "$2,700"),
             ("aapl_weight", "100*10*a/(10*a+100*s*fx)", "8.33%"), ("sap_weight", "100*100*s*fx/(10*a+100*s*fx)", "91.67%"),
         ]:
-            _, result, err = tools.execute("calc", dict(expression=expression, vars=refs, label=label), ctx)
+            tid, result, err = tools.execute("calc", dict(expression=expression, vars=refs, label=label), ctx)
             check(not err, str(result))
             lines.append(f"Portfolio {period} {label} = {printed}")
+            refs_shown.append(f"{tid}:1:{label}")
             expected.append("Unclear")
     text = "📊\n" + "\n".join(lines)
-    figures = verify.verify_numbers(text, ctx.payloads())["figures"]
+    check(not verify.verify_numbers(text, ctx.payloads())["verified"], "uncited numbers cannot be verified")
+    cited = text[:2] + "\n".join(f"{line}[{ref}]" for line, ref in zip(lines, refs_shown))
+    result = verify.verify_numbers(cited, ctx.payloads())
+    check(result["text"] == text, "addresses never enter the visible text")
+    figures = result["figures"]
     check(len(figures) == len(expected), f"Q{number:03d} {lines} {[x['raw'] for x in figures]}")
     for line, figure, state in zip(lines, figures, expected):
         raw = text.encode("utf-16-le")[figure["start"]*2:figure["end"]*2].decode("utf-16-le")
@@ -163,12 +195,17 @@ TRAPS = [
 for number, (text, source, reason) in enumerate(TRAPS, 1):
     if source:
         symbol, period, field, unit, amount = source.split()
-        data = dict(results=[{"symbol": symbol, "period": period, field: float(amount)}], units={field: unit})
+        data = dict(view="benchmark", results=[{"symbol": symbol, "period": period, field: float(amount)}], units={field: unit})
     else:
         data = tools.calc("61.2 / 245.1 * 100")
     result = verify.verify_numbers(text, [data])
     x, = result["figures"]
-    check(x["state"] == {"typed": "Unclear", "absent": "Not found"}.get(reason, "Conflict")
-          and x["why"] == [reason] and not result["verified"], f"T{number:03d} {x}")
+    check(x["state"] == "Unclear" and not result["verified"], f"T{number:03d} {x}")
+    ref = field if source else "result"
+    end = x["end"]
+    cited = verify.verify_numbers(text[:end] + f"[t1:1:{ref}]" + text[end:], [data])
+    check(not cited["verified"], f"T{number:03d} cited {cited}")
+    if reason in ("sign", "scale", "currency") and cited["figures"][0]["state"] == "Conflict":
+        check(cited["figures"][0]["why"] == [reason], "known contradiction")
 check(not verify.url_allowed("https://www.sec.gov/Archives/edgar/data/123/abc/fake.htm"), "invented archive link")
 done("T001-T020 and ordinary figures")

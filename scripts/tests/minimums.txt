@@ -11,6 +11,7 @@ test_admission 16 16 16
 test_agri_desk 49 49 49
 test_ai_benchmark 460 460 460
 test_ai_cards 23 23 23
+test_ai_citations 146 146 146
 test_ai_context 11 11 11
 test_ai_datasets 173 173 173
 test_ai_dispatch 29 29 29

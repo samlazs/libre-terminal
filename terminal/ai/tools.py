@@ -315,6 +315,8 @@ def execute(name: str, args, ctx: TurnContext) -> tuple:
                 sem.release()
             if rows and isinstance(payload, dict):
                 ds = datasets.build(tid, rows, payload, {"tool": name, "args": dict(args)})
+                if payload.get("view") == "etf_overlap":
+                    ds.origin["portfolio"] = {k: payload.get(k) for k in ("columns", "metadata")}
                 ctx.store.put(ds)
                 recorded = dict(payload, results=ds.rows, total_rows=len(ds.rows), truncated=ds.truncated_store)
                 payload = datasets.answer(ds, payload, rows, args, ctx.context_chars,
@@ -407,7 +409,8 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
         ws, item_id = workspaces.remove_item(wid, args["card_id"])
     elif name == "workspace_set_brief":
         clean = verify.sanitize_links(args["markdown"], ctx.sources)
-        check = verify.verify_numbers(clean["text"], ctx.payloads())
+        check = verify.verify_numbers(clean["text"], ctx.payloads(), diagnostic=False)
+        clean["text"] = check.pop("text")
         ws, item_id = workspaces.set_brief(wid, clean["text"], verification=check, allowed_urls=clean["allowed_urls"])
         out = _ws_answer(ws, item_id, unverified=[u["raw"] for u in check["unverified"]], links_removed=len(clean["blocked_urls"]))
         if check["unverified"]:

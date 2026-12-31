@@ -21,6 +21,43 @@ from __future__ import annotations
 
 import re
 
+# A numeric column alone does not identify an observation. These contracts name
+# the row dimensions in addition to issuer, period and field. Omitted views and
+# fields have no cell attestation. Units still come from the card/contract.
+# (date column, date role, required dimensions, supported columns)
+CELL_KEYS = {
+    "financials": ("period_ending", "Period end", (), None),
+    "ratios": ("period_ending", "Period end", (), ("pe", "pb", "roe", "roa", "net_margin", "ps")),
+    "capital_alloc": ("period_ending", "Period end", (), ("buybacks", "dividends", "fcf", "sbc")),
+    "segments": ("", "Fiscal year", ("segment", "measure"), ()),
+    "holders_13f": ("date", "Report date", (), ("holders", "shares_mn", "value_bn")),
+    "insider_trades": ("trade_date", "Trade date", ("insider", "kind", "security", "held_as"), ("price", "value_usd", "shares")),
+    "debt_maturity_wall": ("bucket", "Due", (), ("principal_bn",)),
+    "yield_curve_table": ("as_of", "Observation", ("maturity", "source"), ("yield",)),
+    "etf_overlap": ("", "Portfolio date", ("name",), ("weight_a", "weight_b")),
+    "consensus": ("end_date", "Estimate for", ("period", "basis"), ("rev", "eps")),
+    "policy_rates": ("as_of", "Observation", ("country",), ("rate",)),
+    "sec_ftd": ("settlement_date", "Settlement", (), ("shares", "price_usd", "notional_usd")),
+    "cds_indices": ("date", "Observation", ("index", "maturity"), ("level",)),
+}
+CELL_SIGNS = {
+    "financials": {"capex": "Outflow negative"},
+    "insider_trades": {"value_usd": "Sale negative", "shares": "Sale negative"},
+}
+# Each expression applies only within one declared table and one aligned key.
+# The result is in the input unit unless an output unit and multiplier are specified.
+CELL_FORMULAS = {
+    "financials": {
+        "operating_cash_flow + capex": ("free_cash_flow", "", 1),
+        "gross_profit / revenue": ("gross_margin", "%", 100),
+        "operating_income / revenue": ("operating_margin", "%", 100),
+        "free_cash_flow / revenue": ("fcf_margin", "%", 100),
+        "net_income / revenue": ("net_margin", "%", 100),
+        "-capex / revenue": ("capex_ratio", "%", 100),
+    }
+}
+
+
 # ---------------------------------------------------------------- headers
 _WORDS = {
     "pe": "P/E", "eps": "EPS", "ytd": "YTD", "mtd": "MTD", "qtd": "QTD", "wtd": "WTD", "usd": "USD", "eur": "EUR", "id": "ID", "cik": "CIK",

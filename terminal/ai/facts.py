@@ -6,6 +6,8 @@ import math
 import re
 from functools import lru_cache
 
+import columns
+
 from . import datasets
 
 META = {"fiscal_year", "calendar_year", "year", "cik", "row", "turn", "row_index"}
@@ -15,7 +17,7 @@ SEC = re.compile(r"https://(?:www\.)?sec\.gov/Archives/edgar/data/(\d+)/[\w./-]+
 IDENTITY = ("symbol", "ticker", "entity", "name", "period", "period_label", "period_ending", "fiscal_year",
             "fiscal_period", "date", "currency", "reported_currency", "basis", "scope", "concept", "accounting_standard",
             "filing_url", "cik", "unit", "is_ltm", "as_of", "maturity", "meeting", "cusip", "segment",
-            "presentation_currency", "period_beginning")
+            "presentation_currency", "period_beginning", "filing_date", "price_date", "trade_date")
 
 
 class Shown(dict):
@@ -71,14 +73,93 @@ def _unit(view, field, row, data):
     return kind, scale
 
 
-def _period(r, data):
-    if r.get("is_ltm"):
-        return "LTM"
-    if r.get("fiscal_year") and r.get("fiscal_period"):
-        fp = str(r["fiscal_period"]).upper()
-        return f"{fp}{r['fiscal_year']}" if fp == "FY" else f"{fp} FY{r['fiscal_year']}"
-    return str(r.get("period_label") or r.get("period") or r.get("period_ending") or r.get("date")
-               or r.get("year") or r.get("as_of") or data.get("as_of") or "")
+def _period(row, end):
+    if row.get("is_ltm"):
+        return f"LTM to {end}" if end else ""
+    fp = str(row.get("fiscal_period") or row.get("period") or "").upper()
+    if re.fullmatch(r"FY\d{4}|Q[1-4] FY\d{4}", fp):
+        return fp
+    if not end and not row.get("fiscal_year"):
+        return ""
+    year = str(row.get("fiscal_year") or end[:4])
+    if fp == "FY" and re.fullmatch(r"\d{4}", year):
+        return "FY" + year
+    if re.fullmatch(r"Q[1-4]", fp) and row.get("fiscal_year"):
+        return f"{fp} FY{year}"
+    return f"{fp} to {end}" if end else ""
+
+
+def _key(view, row):
+    date, _, dims, _ = columns.CELL_KEYS[view]
+    return tuple(str(row.get(k) or "") for k in ("symbol", date, *dims)) + (
+        _period(row, str(row.get(date) or "")) if date == "period_ending" else "",)
+
+
+def _declare(cell, row, data, args):
+    view, field = cell["view"], cell["field"]
+    if view not in columns.CELL_KEYS:
+        return
+    date, role, dims, fields = columns.CELL_KEYS[view]
+    if not all(row.get(k) for k in dims):
+        return
+    if fields is not None and field not in fields and not (view == "segments" and re.fullmatch(r"FY\d{4}", field)):
+        return
+    # A different row shape cannot inherit the whole-company contract.
+    if any(row.get(k) and k not in dims for k in (
+            "segment", "approach", "holding", "holder", "strike", "tenor", "maturity", "kind", "guidance", "estimate")):
+        return
+    end = str(row.get(date) or "")
+    period = _period(row, end) if date == "period_ending" else end
+    entity = cell["entity"]
+    if view == "financials":
+        if str(row.get("basis") or "").lower() not in ("", "4q", "annual", "fy", "basic", "diluted", "reported"):
+            return
+        if row.get("basis") == "4q" and not row.get("is_ltm"):
+            return
+        if field == "capex" and cell["value"] > 0:
+            return
+    elif view == "segments":
+        period = end = field
+        cell["label"] = row["measure"]
+        cell["unit"], cell["scale"] = _unit("", "value", row, {})
+    elif view == "capital_alloc":
+        cell["scale"] = 10**6
+    elif view == "holders_13f":
+        cell["unit"], cell["scale"] = {"holders": ("count", 1), "shares_mn": ("shares", 10**6),
+                                      "value_bn": ("USD", 10**9)}[field]
+    elif view == "insider_trades":
+        cell["unit"] = "shares" if field == "shares" else "USD"
+    elif view == "debt_maturity_wall":
+        entity = args.get("company") or entity
+        cell["unit"], cell["scale"] = "USD", 10**9
+    elif view == "yield_curve_table":
+        entity = row["source"]
+    elif view == "etf_overlap":
+        # The feed explicitly certifies equal portfolio dates or neither side is usable.
+        if (data.get("metadata") or {}).get("date_delta_days") != 0:
+            return
+        entity = (data.get("columns") or {}).get(field, "").removesuffix(" weight")
+        period = end = str(data.get("as_of") or "")
+        cell["label"] = "weight"
+    elif view == "consensus":
+        cell["label"] = "revenue" if field == "rev" else "eps"
+        cell["unit"] = str(data.get("currency") or "") + ("/share" if field == "eps" and data.get("currency") else "")
+    elif view == "policy_rates":
+        entity = row["country"]
+    elif view == "sec_ftd":
+        cell["unit"] = "shares" if field == "shares" else "USD"
+    elif view == "cds_indices":
+        entity = row["index"]
+        cell["unit"] = row.get("unit")
+    if not entity or not period or not cell["unit"]:
+        return
+    if date and date not in ("period", "bucket") and end and not re.fullmatch(r"\d{4}-\d\d-\d\d", end):
+        return
+    if date == "period_ending" and not re.search(r"\d{4}", period):
+        return
+    cell.update(entity=entity, period=period, date=end or period, date_kind=role,
+                dimensions={k: row[k] for k in dims}, sign=columns.CELL_SIGNS.get(view, {}).get(field),
+                heading=columns.header(cell["label"]), issue=None)
 
 
 def _cell(did, index, field, value, row, data, args):
@@ -90,59 +171,29 @@ def _cell(did, index, field, value, row, data, args):
     if "eps" in concept.lower() or "earnings_per_share" in concept.lower():
         basis = next((k for k in ("diluted", "basic") if k in concept.lower()), basis)
     unit, scale = _unit(view, field, row, data)
-    period = _period(row, data)
     url = row.get("filing_url")
     link = SEC.fullmatch(url) if isinstance(url, str) else None
     if not link or ".." in url or row.get("is_ltm") or (row.get("cik") and str(row["cik"]).lstrip("0") != link[1].lstrip("0")):
         url = None
-    return dict(id=f"{did}:{index}:{field}", dataset=did, row=index, field=field, view=view,
-                label=concept, entity=entity, period=period, basis=basis, scope=scope,
+    cell = dict(issue="identity", id=f"{did}:{index}:{field}", dataset=did, row=index, field=field, view=view,
+                label=concept, entity=entity, period="", basis=basis, scope=scope,
                 context={k: row[k] for k in IDENTITY if k in row and k != "filing_url"},
                 value=value, unit=unit, scale=scale, as_of=data.get("as_of"), filing_url=url,
                 sources=(data.get("sources") or [])[:4], stale=bool(data.get("stale") or data.get("status") == "stale"))
-
-
-# Infer the meaning of a calculation from its operation and columns. A model's label
-# is never a declaration of the result's unit, period, or meaning.
-_RATIOS = {("gross_profit", "revenue"): "gross_margin", ("operating_income", "revenue"): "operating_margin",
-           ("free_cash_flow", "revenue"): "fcf_margin", ("capex", "revenue"): "capex_ratio",
-           ("segment_revenue", "revenue"): "revenue_share", ("segment_income", "operating_income"): "income_share",
-           ("fair_value", "cost"): "fair_value_ratio", ("net_income", "revenue"): "net_margin"}
-_DIFFS = {("operating_cash_flow", "capex"): "free_cash_flow", ("yield_10y", "yield_2y"): "slope",
-          ("policy_rate", "inflation"): "real_rate", ("brent", "wti"): "spread",
-          ("yield_10y", "prior_yield"): "change", ("spread", "prior_spread"): "change"}
+    _declare(cell, row, data, args)
+    return cell
 
 
 def formula(expression, inputs):
     import expr
     node = expr._parse(expression).body
-    # Compare expression structure after replacing variable names with source fields.
     for name in ast.walk(node):
         if isinstance(name, ast.Name):
             name.id = inputs[name.id]["field"]
     first = next(iter(inputs.values()))
-    fields = ast.dump(node)
-    for pattern, label, unit, scale in (
-            ("market_cap + total_debt - cash", "enterprise_value", first["unit"], first["scale"]),
-            ("annual_revenue + ytd_revenue - prior_ytd", "ltm_revenue", first["unit"], first["scale"]),
-            ("crude / seasonal - 1", "deviation", "%", 100),
-            ("-cumulative / 25", "cuts", "cuts", 1)):
-        if fields == ast.dump(ast.parse(pattern, mode="eval").body):
-            if label == "cuts" and first["unit"] != "bp":
-                return None
-            return label, unit, scale
-    percent = isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult) and isinstance(node.right, ast.Constant) and node.right.value == 100
-    if percent:
-        node = node.left
-    if not isinstance(node, ast.BinOp) or not all(isinstance(n, ast.Name) for n in (node.left, node.right)):
-        return None
-    pair = node.left.id, node.right.id
-    if isinstance(node.op, ast.Div) and pair in _RATIOS:
-        return _RATIOS[pair], "%", 1 if percent else 100
-    if isinstance(node.op, ast.Sub) and pair in _DIFFS:
-        if percent:
-            return (_DIFFS[pair], "bp", 1) if first["unit"] == "%" and first["scale"] == 1 else None
-        return _DIFFS[pair], first["unit"], first["scale"]
+    for pattern, (label, unit, scale) in columns.CELL_FORMULAS.get(first["view"], {}).items():
+        if ast.dump(node) == ast.dump(ast.parse(pattern, mode="eval").body):
+            return label, unit or first["unit"], scale if unit else first["scale"]
     return None
 
 
@@ -163,8 +214,8 @@ def _calculation(cell, spec, key, lookup):
     if not inputs:
         return
     first = next(iter(inputs.values()))
-    for dim in ("period", "entity", "unit", "scale", "basis", "scope"):
-        if len({f[dim] for f in inputs.values()}) != 1:
+    for dim in ("view", "period", "date", "entity", "unit", "scale", "basis", "scope", "dimensions"):
+        if any(f[dim] != first[dim] for f in inputs.values()):
             # Different operands alone do not contradict the answer. The formula's
             # interpretation is uncertain until the engine can establish alignment.
             cell["unaligned"] = dim
@@ -175,8 +226,8 @@ def _calculation(cell, spec, key, lookup):
     if not result:
         return
     label, unit, scale = result
-    cell.update(label=label, unit=unit, scale=scale, entity=first["entity"], period=first["period"],
-                basis=first["basis"], scope=first["scope"],
+    cell.update({k: first[k] for k in ("entity", "period", "date", "date_kind", "dimensions", "basis", "scope", "as_of", "context")})
+    cell.update(label=label, heading=columns.header(label), unit=unit, scale=scale,
                 stale=any(f["stale"] for f in inputs.values()), issue=None)
 
 
@@ -206,7 +257,7 @@ class Ledger:
         else:
             original = rows
         indices = {id(r): i for i, r in enumerate(ds.rows)} if ds else {}
-        cells = []
+        cells, duplicates = [], {}
         for i, (shown, stored) in enumerate(zip(rows, original)):
             if not isinstance(shown, dict) or not isinstance(stored, dict):
                 continue
@@ -218,13 +269,23 @@ class Ledger:
                 if not src or pos >= len(src.rows):
                     continue
                 row, data = src.rows[pos], (answer if src is ds and "units" in answer else src.meta)
+                if src.meta.get("view") == "etf_overlap":
+                    data = dict(data, **src.origin.get("portfolio", {}))
                 args = src.origin.get("args") or {}
                 if isinstance(args.get("params"), dict):
                     args = {**args["params"], **args}
+            view = data.get("view")
+            if view in columns.CELL_KEYS and origin not in duplicates:
+                from collections import Counter
+                counts = Counter(_key(view, r) for r in (src.rows if ds else rows) if isinstance(r, dict))
+                duplicates[origin] = {k for k, count in counts.items() if count > 1}
             for field, value in shown.items():
                 if field in META or type(value) not in (int, float) or not math.isfinite(value) or value != row.get(field):
                     continue
                 cell = _cell(origin, pos, field, value, row, data, args)
+                cell["citation"] = f"{answer.get('tool_call_id')}:{i+1}:{field}"
+                if view in columns.CELL_KEYS and _key(view, row) in duplicates[origin]:
+                    cell["issue"] = "ambiguous"
                 if data.get("view") == "calc" or "expression" in answer:
                     cell.update(issue="typed", expression=stored.get("expression") or answer.get("expression"))
                     if ds:
@@ -237,7 +298,7 @@ class Ledger:
                     cell["issue"] = "transformation"
                 if ds:
                     idx = did, field, stored.get(ds.key) if ds.key else index
-                    if idx in self.lookup and self.lookup[idx] != cell:
+                    if idx in self.lookup and (self.lookup[idx] or {}).get("id") != cell["id"]:
                         self.lookup[idx] = None
                     else:
                         self.lookup[idx] = cell

@@ -8,8 +8,9 @@ ROW = dict(symbol="INTC", period="FY2024", currency="USD", filing_url=INTEL, cik
 DATA = dict(tool_call_id="t1", view="financials", results=[ROW], as_of="2024-12-28", sources=[{"name": "SEC"}])
 
 
-def claim(text, data=DATA):
-    result = verify.verify_numbers(text, [data])
+def claim(text, data=DATA, field="revenue"):
+    end = verify.extract_numbers(text)[0]["end"]
+    result = verify.verify_numbers(text[:end] + f"[t1:1:{field}]" + text[end:], [data])
     check(result["checked"] == 1, text)
     return result["figures"][0]
 
@@ -22,13 +23,13 @@ for scope, value, verdict in [
     ("", "18.756", "Unclear"),
 ]:
     text = f"INTC FY2024 net loss {scope} was ${value} billion."
-    result = claim(text)
+    result = claim(text, field="ProfitLoss" if value == "19.233" else "NetIncomeLoss")
     check(result["state"] == verdict, f"{text} {result}")
     if verdict == "Matched to source":
         check(result["fact"]["filing_url"] == INTEL and result["fact"]["value"] < 0, "signed row and document")
 
 check(claim("INTC FY2024 revenue $53.1 million")["why"] == ["scale"], "millions vs billions")
-check(claim("MSFT FY2024 margin 24.97%", tools.calc("61.2 / 245.1 * 100"))["state"] == "Unclear", "typed input")
+check(claim("MSFT FY2024 margin 24.97%", tools.calc("61.2 / 245.1 * 100"), "result")["state"] == "Unclear", "typed input")
 
 
 # Failure controls outside the named traps. A positive requires the entire claim.
@@ -48,15 +49,19 @@ BAD = [
 for text in BAD:
     r = verify.verify_numbers(text, [DATA])
     check(r["checked"] and not r["verified"], text)
+    end = verify.extract_numbers(text)[0]["end"]
+    for field in ("revenue", "NetIncomeLoss", "ProfitLoss"):
+        cited = text[:end] + f"[t1:1:{field}]" + text[end:]
+        check(not verify.verify_numbers(cited, [DATA])["verified"], cited)
 for key in ("basic_eps", "diluted_eps", "eps"):
     data = dict(DATA, results=[dict(ROW, **{key: 1.639})])
     for basis in ("basic", "diluted"):
-        x = claim(f"INTC FY2024 {basis} EPS $1.64", data)
+        x = claim(f"INTC FY2024 {basis} EPS $1.64", data, key)
         check(x["state"] == ("Unclear" if key == "eps" else "Matched to source" if key.startswith(basis) else "Conflict"),
               f"{key} {basis} {x}")
 for data in [dict(DATA, results=[dict(ROW, basis="ytd")]), dict(DATA, results=[ROW, ROW])]:
     check(claim("INTC FY2024 revenue $53.1B", data)["state"] not in ("Matched to source", "Calculated"), "no silent choice")
-check(claim("INTC FY2024 net loss attributable to Intel ($18.756B)")["state"] == "Matched to source", "never negate twice")
+check(claim("INTC FY2024 net loss attributable to Intel ($18.756B)", field="NetIncomeLoss")["state"] == "Matched to source", "never negate twice")
 check(claim("INTC FY2024 revenue $53.101B", dict(DATA, results=[dict(ROW, cik="123")]))["fact"]["filing_url"] is None,
       "different CIK cannot acquire the link")
 check(claim("INTC FY2024 revenue $53.101B", dict(DATA, results=[ROW, dict(ROW, period="FY2023", revenue=42000000000)]))["fact"]["row"] == 0,
@@ -67,10 +72,10 @@ check(claim("INTC FY2024 revenue €53.101B", translated)["state"] == "Conflict"
 check(claim("INTC FY2024 revenue $53.101B", translated)["fact"]["context"]["presentation_currency"] == "USD", "shown currency retained")
 rate = dict(DATA, results=[dict(ROW, margin=.125)], units={"margin": "fraction"})
 for mixed in ("12.5% USD", "12.5% shares", "12.5% points"):
-    check(claim(f"INTC FY2024 margin {mixed}", rate)["state"] == "Unclear", "conflicting suffix")
+    check(claim(f"INTC FY2024 margin {mixed}", rate, "margin")["state"] == "Unclear", "conflicting suffix")
 for basis in ("YTD", "year-to-date", "nine months", "quarterly"):
     subset = dict(DATA, results=[dict(ROW, basis=basis)])
-    check(not verify.verify_numbers("INTC FY2024 revenue $53.101B", [subset])["verified"], "interim figures are not annual")
+    check(not verify.verify_numbers("INTC FY2024 revenue $53.101B[t1:1:revenue]", [subset])["verified"], "interim figures are not annual")
 
 from ai import datasets  # noqa: E402
 ctx = tools.TurnContext("evidence", None)
@@ -80,7 +85,7 @@ ctx.store.put(ds)
 preview = dict(datasets.digest(ds), tool_call_id="t1")
 ctx.record("t1", "company_financials", {}, preview, False, shown=False)
 ctx.note_shown("company_financials", preview, 1000, False)
-hidden = "INTC FY2011 revenue $2,011,000"
+hidden = "INTC FY2011 revenue $2,011,000[t2:1:revenue]"
 check(not verify.verify_numbers(hidden, ctx.payloads())["verified"], "not in the sample")
 ctx.id_base = 1
 _, page, error = tools.execute("data_read", {"dataset": "t1", "match": {"period": "FY2011"}, "columns": ["revenue"]}, ctx)
