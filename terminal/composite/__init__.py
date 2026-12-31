@@ -558,6 +558,14 @@ SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys
 LATE_VIEWS.update(SEC_EVENT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SEC_EVENT_VIEWS.items()})
 
+LATE_VIEWS["shareholder_votes"] = ("composite.equity.shareholder_votes", "shareholder_votes")
+ROUTES["shareholder_votes"] = _late(*LATE_VIEWS["shareholder_votes"])
+_contract.COVERAGE["shareholder_votes"] = "us_only"
+_contract.COLUMNS["shareholder_votes"] = {
+    "support": ("pct", "votes for divided by votes for, against and withheld, in percent"),
+    **dict.fromkeys(("votes_for", "against", "withheld", "abstain"), ("count", "votes reported in the meeting results")),
+}
+
 # What a company's insiders did with its shares, Forms 3, 4 and 5 (composite/equity/insiders.py), and the summary above both (composite/equity/ownership.py)
 INSIDER_VIEWS = {v: ("composite.equity.insiders", v) for v in ("insider_people", "insider_trades", "insider_flow", "insider_names")}
 INSIDER_VIEWS["ownership"] = ("composite.equity.ownership", "ownership")
