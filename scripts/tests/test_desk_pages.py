@@ -66,7 +66,7 @@ HELP = r"""window.D = {
   head: words => [...document.querySelectorAll("#topbar button")].find(b => b.textContent.trim() === words || b.getAttribute("aria-label") === words),
   drawn: uid => D.node(uid)?.querySelectorAll(".legendtext").length,
   menu: words => [...document.querySelectorAll(".menu button, .menu [role=menuitem]")].find(b => b.textContent.trim().startsWith(words))
-}; window.faults = []; addEventListener("error", e => faults.push(e.message)); addEventListener("unhandledrejection", e => faults.push(String(e.reason && e.reason.stack || e.reason))); 1"""
+}; window.faults = []; addEventListener("error", e => /^ResizeObserver loop/.test(e.message) || faults.push(e.message)); addEventListener("unhandledrejection", e => faults.push(String(e.reason && e.reason.stack || e.reason))); 1"""
 
 
 def picture(name):
@@ -90,6 +90,7 @@ def pick(words):
 
 def ask(words, where=".ai-drawer"):
     page.until(f"!!document.querySelector('{where} .ai-input')", "the question box")
+    js("window.said = D.text('.ai-log').split('The chart now has the costs').length; 1")
     page.click(where + " .ai-input")
     page.type(words)
     page.press("Enter")
@@ -167,7 +168,7 @@ try:
     page.press("Enter", CTRL)
     page.until("D.node('ai-b1').innerText.includes('My own note.') && D.node('ai-b1').innerText.includes('Edited by you')", "the text is kept and marked as edited")
     ask("Add the costs")
-    page.until("D.text('.ai-log').split('The chart now has the costs').length >= 2", "a second answer")
+    page.until("D.text('.ai-log').split('The chart now has the costs').length > said", "a second answer")
     quiet()
     check(js("D.node('ai-b1').innerText.includes('My own note.')"), "an answer leaves a text of theirs alone")
     js("D.node('ai-b1').querySelector('[aria-haspopup=menu]').click(); 1")

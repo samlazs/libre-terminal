@@ -183,7 +183,11 @@
     }
     function remove(item) {
       var key = here(), c = card(item), name = c && c.node.querySelector(".w-title"), said = name && name.textContent.trim() || item.title || "the card";
-      return send(key, "update", { remove: [item.uid.slice(3)] }).then(function () { T.offer("Removed “" + said + "”", "Undo", function () { step("undo"); }, T.byKeyboard); }, function () {});
+      return send(key, "update", { remove: [item.uid.slice(3)] }).then(function (j) {
+        // while an answer is written, its own step stays on top: then this Undo would take back the answer
+        var top = j.workspace && j.workspace.undo_step;
+        if (top && top.by === "you") T.offer("Removed “" + said + "”", "Undo", function () { step("undo"); }, T.byKeyboard); else T.toast("Removed “" + said + "”. Undo brings it back after the answer.");
+      }, function () {});
     }
     function add(widgetId, backend, size) {
       var key = here(), body = { add: { widgetId: widgetId, backend: backend, params: {}, w: size.w, h: size.h } };
