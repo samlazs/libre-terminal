@@ -163,7 +163,7 @@ def extract_numbers(text):
         kind = facts.CURRENCIES.get(cur, cur) or suffix
         if unit in ("%", "percent", "pct", "bp", "bps", "x", "×"):
             kind = "%" if unit in ("%", "percent", "pct") else "bp" if unit.startswith("bp") else "x"
-        invalid = bool((cur and suffix) or (cur and kind != facts.CURRENCIES.get(cur, cur))
+        invalid = bool((suffix and (cur or kind != suffix)) or (cur and kind != facts.CURRENCIES.get(cur, cur))
                        or (m["sign"] and m["inner"]) or len(token) > 28)
         sign = m["sign"] or m["inner"]
         out.append(dict(raw=text[m.start():m.end()], start=m.start(), end=m.end(),
@@ -223,7 +223,11 @@ def _identity(item, f):
     label = _words(f["label"])
     if body in ("loss", "net loss") and not f["scope"]:
         return "identity"
-    if _words(f["basis"]) in ("ytd", "year to date") and "ytd" not in period:
+    basis = _words(f["basis"]).replace("-", " ")
+    if basis in ("ytd", "year to date") and "ytd" not in period:
+        return "period"
+    if re.fullmatch(r"fy\d{4}", period) and basis in ("quarter", "quarterly", "interim", "nine months", "six months",
+                                                      "three months", "3m", "6m", "9m", "ltm", "ttm"):
         return "period"
     if f["scope"] in ("attributable", "consolidated") and label in ("netincomeloss", "profitloss", "net income"):
         scope = "attributable" if "attributable to" in body else "consolidated" if "including noncontrolling interests" in body else ""

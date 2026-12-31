@@ -769,7 +769,7 @@ def _ollama_window(client, target):
         if sizes:
             return min(16384, *sizes)
     except (httpx.HTTPError, ValueError, AttributeError):
-        pass
+        return 4096  # Older servers may have no model metadata.
     return 4096
 
 

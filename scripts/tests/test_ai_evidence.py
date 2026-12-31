@@ -62,6 +62,16 @@ check(claim("INTC FY2024 revenue $53.101B", dict(DATA, results=[dict(ROW, cik="1
 check(claim("INTC FY2024 revenue $53.101B", dict(DATA, results=[ROW, dict(ROW, period="FY2023", revenue=42000000000)]))["fact"]["row"] == 0,
       "period selected")
 
+translated = dict(DATA, results=[dict(ROW, reported_currency="EUR", presentation_currency="USD")])
+check(claim("INTC FY2024 revenue €53.101B", translated)["state"] == "Conflict", "reported currency cannot label translated amounts")
+check(claim("INTC FY2024 revenue $53.101B", translated)["fact"]["context"]["presentation_currency"] == "USD", "shown currency retained")
+rate = dict(DATA, results=[dict(ROW, margin=.125)], units={"margin": "fraction"})
+for mixed in ("12.5% USD", "12.5% shares", "12.5% points"):
+    check(claim(f"INTC FY2024 margin {mixed}", rate)["state"] == "Unclear", "conflicting suffix")
+for basis in ("YTD", "year-to-date", "nine months", "quarterly"):
+    subset = dict(DATA, results=[dict(ROW, basis=basis)])
+    check(not verify.verify_numbers("INTC FY2024 revenue $53.101B", [subset])["verified"], "interim figures are not annual")
+
 from ai import datasets  # noqa: E402
 ctx = tools.TurnContext("evidence", None)
 rows = [dict(ROW, period=f"FY{year}", date=f"{year}-12-31", revenue=year*1000) for year in range(2000, 2025)]

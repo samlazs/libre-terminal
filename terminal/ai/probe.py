@@ -148,7 +148,7 @@ def _run(argv: list, env: dict, until: float) -> tuple[int, str, str]:
                         acp_client.kill_tree(p)
                     streams[pipe] = data
                 except OSError:
-                    pass
+                    acp_client.kill_tree(p)  # An incomplete stream cannot answer this probe.
 
             threads = [threading.Thread(target=drain, args=(pipe, cap), daemon=True)
                        for pipe, cap in ((p.stdout, 400_000), (p.stderr, 20_000))]

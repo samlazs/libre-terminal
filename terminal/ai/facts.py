@@ -14,7 +14,8 @@ CURRENCIES = {"$": "USD", "£": "GBP", "€": "EUR", "¥": "JPY", "₹": "INR"}
 SEC = re.compile(r"https://(?:www\.)?sec\.gov/Archives/edgar/data/(\d+)/[\w./-]+$")
 IDENTITY = ("symbol", "ticker", "entity", "name", "period", "period_label", "period_ending", "fiscal_year",
             "fiscal_period", "date", "currency", "reported_currency", "basis", "scope", "concept", "accounting_standard",
-            "filing_url", "cik", "unit", "is_ltm", "as_of", "maturity", "meeting", "cusip", "segment")
+            "filing_url", "cik", "unit", "is_ltm", "as_of", "maturity", "meeting", "cusip", "segment",
+            "presentation_currency", "period_beginning")
 
 
 class Shown(dict):
@@ -32,7 +33,7 @@ def _units(view):
 
 
 def _unit(view, field, row, data):
-    currency = row.get("reported_currency") or row.get("currency") or data.get("currency")
+    currency = row.get("presentation_currency") or row.get("currency") or row.get("reported_currency") or data.get("currency")
     unit = (data.get("units") or {}).get(field) if isinstance(data.get("units"), dict) else None
     unit = unit or (row.get("unit") if field == "value" else None)
     if view == "financials" and not unit:
@@ -173,6 +174,7 @@ def _calculation(cell, spec, key, lookup):
         return
     label, unit, scale = result
     cell.update(label=label, unit=unit, scale=scale, entity=first["entity"], period=first["period"],
+                basis=first["basis"], scope=first["scope"],
                 stale=any(f["stale"] for f in inputs.values()), issue=None)
 
 
