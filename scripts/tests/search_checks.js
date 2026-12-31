@@ -121,6 +121,26 @@
       if (s !== q.toUpperCase() && s.split(".")[0] !== q.toUpperCase() && s.replace("-", "") !== q.toUpperCase().replace(" ", "").replace("-", "") && s.split(/[.-]/)[0] !== q.toUpperCase().split(" ")[0] && C.text[i].indexOf(w) < 0 && !C.aka.some(function (a) { return a[1] === i && (a[0] === w || a[0].indexOf(w) >= 0); }) && !C.aka.some(function (a) { return a[0] === w; })) bad.push(q + " " + s);
     });
     check(!bad.length, "the start of a word opens no company: " + bad.slice(0, 12).join(", "));
+    // nor is it somebody's ticker: every phrase the word lists declare, stopped inside its last word
+    var phrases = [], stops = 0; bad = [];
+    W.topics.forEach(function (t) { phrases = phrases.concat(t[1].split("|")); });
+    W.company.forEach(function (a) { phrases = phrases.concat(a[0].split("|")); });
+    Object.keys(W.means).forEach(function (k) { phrases = phrases.concat(W.means[k].split("|")); });
+    phrases = phrases.concat(["mutual fund", "price to earnings", "cash flow", "revenue growth", "valuation multiples", "profit margin", "real estate", "bank failures", "debt maturity wall"]);
+    phrases.forEach(function (p) {
+      for (var n = p.indexOf(" ") + 2; n > 1 && n < p.length; n++) {
+        if (p.charAt(n - 1) === " " || p.charAt(n) === " ") continue;
+        var k = find(p.slice(0, n)).first; stops++;
+        if (k && /^(ask|cmd):/.test(k) && !/^ask:[a-z_]+\//.test(k) && k !== find(p).first) bad.push(p.slice(0, n) + " " + k);
+      }
+    });
+    check(stops > 1500, "the phrases were stopped inside a word (" + stops + ")");
+    check(!bad.length, "a word still being typed is nobody's ticker (" + bad.length + "): " + bad.slice(0, 12).join(", "));
+    [["price MA", "ask:MA/"], ["margins nvda", "ask:NVDA/"], ["earnings meta", "ask:META/"], ["dividend ko ", "ask:KO/"], ["chart V", "cmd:V CHART"], ["procter & gamble debt", "cmd:PG DEBT"]].forEach(function (x) {
+      var k = find(x[0]).first; check(k && k.indexOf(x[1]) === 0, "“" + x[0] + "”: a ticker that can be meant is taken (" + k + ")"); });
+    [["procter & g", null], ["procter & ga", null], ["price to", null], ["credit s", null], ["Ast", null], ["amer", null], ["JPM div", null], ["Twitt", null], ["filings k", null], ["> a", null],
+      ["export dashboard", "act:export"], ["import dashboard", "act:import"], ["occ", null], ["lien", null], ["sand", null]].forEach(function (x) { same(find(x[0]).first, x[1], "“" + x[0] + "”"); });
+    check(/^ask:AAPL\//.test(find("AAPL earn").first) && /^act:restart/.test(find("> resta").first), "the start of the one thing it can be still opens it");
     var card = { key: 1 };
     ["dividend stocks", "supply", "in", "no"].forEach(function (q) { var r = find(q), t = r.rows[0]; check(!r.first || !t.open.dash || t.score >= 400 || t.said, "“" + q + "”: a description, or one word of a title, is not opened (" + r.first + ")"); });
     r = find("coke");

@@ -294,8 +294,8 @@
     ["new-dashboard", "Create a new dashboard", "Sidebar › My dashboards", "new dashboard|create dashboard|add dashboard|new desk|my own dashboard"],
     ["add-widget", "Add a widget to this tab", "Top bar › Add widget", "add widget|add card|widget library|new card|add a chart"],
     ["refresh", "Refresh this tab", "Top bar › Refresh", "refresh|reload|refresh tab|update data"],
-    ["export", "Export layouts to a file", "Top bar › More", "export|export layout|export layouts|save layout|backup|back up"],
-    ["import", "Import layouts from a file", "Top bar › More", "import|import layout|import layouts|restore layout|load layout"],
+    ["export", "Export layouts to a file", "Top bar › More", "export|export dashboard|export dashboards|export layout|export layouts|save layout|backup|back up"],
+    ["import", "Import layouts from a file", "Top bar › More", "import|import dashboard|import dashboards|import layout|import layouts|restore layout|load layout"],
     ["keys", "Settings: API keys (EIA, BLS, FRED, Congress.gov)", "Top bar › Settings", "add key|api key|api keys|keys|add keys|settings|preferences|setup keys|key settings"],
     ["key-eia", "Add a free EIA key", "Top bar › Settings", "eia key|add eia key|energy key"],
     ["key-bls", "Add a free BLS key", "Top bar › Settings", "bls key|add bls key"],
@@ -314,17 +314,17 @@
     + "cboe nasdaq cme ice moody moodys morningstar msci block target gap square match unity visual global european africa asia pacific atlantic china japan canada india korea mexico brazil germany france israel").split(" ");
 
   /* Finance terms and abbreviations that are also tickers or begin company names, and have no page of their own: a ticker spelled like one waits for the reader. */
-  W.terms = ("adr ads aca agi agm alpha apr apy arbitrage arr aum auto bear bid bbb boom bps bust bull bullion bund buy buyer seller trader investor cagr call carry cd cdo ccc cfd churn cio clearing coin collar commodity contract core coupon cusip custody cycle dcf default delta dip dma drip "
-    + "duration ebit ebitda epu esg escrow etn euro exit fairness factor fee fico fiduciary fintech float forward franc gamma gilt gig halal hedge heloc hft hold hour index insurance insurer ira iron irr isin issue junk laddering lease lend lender lending leverage libor limit lion liquid litigation loan loss lot ltv "
-    + "macro margin mega merger micro mid mill mine mining mlp momentum moat mortgage muni nav nim noi note ntm oas offer ore otc par payment peg penny pip pipe pivot pnl pool portfolio position pound premium prime principal profit put quant quote rally ratio rebate recovery refi rebound reit repo reserve return rho rich ride roa roce roe roi roic "
-    + "rotation rule safety scalp scan score screen sector security senior service settle ship skew small solar space spac spot spread squeeze steel sterling strike strong style surge swing tail tank tax tech term theta thrift tick tier till travel treasury ttm turn turnover underwriter unit upside var vega venture vest volume warrant wash whale whip wind yen yoy ytd ytm yuan zero").split(" ");
+  W.terms = ("adr ads aca agi agm alpha apr apy arbitrage arr aum auto bear bid bbb boom bps bust bull bullion bund buy buyer seller trader investor cagr call carry cd cdo ccc cef cfd churn cio clearing coin collar commodity contract core coupon cusip custody cycle dcf default delta dip dma drip "
+    + "duration ebit ebitda epu esg escrow etn euro exit fairness factor fee fico fiduciary fintech float forward franc gamma gilt gig halal hedge heloc hft hold hour index insurance insurer ira iron irr isin issue junk laddering lease lend lender lending leverage libor lien limit lion liquid litigation loan loss lot ltv "
+    + "macro margin mega merger micro mid mill mine mining mlp momentum moat mortgage muni nav nim noi note npv ntm oas occ offer ore otc par payment peg penny pip pipe pivot pnl pool portfolio position pound premium prime principal profit put quant quote rally ratio rebate recovery refi rebound reit repo reserve return rho rich ride roa roce roe roi roic "
+    + "rotation rule safety scalp scan score screen sector security senior service settle sga ship skew small solar space spac spot spread squeeze steel sterling strike strong style surge swing tail tank tax tech term theta thrift tick tier till travel treasury ttm turn turnover underwriter unit upside var vega venture vest volume warrant wash whale whip wind yen yoy ytd ytm yuan zero").split(" ");
 
   /* Everyday words that are tickers of listed companies or funds. In small letters they wait for the reader, in capitals they are the ticker. */
   W.common = ("act ago aim air amp ant apt arm ash atom aura ball band bar bark beam beat beep bird bit bolt boot bot box brag cake calm camp cane caps care cars cask cast cent chef chow cold con cook cop cub cube cue cull curb dare dash deck "
     + "deft dole dorm drug earn ears echo eco egg ego elf ever eye fact fate feed fit five fix flex fly foil form four fox frog fury fuse game gel gift glad glue golf grow gut guts hawk help here hit hive holo hood host hum hut icon inn "
     + "jack jets keel kids lad lake lark lens less lime link lode loop luck lung mama mane maps mars mask mass mat math max maze med mesh miss mist mob morn moss nano neon newt nine odd opal oust owl pack pal park path pen pets pew pine "
     + "plow plug plus poet pole pony prim prop pump purr quad race rail rain rare rave reed ref rely rig rime riot rite road rock root rum sail seat seed self shoe shoo shop shot shy silo skin sky slab snap snow soar son song soul "
-    + "stag stem step stew stub swag swim tags tap task ten tile tip tops tour trip tusk twin vet watt wave way wing wink wolf wrap zip zone").split(" ");
+    + "sand stag stem step stew stub swag swim tags tap task ten tile tip tops tour trip tusk twin vet watt wave way wing wink wolf wrap zip zone").split(" ");
 
   /* Words that begin or stand in many titles and name none of them. */
   W.vague = "average weekly monthly daily annual quarterly total new number level levels change changes rate rates index percent share type all other median real nominal net gross top main selected series summary detail details key".split(" ");
