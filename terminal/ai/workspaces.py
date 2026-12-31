@@ -14,7 +14,8 @@ Items are of five kinds, each checked before it is stored:
   kpi    a strip of 1-6 tiles, each one cell of a recorded answer or one calc result (and an optional bound delta).
 Formats are declared, never inferred from values: usd_compact is raw dollars, bn_usd / mn_usd are figures already in
 billions / millions, percent is already in percent and fraction_pct a decimal shown as a percent.
-Every change keeps an undo snapshot (HISTORY deep); pack_layout() places items on the 40-column grid without overlap.
+Every change is one step to undo, all changes of one answer together (desk.py, which also holds the grid). An answer
+never moves, changes or removes a block the person touched while it was being written.
 to_user_dashboard() exports a user:<slug> dashboard the page can save; this module never writes state.json.
 """
 
@@ -33,6 +34,8 @@ import local_paths
 from composite.core import contract
 from composite.core.num import finite
 
+from . import desk
+
 ID_RE = re.compile(r"^[a-z0-9_-]{4,40}$")
 ITEM_ID_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 TICKER_RE = re.compile(r"^[A-Za-z0-9^][A-Za-z0-9.^=_-]{0,23}$")
@@ -43,7 +46,7 @@ GRID_COLS = 40
 MAX_CARDS = 12
 MAX_ITEMS = 24
 MAX_WORKSPACES = 200
-HISTORY = 25
+HISTORY = desk.HISTORY
 MAX_BRIEF = 24_000
 MAX_TITLE = 120
 MAX_PARAM = 200
@@ -57,7 +60,7 @@ MAX_CALC_ROWS = 60
 MAX_CHAT = 20
 MAX_TILES = 6
 KINDS = ("card", "brief", "chart", "table", "kpi")
-SIZES = {"brief": (GRID_COLS, 10), "chart": (20, 12), "table": (20, 12), "card": (14, 16), "kpi": (GRID_COLS, 4)}
+SIZES = {"brief": (20, 15), "chart": (20, 15), "table": (20, 15), "card": (14, 16), "kpi": (GRID_COLS, 6)}
 FORMATS = ("number", "int", "usd", "currency", "usd_compact", "bn_usd", "mn_usd", "percent", "fraction_pct", "bp", "multiple")
 DELTA_FORMATS = FORMATS + ("delta_pct", "delta_fraction_pct", "delta_bp")
 CHART_TYPES = ("line", "bar", "stacked_bar", "combo", "scatter")
@@ -68,10 +71,11 @@ _NON_US = re.compile(r"\.(?:[A-Za-z]{2,4}|[LTFVltfv])$|^\d+\.|^\^|=")     # Yaho
 
 _lock = threading.RLock()
 _cat_cache: dict = {}
+_live: set = set()              # answers being written now; after a restart no desk is still waiting for one
 
 
 class WorkspaceError(ValueError):
-    """A refused change: kind is input (bad request), not_found or limit."""
+    """A refused change: kind is input (bad request), not_found, limit or conflict."""
 
     def __init__(self, message: str, kind: str = "input"):
         super().__init__(message)
@@ -174,8 +178,13 @@ def _path(ws_id: str) -> Path:
     return ws_dir() / f"{check_id(ws_id)}.json"
 
 
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
 def _write(ws: dict) -> None:
     p = _path(ws["id"])
+    ws["rev"] = int(ws.get("rev") or 0) + 1          # every write counts: a page never takes an older desk for the newer one
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".ws-", suffix=".tmp", dir=str(p.parent))
     try:
@@ -203,13 +212,21 @@ def _read(ws_id: str) -> dict:
     ws.setdefault("undo", [])
     ws.setdefault("redo", [])
     ws.setdefault("chat", [])
-    return ws
+    if (ws.get("_open") or {}).get("turn") not in _live:
+        ws.pop("_open", None)
+    return desk.migrate(ws)
+
+
+def _step_view(steps: list):
+    return {k: steps[-1].get(k) for k in ("id", "by", "turn", "added", "changed", "moved", "removed")} if steps else None
 
 
 def public(ws: dict) -> dict:
-    """The workspace as the page sees it (history depths instead of the snapshots)."""
-    out = {k: v for k, v in ws.items() if k not in ("undo", "redo", "_handles")}
-    out["items"] = [{k: v for k, v in it.items() if k != "_recipient"} for it in ws.get("items", [])]
+    """The workspace as the page sees it: the last step instead of the history, and a short word for each block's data."""
+    out = {k: v for k, v in ws.items() if k not in ("undo", "redo") and not k.startswith("_")}
+    out["items"] = [dict({k: v for k, v in it.items() if not k.startswith("_")},
+                         **({} if it.get("kind") == "brief" else {"sig": desk.data_sig(it)})) for it in ws.get("items", [])]
+    out["undo_step"], out["redo_step"] = _step_view(ws.get("undo") or []), _step_view(ws.get("redo") or [])
     out["can_undo"], out["can_redo"] = bool(ws.get("undo")), bool(ws.get("redo"))
     out["cards"] = sum(1 for it in ws.get("items", []) if it.get("kind") == "card")
     return out
@@ -234,8 +251,8 @@ def create(title: str = "") -> dict:
         if d.exists() and sum(1 for _ in d.glob("*.json")) >= MAX_WORKSPACES:
             raise WorkspaceError(f"At most {MAX_WORKSPACES} workspaces; delete one first.", "limit")
         ws_id = "ws-" + secrets.token_hex(6)
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        ws = {"id": ws_id, "v": 1, "title": _clean_title(title, "Untitled workspace") or "Untitled workspace",
+        now = _now()
+        ws = {"id": ws_id, "v": desk.FORMAT, "title": _clean_title(title, "Untitled workspace") or "Untitled workspace",
               "created": now, "updated": now, "items": [], "chat": [], "undo": [], "redo": []}
         _write(ws)
         return ws
@@ -273,47 +290,131 @@ def delete(ws_id: str) -> bool:
             raise WorkspaceError("No such workspace.", "not_found") from None
 
 
-def _snapshot(ws: dict) -> dict:
-    return json.loads(json.dumps({"title": ws.get("title"), "items": ws.get("items", [])}))
+def _mutate(ws_id: str, fn, *, turn: str | None = None, hand: bool = False, same: tuple = (), first=None):
+    """Load, apply fn(ws) -> result, find places, remember the step, write. Returns (ws, result).
 
+    An answer's new and moved blocks go to free places, and nothing else moves. The person's own change packs the grid as
+    every dashboard does; `first` is the block they dragged. `same`: blocks whose content they edited; the edit is not
+    repeated below the answer's step when the answer had already changed that content."""
+    def change(ws, before):
+        result = fn(ws)
+        was = {it["id"]: it for it in before["items"]}
+        for it in ws["items"]:
+            dw, dh = SIZES.get(it.get("kind"), (14, 12))
+            it["w"], it["h"] = _clamp(it.get("w"), desk.MIN_W, GRID_COLS, dw), _clamp(it.get("h"), desk.MIN_H, 60, dh)
+        moved = [it["id"] for it in ws["items"] if it["id"] not in was
+                 or any(it.get(k) != was[it["id"]].get(k) for k in desk.PLACE)]
+        if turn and _made_at_once(ws, before, turn):
+            desk.arrange(ws["items"])
+        else:
+            desk.place_new(ws["items"], [i for i in moved if not hand or i not in was])
+        if hand:
+            desk.compact(ws["items"], first)
+        return result, moved
 
-def _mutate(ws_id: str, fn):
-    """Load, apply fn(ws) -> result, keep an undo snapshot, pack, write. Returns (ws, result)."""
     with _lock:
         ws = _read(check_id(ws_id))
-        before = _snapshot(ws)
-        result = fn(ws)
-        if _snapshot(ws) != before:
-            ws["undo"] = (ws.get("undo") or [])[-(HISTORY - 1):] + [before]
-            ws["redo"] = []
-            ws["items"] = pack_layout(ws["items"])
-            ws["updated"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        before = desk.state(ws)
+        result, moved = change(ws, before)
+        now = desk.state(ws)
+        if now != before:
+            here = {it["id"]: desk.content(it) for it in before["items"]}
+
+            def replay(base):
+                mine = {it["id"]: desk.content(it) for it in base["items"]}
+                if any(mine.get(i) != here.get(i) for i in same):
+                    return None
+                try:
+                    change(base, json.loads(json.dumps(base)))
+                except WorkspaceError:
+                    return None
+                return base
+            if hand and ws.get("_open"):
+                edited = [i for i, c in here.items() if c != {it["id"]: desk.content(it) for it in ws["items"]}.get(i)]
+                ws["_open"]["touched"] = sorted({*ws["_open"]["touched"], *edited, *([first] if first else moved)})
+            desk.record(ws, before, turn=turn, hand=hand, replay=replay)
+            ws["updated"] = _now()
             _write(ws)
         return ws, result
 
 
-def undo(ws_id: str) -> dict:
+def _made_at_once(ws: dict, before: dict, turn: str) -> bool:
+    """True while an answer fills an empty desk, gives no block a place of its own and the person has touched none."""
+    top = ws["undo"][-1] if ws["undo"] else {}
+    empty = not top.get("order") if top.get("turn") == turn else not before["items"]
+    return empty and not (ws.get("_open") or {}).get("touched") and all(it.get("_auto") for it in ws["items"])
+
+
+def begin_turn(ws_id: str, turn: str, only: str | None = None) -> None:
+    """An answer starts: from now on, blocks the person touches are theirs. only: the one block the question is about."""
     with _lock:
         ws = _read(check_id(ws_id))
-        if not ws["undo"]:
-            raise WorkspaceError("Nothing to undo.", "input")
-        ws["redo"] = (ws["redo"] + [_snapshot(ws)])[-HISTORY:]
-        snap = ws["undo"].pop()
-        ws["title"], ws["items"] = snap["title"], snap["items"]
+        if only:
+            _find(ws, only)
+        _live.add(turn)
+        ws["_open"] = {"turn": turn, "touched": [], "only": only}
+        _write(ws)
+
+
+def finish_turn(ws_id: str, turn: str) -> dict:
+    """An answer ends, whichever way: close the gaps it left, note what its texts were written from, and say what it did:
+    {step, added, changed, moved, removed}, empty when it left the desk as it was."""
+    with _lock:
+        ws = _read(check_id(ws_id))
+        _live.discard(turn)
+        mine = (ws.get("_open") or {}).get("turn") == turn
+        touched = ws["_open"]["touched"] if mine else ()
+        if mine:
+            ws.pop("_open")
+        if ws["undo"] and ws["undo"][-1].get("turn") == turn:
+            before = desk.state(ws)
+            desk.compact(ws["items"], fixed=touched)
+            if _made_at_once(ws, before, turn) and not touched:
+                desk.fill(ws["items"])
+            for it in ws["items"]:
+                it.pop("_auto", None)
+            desk.note_basis(ws, turn)
+            if desk.state(ws) != before:
+                desk.record(ws, before, turn=turn)
+        elif not mine:
+            return {}
+        _write(ws)
+        top = _step_view(ws["undo"])
+        return top if top and top.get("turn") == turn else {}
+
+
+def _guard(ws: dict, turn, item_id=None) -> None:
+    """Refuse an answer's change to a block the person touched meanwhile, or to any but the one the question is about."""
+    now = ws.get("_open") or {}
+    if not turn or now.get("turn") != turn:
+        return
+    if item_id in now["touched"]:
+        raise WorkspaceError(f"The person changed {item_id} while you were working: leave it as it is and say so.", "conflict")
+    if now.get("only") and item_id != now["only"]:
+        raise WorkspaceError(f"This question is about {now['only']} only: change nothing else.", "conflict")
+
+
+def _step(ws_id: str, source: str, target: str, step) -> dict:
+    with _lock:
+        ws = _read(check_id(ws_id))
+        if ws.get("_open"):
+            raise WorkspaceError("An answer is being written on this desk. Undo is possible when it has ended.", "conflict")
+        if not ws[source]:
+            raise WorkspaceError(f"Nothing to {source}.", "input")
+        if step is not None and ws[source][-1].get("id") != step:
+            raise WorkspaceError("This desk changed in another window. Look at it again.", "conflict")
+        desk.swap(ws, source, target)
+        ws["updated"] = _now()
         _write(ws)
         return ws
 
 
-def redo(ws_id: str) -> dict:
-    with _lock:
-        ws = _read(check_id(ws_id))
-        if not ws["redo"]:
-            raise WorkspaceError("Nothing to redo.", "input")
-        ws["undo"] = (ws["undo"] + [_snapshot(ws)])[-HISTORY:]
-        snap = ws["redo"].pop()
-        ws["title"], ws["items"] = snap["title"], snap["items"]
-        _write(ws)
-        return ws
+def undo(ws_id: str, step=None) -> dict:
+    return _step(ws_id, "undo", "redo", step)
+
+
+def redo(ws_id: str, step=None) -> dict:
+    return _step(ws_id, "redo", "undo", step)
 
 
 def remember_handles(ws_id, calls, derived):
@@ -342,40 +443,12 @@ def _clamp(v, lo: int, hi: int, default: int) -> int:
 
 
 def pack_layout(items: list) -> list:
-    """Items placed on the 40-column grid without overlap: items marked `placed` keep their spot when it is free and
-    inside the grid; every other one goes to the lowest, then left-most, free spot (deterministic)."""
-    occupied: set = set()
-
-    def free(x, y, w, h):
-        return all((cx, cy) not in occupied for cy in range(y, y + h) for cx in range(x, x + w))
-
-    def take(x, y, w, h):
-        occupied.update((cx, cy) for cy in range(y, y + h) for cx in range(x, x + w))
-
-    out = [dict(it) for it in items]
+    """Every block in the first free place (deterministic)."""
+    out = [dict(it, id=it.get("id") or f"_{n}") for n, it in enumerate(items)]
     for it in out:
         dw, dh = SIZES.get(it.get("kind"), (14, 12))
-        it["w"] = _clamp(it.get("w"), 4, GRID_COLS, dw)
-        it["h"] = _clamp(it.get("h"), 3, 60, dh)
-    pending = []
-    for it in out:
-        x, y = it.get("x"), it.get("y")
-        if (it.get("placed") and isinstance(x, int) and isinstance(y, int) and 0 <= x and x + it["w"] <= GRID_COLS
-                and 0 <= y and free(x, y, it["w"], it["h"])):
-            take(x, y, it["w"], it["h"])
-        else:
-            it.pop("placed", None)
-            pending.append(it)
-    for it in pending:
-        w, h = it["w"], it["h"]
-        y = 0
-        while True:
-            spot = next((x for x in range(0, GRID_COLS - w + 1) if free(x, y, w, h)), None)
-            if spot is not None:
-                it["x"], it["y"] = spot, y
-                take(spot, y, w, h)
-                break
-            y += 1
+        it["w"], it["h"] = _clamp(it.get("w"), desk.MIN_W, GRID_COLS, dw), _clamp(it.get("h"), desk.MIN_H, 60, dh)
+    desk.place_new(out, [it["id"] for it in out])
     return out
 
 
@@ -392,8 +465,8 @@ def _grid_int(spec: dict, k: str, lo: int, hi: int):
 
 
 def apply_position(item: dict, spec: dict, *, require_pair: bool = True) -> None:
-    """Copy w / h and an asked-for slot (x and y) from a tool's arguments onto an item. A slot marks the item placed:
-    pack_layout keeps it there when it is free, else packs it elsewhere without overlap."""
+    """Copy w / h and an asked-for slot (x and y) from a tool's arguments onto an item. It gets the slot when it is free,
+    else the next free place (desk.place_new)."""
     vals = {k: _grid_int(spec, k, lo, hi) for k, lo, hi in _GRID_BOUNDS}
     for k in ("w", "h"):
         if vals[k] is not None:
@@ -410,7 +483,8 @@ def apply_position(item: dict, spec: dict, *, require_pair: bool = True) -> None
     w = item.get("w") if isinstance(item.get("w"), int) else SIZES.get(item.get("kind"), (14, 12))[0]
     if x + w > GRID_COLS:
         raise WorkspaceError(f"x {x} + width {w} would leave the {GRID_COLS}-column grid.")
-    item.update(x=x, y=y, placed=True)
+    item.update(x=x, y=y)
+    item.pop("_auto", None)
 
 
 def overlaps(items: list) -> bool:
@@ -437,12 +511,37 @@ def _counts(ws: dict) -> tuple:
     return cards, len(ws["items"])
 
 
-def _check_room(ws: dict, kind: str) -> None:
+def _check_room(ws: dict, kind: str, replacing: dict | None = None) -> None:
     cards, total = _counts(ws)
+    if replacing is not None:
+        total, cards = total - 1, cards - (replacing.get("kind") == "card")
     if total >= MAX_ITEMS:
         raise WorkspaceError(f"A workspace holds at most {MAX_ITEMS} items; remove one first.", "limit")
     if kind == "card" and cards >= MAX_CARDS:
         raise WorkspaceError(f"A workspace holds at most {MAX_CARDS} live data cards; remove one first.", "limit")
+
+
+def _put(ws: dict, item: dict, prefix: str, spec: dict, turn, fit=None) -> str:
+    """Add the item, or put it in the place of the block named replace_item_id (which keeps its id, place and size)."""
+    rid = spec.get("replace_item_id")
+    old = _find(ws, rid) if rid else None
+    if old is not None and old.get("kind") == "brief":
+        raise WorkspaceError("Change a text with workspace_set_brief.")
+    _guard(ws, turn, rid)
+    _check_room(ws, item["kind"], old)
+    at = len(ws["items"]) if old is None else ws["items"].index(old)
+    ws["items"][at:at + 1] = []
+    if fit:
+        fit(ws)
+    item["id"] = rid or _new_item_id(ws, prefix)
+    if turn:
+        item["turn"] = turn
+    if old is not None:
+        item.update({k: old[k] for k in desk.PLACE if spec.get(k) is None})
+    if spec.get("x") is None and (old is None or old.get("_auto")):
+        item["_auto"] = True
+    ws["items"].insert(at, item)
+    return item["id"]
 
 
 def _param_value(name: str, v, coverage: str):
@@ -500,18 +599,15 @@ def validate_card(spec: dict, catalog: dict | None = None) -> dict:
     return item
 
 
-def add_card(ws_id: str, spec: dict, catalog: dict | None = None, *, recipient=None) -> tuple:
+def add_card(ws_id: str, spec: dict, catalog: dict | None = None, *, recipient=None, turn=None, hand=False) -> tuple:
     item = validate_card(spec, catalog)
     if recipient:
         item["_recipient"] = recipient
     apply_position(item, spec)
 
     def fn(ws):
-        _check_room(ws, "card")
-        item["id"] = _new_item_id(ws, "c")
-        ws["items"].append(item)
-        return item["id"]
-    return _mutate(ws_id, fn)
+        return _put(ws, dict(item), "c", spec, turn)
+    return _mutate(ws_id, fn, turn=turn, hand=hand)
 
 
 def _find(ws: dict, item_id) -> dict:
@@ -523,7 +619,8 @@ def _find(ws: dict, item_id) -> dict:
     raise WorkspaceError(f"No item {item_id!r} in this workspace.", "not_found")
 
 
-def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = None, *, recipient=None) -> tuple:
+def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = None, *, recipient=None, turn=None,
+                hand=False) -> tuple:
     if not isinstance(changes, dict):
         raise WorkspaceError("changes must be an object.")
 
@@ -533,6 +630,7 @@ def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = 
 
     def fn(ws):
         it = _find(ws, item_id)
+        _guard(ws, turn, item_id)
         pos = {k: changes[k] for k in ("x", "y", "w", "h") if changes.get(k) is not None}
         if it.get("kind") == "card":
             spec = {"widgetId": it["widgetId"], "backend": it["backend"], "params": dict(it.get("params") or {}),
@@ -554,21 +652,23 @@ def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = 
                                      "position and size.")
             if changes.get("title") is not None:
                 it["title"] = _clean_title(changes["title"], it.get("title") or "") or it.get("title")
+                if it.get("_recipient") != recipient:
+                    it.pop("_recipient", None)
         apply_position(it, pos, require_pair=False)
         return item_id
-    return _mutate(ws_id, fn)
+    return _mutate(ws_id, fn, turn=turn, hand=hand, same=(item_id,) if {"params", "title"} & set(changes) else ())
 
 
-def remove_item(ws_id: str, item_id: str) -> tuple:
+def remove_item(ws_id: str, item_id: str, *, turn=None) -> tuple:
     def fn(ws):
         it = _find(ws, item_id)
+        _guard(ws, turn, item_id)
         ws["items"].remove(it)
         return item_id
-    return _mutate(ws_id, fn)
+    return _mutate(ws_id, fn, turn=turn)
 
 
-def set_brief(ws_id: str, markdown: str, *, verification: dict | None = None, allowed_urls: list | None = None) -> tuple:
-    """Replace the workspace brief (markdown already passed through verify.sanitize_links by the caller)."""
+def _check_text(markdown) -> None:
     if not isinstance(markdown, str) or not markdown.strip():
         raise WorkspaceError("The brief must be non-empty markdown.")
     if len(markdown) > MAX_BRIEF:
@@ -576,20 +676,45 @@ def set_brief(ws_id: str, markdown: str, *, verification: dict | None = None, al
     if _HTML.search(markdown):
         raise WorkspaceError("The brief cannot contain raw HTML or script links; write markdown.")
 
+
+def _text_rows(markdown: str, w: int) -> int:
+    """Rows a text of this width needs, so that a short one shows whole and a long one scrolls."""
+    lines = sum(1 + len(line) // max(20, int(w * 6.2)) for line in markdown.splitlines() if line.strip())
+    gaps = markdown.count("\n\n") * 0.35
+    return max(8, min(26, round(3.5 + lines * 1.15 + gaps)))
+
+
+def set_brief(ws_id: str, markdown: str, *, verification: dict | None = None, allowed_urls: list | None = None,
+              spec: dict | None = None, recipient=None, turn=None) -> tuple:
+    """Write the desk's text, or change it in place (markdown already passed through verify.sanitize_links by the caller).
+    A text the person edited stays: the answer's text becomes a block of its own, unless the question is about that text."""
+    _check_text(markdown)
+    spec = {k: v for k, v in (spec or {}).items() if k in ("title", "item_id", *desk.PLACE)}
+
     def fn(ws):
-        old = next((it for it in ws["items"] if it.get("kind") == "brief"), None)
+        now = ws.get("_open") or {}
+        texts = {it["id"]: it for it in ws["items"] if it.get("kind") == "brief"}
+        free = [i for i, it in texts.items() if not it.get("edited_at") and i not in now.get("touched", ())]
+        if spec.get("item_id") and _find(ws, spec["item_id"]) and spec["item_id"] not in texts:
+            raise WorkspaceError(f"{spec['item_id']} is not a text.")
+        pick = now["only"] if now.get("only") in texts else spec.get("item_id") or (free[-1] if free else None)
+        old = texts.get(pick) if pick in free or pick == now.get("only") else None
+        _guard(ws, turn, old["id"] if old else None)
         if old is None:
             _check_room(ws, "brief")
             old = {"kind": "brief", "id": _new_item_id(ws, "b")}
             ws["items"].insert(0, old)
-        old["markdown"] = markdown
-        old["verification"] = verification or {"verified": [], "unverified": [], "checked": 0}
-        old["allowed_urls"] = list(allowed_urls or [])[:50]
-        old.setdefault("w", GRID_COLS)
-        old["h"] = max(6, min(30, 6 + len(markdown) // 300))
-        old.pop("placed", None)
+            w = spec.get("w") if isinstance(spec.get("w"), int) else SIZES["brief"][0]
+            old.update(w=w, h=_text_rows(markdown, w), **({"_auto": True} if spec.get("x") is None else {}))
+        for k in ("edited_at", "basis", "_recipient"):
+            old.pop(k, None)
+        old.update(markdown=markdown, written_at=_now(), allowed_urls=list(allowed_urls or [])[:50],
+                   verification=verification or {"figures": [], "verified": [], "unverified": [], "checked": 0},
+                   title=_clean_title(spec.get("title"), old.get("title") or "Summary") or "Summary")
+        old.update({**({"turn": turn} if turn else {}), **({"_recipient": recipient} if recipient else {})})
+        apply_position(old, spec)
         return old["id"]
-    return _mutate(ws_id, fn)
+    return _mutate(ws_id, fn, turn=turn)
 
 
 def _rows_of(payload) -> list:
@@ -868,6 +993,14 @@ def _stride(rows: list, cap: int) -> list:
     return [rows[int(i * step)] for i in range(cap)]
 
 
+def _written(item: dict, cache: dict, recipient) -> None:
+    """When the data in the block was read (the oldest of its answers), and for whom it was written."""
+    ats = [cache[t]["at"] for t in desk.calls_of(item) if isinstance(cache.get(t), dict) and cache[t].get("at")]
+    item["read_at"] = min(ats) if ats else _now()
+    if recipient:
+        item["_recipient"] = recipient
+
+
 def _store_meta(rec: dict, x, ys: list) -> dict:
     """The persisted binding of a store-bound item: {dataset, binding: {view, tool, params, x, y}} for a raw view's
     answer, {dataset, recipe: {..., x, y}} for a derived dataset."""
@@ -957,7 +1090,7 @@ def _fit_snapshot(ws: dict, item: dict, shrink) -> None:
         item["downsampled"] = True
 
 
-def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
+def add_chart(ws_id: str, spec: dict, cache: dict, *, recipient=None, turn=None) -> tuple:
     """A chart bound to recorded tool answers of this turn: rows of `x_field` and numeric `y_fields` (and `y2_fields`)
     copied from one answer, series of other answers, reference lines from the data or from calc results."""
     if not isinstance(spec, dict):
@@ -1037,6 +1170,7 @@ def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
         lab = _short_label(spec.get(k), k)
         if lab:
             item[k] = lab
+    _written(item, cache, recipient)
     apply_position(item, spec)
 
     def shrink(cap):
@@ -1049,12 +1183,8 @@ def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
                                  for r in _downsample(bound, [ser["y_field"]], cap, sdesc)]
 
     def fn(ws):
-        _check_room(ws, "chart")
-        _fit_snapshot(ws, item, shrink)
-        item["id"] = _new_item_id(ws, "g")
-        ws["items"].append(item)
-        return item["id"]
-    return _mutate(ws_id, fn)
+        return _put(ws, item, "g", spec, turn, lambda ws: _fit_snapshot(ws, item, shrink))
+    return _mutate(ws_id, fn, turn=turn)
 
 
 def _join_key(v):
@@ -1077,7 +1207,7 @@ def _sort_rows(rows: list, col: str, desc: bool) -> list:
     return nums + texts + none + pins
 
 
-def add_table(ws_id: str, spec: dict, cache: dict) -> tuple:
+def add_table(ws_id: str, spec: dict, cache: dict, *, recipient=None, turn=None) -> tuple:
     """A table from one recorded tool answer (some columns, other answers left-joined on a key) or from recorded calc
     results (single or batch), with declared headers and formats and an optional sort."""
     if not isinstance(spec, dict):
@@ -1187,14 +1317,12 @@ def add_table(ws_id: str, spec: dict, cache: dict) -> tuple:
         item["calc_call_ids"] = list(dict.fromkeys(calc_ids))
     if store_meta:
         item.update(store_meta)
+    _written(item, cache, recipient)
     apply_position(item, spec)
 
     def fn(ws):
-        _check_room(ws, "table")
-        item["id"] = _new_item_id(ws, "t")
-        ws["items"].append(item)
-        return item["id"]
-    return _mutate(ws_id, fn)
+        return _put(ws, item, "t", spec, turn)
+    return _mutate(ws_id, fn, turn=turn)
 
 
 _TILE_KEYS = frozenset({"label", "tool_call_id", "field", "row_index", "match", "calc_call_id", "calc_label", "format",
@@ -1296,7 +1424,7 @@ def _tile(t, i: int, cache: dict) -> tuple:
     return out, payloads
 
 
-def add_kpi_strip(ws_id: str, spec: dict, cache: dict) -> tuple:
+def add_kpi_strip(ws_id: str, spec: dict, cache: dict, *, recipient=None, turn=None) -> tuple:
     """A strip of 1-6 KPI tiles; every value and delta is one cell of a recorded answer or one calc result."""
     if not isinstance(spec, dict):
         raise WorkspaceError("A KPI strip must be an object.")
@@ -1317,49 +1445,109 @@ def add_kpi_strip(ws_id: str, spec: dict, cache: dict) -> tuple:
             "sources": _merge_sources(*srcs), "as_of": as_of}
     if len(currencies) == 1:
         item["currency"] = next(iter(currencies))
+    _written(item, cache, recipient)
     apply_position(item, spec)
 
     def fn(ws):
-        _check_room(ws, "kpi")
-        item["id"] = _new_item_id(ws, "k")
-        ws["items"].append(item)
-        return item["id"]
-    return _mutate(ws_id, fn)
+        return _put(ws, item, "k", spec, turn)
+    return _mutate(ws_id, fn, turn=turn)
+
+
+def _slot(ws: dict, p) -> dict:
+    if not isinstance(p, dict):
+        raise WorkspaceError("layout must be a list of {id, x, y, w, h}.")
+    it = _find(ws, p.get("id"))
+    vals = {}
+    for k, lo, hi in (("x", 0, GRID_COLS - 1), ("y", 0, 10_000), ("w", 4, GRID_COLS), ("h", 3, 60)):
+        v = p.get(k, it.get(k))
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+            raise WorkspaceError(f"layout {k} of {it['id']} is out of range.")
+        vals[k] = v
+    if vals["x"] + vals["w"] > GRID_COLS:
+        raise WorkspaceError(f"{it['id']} would leave the {GRID_COLS}-column grid.")
+    it.update(vals)
+    return it
+
+
+def _edit_text(it: dict, text: dict) -> None:
+    """The person's words: figures in lines they left alone keep their mark, every other mark goes."""
+    if it.get("kind") != "brief":
+        raise WorkspaceError("Only a text can be edited.")
+    new = text.get("markdown")
+    _check_text(new)
+    check = it.get("verification") or {}
+    kept = desk.keep_figures(it.get("markdown") or "", new, check.get("figures") or [])
+    good = {(f["start"], f["end"]) for f in kept}
+    urls = re.findall(r"https?://[^\s)>\]\"']+", new)
+    it.update(markdown=new, edited_at=_now(), verification={"figures": kept, "checked": len(good), "verified": [], "unverified": []},
+              allowed_urls=list(dict.fromkeys([*(it.get("allowed_urls") or []), *urls]))[:50])
+    it.pop("_recipient", None)
+
+
+_EDITS = {"title", "layout", "remove", "move", "text", "card", "add"}
 
 
 def update(ws_id: str, body: dict) -> dict:
-    """The page's own edits: {title?, layout?: [{id, x, y, w, h}], remove?: [ids]}."""
-    if not isinstance(body, dict) or not body or set(body) - {"title", "layout", "remove"}:
-        raise WorkspaceError("Send {title}, {layout: [{id, x, y, w, h}]} and/or {remove: [ids]}.")
+    """The page's own edits: {title}, {move: {id, x, y, w, h}} (one block dragged, the rest closes up as on a dashboard),
+    {layout: [{id, x, y, w, h}]}, {remove: [ids]}, {text: {id, markdown, was}}, {card: {id, title?, params?}}, {add: card}."""
+    if not isinstance(body, dict) or not body or set(body) - _EDITS:
+        raise WorkspaceError(f"Send one or more of: {', '.join(sorted(_EDITS))}.")
+    text, card, move = body.get("text"), body.get("card"), body.get("move")
+    for k in ("text", "card", "move", "add"):
+        if k in body and not isinstance(body[k], dict):
+            raise WorkspaceError(f"{k} must be an object.")
+    if card:
+        return update_card(ws_id, card.get("id"), {k: card[k] for k in ("title", "params") if k in card}, hand=True)[0]
+    if body.get("add"):
+        return add_card(ws_id, body["add"], hand=True)[0]
 
     def fn(ws):
         if "title" in body:
             ws["title"] = _clean_title(body["title"]) or ws["title"]
         for item_id in body.get("remove") or []:
             ws["items"].remove(_find(ws, item_id))
+        if text:
+            it = _find(ws, text.get("id"))
+            if "was" in text and text["was"] != it.get("markdown"):
+                raise WorkspaceError("This text was changed meanwhile. Your version is still in the box; copy it before you look at the new one.", "conflict")
+            _edit_text(it, text)
+        if move:
+            _slot(ws, move)
         lay = body.get("layout")
         if lay is not None:
             if not isinstance(lay, list) or len(lay) > MAX_ITEMS:
                 raise WorkspaceError("layout must be a list of {id, x, y, w, h}.")
-            for p in lay:
-                if not isinstance(p, dict):
-                    raise WorkspaceError("layout must be a list of {id, x, y, w, h}.")
-                it = _find(ws, p.get("id"))
-                vals = {}
-                for k, lo, hi in (("x", 0, GRID_COLS - 1), ("y", 0, 10_000), ("w", 4, GRID_COLS), ("h", 3, 60)):
-                    v = p.get(k, it.get(k))
-                    if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
-                        raise WorkspaceError(f"layout {k} of {it['id']} is out of range.")
-                    vals[k] = v
-                if vals["x"] + vals["w"] > GRID_COLS:
-                    raise WorkspaceError(f"{it['id']} would leave the {GRID_COLS}-column grid.")
-                it.update(vals, placed=True)
-            placed = [it for it in ws["items"] if it.get("placed")]
-            if overlaps(placed):
+            if overlaps([_slot(ws, p) for p in lay]):
                 raise WorkspaceError("Those positions overlap.")
         return None
-    ws, _ = _mutate(ws_id, fn)
+    ws, _ = _mutate(ws_id, fn, hand=True, first=move.get("id") if move else None, same=(text["id"],) if text else ())
     return ws
+
+
+def store_refresh(ws_id: str, item_id: str, port: int | None) -> dict:
+    """Read a block's data again and keep it (one step to undo). The block stays as it was when that is not possible."""
+    item = _find(get(ws_id), item_id)
+    fresh = refresh_item(item, port)
+
+    def fn(ws):
+        it = _find(ws, item_id)
+        if desk.data_sig(it) != desk.data_sig(item):
+            raise WorkspaceError("This block was changed meanwhile. Refresh it again.", "conflict")
+        keep_refresh(it, fresh)
+        _fit_snapshot({"items": [i for i in ws["items"] if i is not it]}, it, lambda cap: it.update(rows=_stride(fresh["rows"], cap)))
+    return _mutate(ws_id, fn, hand=True, same=(item_id,))[0]
+
+
+def keep_refresh(it: dict, fresh: dict) -> dict:
+    """A block with newly read data in it (also for a block kept on a dashboard)."""
+    it.update(rows=fresh["rows"], as_of=fresh.get("as_of"), sources=fresh.get("sources") or it.get("sources"), read_at=_now())
+    for k, src in (("snapshot_as_of", "as_of"), ("points", "points"), ("rows_total", "rows_total"), ("currency", "currency")):
+        if k in it:
+            it[k] = fresh.get(src)
+    it.pop("downsampled", None)
+    if fresh.get("downsampled"):
+        it["downsampled"] = True
+    return it
 
 
 # ------------------------------------------------------------------ export

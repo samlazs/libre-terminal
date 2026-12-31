@@ -326,7 +326,7 @@ case("table rows are the view's rows", table["rows"][1] == {"meeting": "2027-03-
 case("calc table row", derived["rows"] == [{"label": "Average EV/EBITDA", "expression": "avg([25.0, 21.4, 18.2])", "result": med["result"]}])
 case("chart rows copied, not typed", [r["revenue"] for r in chart["rows"]] == [395760.0, 391035.0, 383285.0, 260174.0])
 brief = ws["items"][0]
-case("brief across the full width at the top", (brief["x"], brief["y"], brief["w"]) == (0, 0, 40))
+case("the text at the top left, half the grid wide", (brief["x"], brief["y"], brief["w"]) == (0, 0, 20))
 
 # 24 collision-free packing of the built workspace and of random item sets
 items = ws["items"]
@@ -411,7 +411,7 @@ vals = [x["value"] for x in g["ref_lines"]]
 case("ref lines: mean 20, median 20, mean +/- population std", not err and vals[:2] == [20.0, 20.0]
      and abs(vals[2] - 28.164965809277263) < 1e-12 and abs(vals[3] - 11.83503419072274) < 1e-12
      and abs(vals[2] - (20 + sd)) < 1e-12 and [x["label"] for x in g["ref_lines"]][1] == "Median" and g["y_format"] == "number", vals)
-case("chart placed where asked", (g["x"], g["y"], g["w"], g["h"]) == (0, 0, 20, 10) and g.get("placed") is True)
+case("chart placed where asked", (g["x"], g["y"], g["w"], g["h"]) == (0, 0, 20, 10) and not g.get("_auto"))
 _, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], ref_lines=[{"label": "target", "value": 25}])
 case("a literal ref line value is refused", err and r["error"]["kind"] == "input" and "value" in r["error"]["message"])
 _, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], ref_lines=[{"calc_call_id": tid_b, "calc_label": "gm"}])

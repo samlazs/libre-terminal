@@ -1011,7 +1011,7 @@ _DELTA_FMT_ENUM = _FMT_ENUM + ["delta_pct", "delta_fraction_pct", "delta_bp"]
 _FMT = _t(enum=_FMT_ENUM)                  # formats are declared in the system rules
 _LABEL = _t(60)
 _ID = _s("Dataset id (t3, d1).", maxLength=40)
-_PLACE_S = {"x": {"type": "integer", "minimum": 0, "maximum": 36}, "y": {"type": "integer", "minimum": 0, "maximum": 10_000},
+_PLACE_S = {"x": {"type": "integer", "maximum": 36}, "y": {"type": "integer"},
             "w": {"type": "integer", "minimum": 4, "maximum": 40}, "h": dict(_POS)}
 _STR = {"type": "string"}                  # inside nested objects (lengths are checked by terminal/ai/workspaces.py)
 _STRS = {"type": "array", "items": _STR}
@@ -1042,10 +1042,10 @@ WORKSPACE_TOOLS = {
                                "title": _s("New title.", maxLength=120), **_PLACE}, ["card_id"], {}),
     "workspace_remove_card": (None, "Remove an item from the workspace.",
                               {"card_id": _s("Item id.", maxLength=40)}, ["card_id"], {}),
-    "workspace_set_brief": (None, "Set workspace markdown brief (no HTML; figures checked against this turn's tool answers).",
-                            {"markdown": _s("Markdown brief.", maxLength=24000)}, ["markdown"], {}),
-    "workspace_add_chart": (None, "Chart dataset columns by id (all stored rows, never literal numbers); combo = bars + y2 lines; "
-                                  "scatter: label_field, size_field; x/y2_format as y_format. E.g. {tool_call_id: 'd1', "
+    "workspace_set_brief": (None, "Write the desk's text (no HTML; figures checked against this turn's answers).",
+                            {"markdown": _t(24000), **_PLACE_S}, ["markdown"], {}),
+    "workspace_add_chart": (None, "Chart columns by id (all stored rows, never literal numbers); combo = bars + y2 lines; "
+                                  "scatter: label_field, size_field; x/y2_format as y_format; replace_item_id: in its place. E.g. {tool_call_id: 'd1', "
                                   "x_field: 'date', y_fields: ['spread'], y_format: 'bp'}.",
                             {"tool_call_id": _ID, "x_field": _t(80), "y_fields": dict(_COLS, maxItems=6),
                              "y2_fields": dict(_COLS, maxItems=4),
@@ -1054,19 +1054,19 @@ WORKSPACE_TOOLS = {
                              "label_field": _t(80), "size_field": _t(80), "x_format": _STR, "y_format": _FMT,
                              "y2_format": _STR, "x_label": _LABEL, "y_label": _LABEL, "y2_label": _LABEL,
                              "ref_lines": {"type": "array", "items": _REF, "maxItems": 4},
-                             "title": _t(120), **_PLACE_S}, ["tool_call_id", "x_field", "y_fields"], {}),
+                             "title": _t(120), "replace_item_id": _STR, **_PLACE_S}, ["tool_call_id", "x_field", "y_fields"], {}),
     "workspace_add_table": (None, "Table of a dataset by id (+ join_calls on a key) or of calc_call_ids; never literal values. "
                                   "E.g. {tool_call_id: 't2', columns: ['ticker', 'pe'], sort_by: 'pe'}.",
                             {"tool_call_id": _ID, "columns": _COLS, "join_calls": {"type": "array", "items": _JOIN, "maxItems": 4},
                              "calc_call_ids": dict(_COLS, maxItems=20),
                              "column_labels": {"type": "object", "additionalProperties": {"type": "string"}},
                              "column_formats": {"type": "object", "additionalProperties": {"type": "string", "enum": _DELTA_FMT_ENUM}},
-                             "sort_by": _t(80), "sort_dir": _t(enum=["asc", "desc"]), "title": _t(120), **_PLACE_S}, [], {}),
+                             "sort_by": _t(80), "sort_dir": _t(enum=["asc", "desc"]), "title": _t(120), "replace_item_id": _STR, **_PLACE_S}, [], {}),
     "workspace_add_kpi_strip": (None, "1-6 tiles: one cell of a dataset (tool_call_id, field, row_index | match) or a calc result "
                                       "(calc_call_id, calc_label); delta_ + the same keys binds a change. E.g. {tiles: "
                                       "[{label: '10Y', tool_call_id: 't1', field: 'yield', format: 'percent'}]}.",
                                 {"title": _t(120), "tiles": {"type": "array", "items": _TILE, "minItems": 1, "maxItems": 6},
-                                 **_PLACE_S}, ["tiles"], {}),
+                                 "replace_item_id": _STR, **_PLACE_S}, ["tiles"], {}),
 }
 _JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict, "array": list, "null": type(None)}
 _LOCAL_TOOLS = ("find_widgets", "sec_8k", "sec_filing_text", "calc", "data_read")      # answered by terminal/ai/tools.py, not by one view

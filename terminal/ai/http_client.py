@@ -648,7 +648,7 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
                 target["compact_system"] = (system.partition("Output & Tool Efficiency:")[0]
                                             + "Cite each amount as $10B[ID:1:revenue] with tool_call_id for ID, shown row from 1, field. "
                                               "One claim per line with company, period, metric and unit. "
-                                              "Add signed capex to operating cash flow. Ask before replacing work."
+                                              "Add signed capex to operating cash flow. Change the asked-about block in place."
                                             + ("\n" + dynamic_system.split("\n\nPlaybook")[0] if dynamic_system else ""))
         while True:
             _check(cancel, deadline)

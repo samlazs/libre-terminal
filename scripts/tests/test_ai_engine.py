@@ -1224,7 +1224,7 @@ for bad, kind in (({"widgetId": "x_nope", "backend": "x"}, "not_found"), ({"widg
 ws, _ = workspaces.update_card(wid, cid, {"params": {"symbol": "NVDA"}, "w": 16})
 check(ws["items"][0]["params"]["symbol"] == "NVDA" and ws["items"][0]["w"] == 16, "update a card")
 check(workspaces.MAX_CARDS == 12 and workspaces.MAX_ITEMS == 24 and "kpi" in workspaces.KINDS
-      and workspaces.SIZES["kpi"] == (40, 4), "limits: 12 cards, 24 items; kpi kind full width x 4 rows")
+      and workspaces.SIZES["kpi"] == (40, 6), "limits: 12 cards, 24 items; kpi kind full width x 6 rows")
 for sym in ("MSFT", "GOOGL", "AMZN", "META", "TSLA", "NFLX", "ORCL", "IBM", "INTC", "AMD"):
     workspaces.add_card(wid, {"widgetId": "x_snapshot", "params": {"symbol": sym}})
 ws = workspaces.get(wid)
@@ -1792,7 +1792,10 @@ _, buf_empty = read_stream({"workspace_id": ws_empty["id"], "message": "try bloc
 evs_empty = sse_events(buf_empty)
 check(any(e == "error" and "refused" in d.get("message", "") for e, d in evs_empty)
       and not any(e == "final" for e, _ in evs_empty), f"empty denied reply emits error, not blank final ({evs_empty})")
-check([m["role"] for m in workspaces.get(ws_empty["id"])["chat"]] == ["user"], "no empty assistant reply persisted")
+kept = workspaces.get(ws_empty["id"])["chat"]
+check([m["role"] for m in kept] == ["user", "assistant"] and kept[1]["outcome"] == "failed" and "refused" in kept[1]["error"] and not kept[1]["text"],
+      "what happened stays in the conversation, as a failure and not as an answer")
+check(service._history(workspaces.get(ws_empty["id"]), "next") == [{"role": "user", "content": "next"}], "and is never sent as one")
 service.RUNNER = None
 
 turn_dir = acp_client.prepare_workdir("turn-cleanup")

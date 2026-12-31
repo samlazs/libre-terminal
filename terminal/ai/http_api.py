@@ -122,7 +122,8 @@ def _preview(req, ws_id, binding):
     history = [] if omit else (service._history(ws, "", binding, include_held=True) if include else prior)[:-1]
     desk = service.workspace_summary(ws, None if omit else binding) if ws_id else "New, empty desk"
     context = service.normalize_context(req.get("context"))
-    return {"history": history, "preview_id": service.preview_id(binding, history, context, desk, omit, include),
+    about = service.target_block(ws, req.get("target")) if ws_id else ""
+    return {"history": history, "preview_id": service.preview_id(binding, history, context, desk, omit, include, about), "about": about,
             "desk": desk, "screen": context, "held": any("private to" in msg for msg in notices)}
 
 
@@ -207,6 +208,12 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             if method == "POST":
                 ws = workspaces.create(req.get("title") or "")
                 return _ok({"ok": True, "workspace": workspaces.public(ws)})
+        if path == "/api/ai/block-refresh" and method == "POST":      # a block kept on a dashboard: read again, stored by the page
+            block = req.get("block")
+            if not isinstance(block, dict):
+                return _fail(400, "bad_request", "Send {block}.")
+            fresh = workspaces.keep_refresh(dict(block), workspaces.refresh_item(block, port))
+            return _ok({"block": {**fresh, "sig": workspaces.desk.data_sig(fresh)}})
         m = _WS_ROUTE.match(path)
         if m:
             ws_id, action = m.group(1), m.group(2)
@@ -214,17 +221,13 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                 return _ok({"workspace": workspaces.public(workspaces.get(ws_id))})
             if action and method == "POST":
                 if action == "refresh":
-                    items = workspaces.get(ws_id)["items"]
-                    item = next((it for it in items if it["id"] == req.get("item_id")), None)
-                    if not item:
-                        return _fail(404, "not_found", "Unknown workspace item.")
-                    return _ok({"data": workspaces.refresh_item(item, port)})
-                if action == "update":
+                    ws = workspaces.store_refresh(ws_id, req.get("item_id"), port)
+                elif action == "update":
                     ws = workspaces.update(ws_id, req)
                 elif action == "undo":
-                    ws = workspaces.undo(ws_id)
+                    ws = workspaces.undo(ws_id, req.get("step"))
                 elif action == "redo":
-                    ws = workspaces.redo(ws_id)
+                    ws = workspaces.redo(ws_id, req.get("step"))
                 elif action == "delete":
                     workspaces.delete(ws_id)
                     return _ok({"ok": True, "deleted": ws_id})
@@ -257,12 +260,15 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                     return stale
             if not isinstance(ws_id, str) or not ws_id:
                 ws_id = workspaces.create(message[:60])["id"]
+            about = service.target_block(workspaces.get(ws_id), req.get("target"))
             turn = service.new_turn(workspaces.check_id(ws_id), port)
             turn.preview_history = history
             if history is not None:
                 turn.preview_desk = preview["desk"] if req.get("workspace_id") else None
                 turn.include_held = req.get("include_held") is True
             turn.omit_history = req.get("omit_history") is True
+            if about:
+                turn.target, turn.about = req["target"], about
             stream = ChatStream(turn)
             stream.start(message, cfg, context=ctx)
             return 200, stream, {}
