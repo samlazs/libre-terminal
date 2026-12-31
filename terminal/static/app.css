@@ -70,6 +70,8 @@ a:hover { text-decoration: underline; }
 .group label { color: var(--muted); font-size: var(--t-cap); text-transform: uppercase; letter-spacing: .5px; }
 .group input { width: 110px; border: none; background: transparent; font-weight: 600; padding: 4px; }
 .group input:focus { outline: none; }
+/* the page moves the focus along after a jump: with the mouse in hand that place is not marked, and the next key shows it */
+:root.by-pointer :is(a, button, summary, [tabindex]):focus-visible { outline: 0 !important; }
 .group > span { padding: 0 6px 0 4px; color: var(--muted); font-size: var(--t-sm); white-space: nowrap; }     /* venue and currency: clear of the edge */
 .tabs { display: flex; align-items: stretch; gap: 2px; padding: 0 12px; background: var(--surface-1); border-bottom: 1px solid var(--hair); overflow-x: auto; flex: none; }
 .tab { padding: 7px 12px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; display: flex; align-items: center; gap: 6px; }

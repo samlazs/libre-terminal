@@ -2436,6 +2436,11 @@
     T.shortcut("In lists and tables", "Enter", "Open what is highlighted");
     T.shortcut("With the mouse", "Double-click", "A card's head: maximize. A tab: rename");
     T.shortcut("With the mouse", "Right-click", "A tab: rename, delete");
+    ["pointerdown", "keydown"].forEach(function (kind) {
+      window.addEventListener(kind, function (e) {
+        if (["Shift", "Control", "Alt", "Meta"].indexOf(e.key) < 0) document.documentElement.classList.toggle("by-pointer", kind === "pointerdown");
+      }, true);
+    });
     document.addEventListener("keydown", function (e) {
       var mx = e.key === "Escape" && !document.querySelector(".modal-bg") && document.querySelector(".w.max");
       if (mx) { mx.classList.remove("max"); S.grid.layout(false); checkAll(); }
