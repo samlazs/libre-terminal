@@ -15,6 +15,7 @@ from pathlib import Path
 
 from _browser import headless
 
+HOME = {k: os.environ[k] for k in ("USERPROFILE", "HOME") if k in os.environ}      # a suite may move its own home before the browser starts; Edge does not start in an empty one everywhere
 KEYS = {"Enter": 13, "Escape": 27, "Tab": 9, "Backspace": 8, "ArrowUp": 38, "ArrowDown": 40, "ArrowLeft": 37, "ArrowRight": 39}
 CTRL, SHIFT = 2, 8
 
@@ -23,7 +24,7 @@ class Page:
     def __init__(self, url, width=1440, height=900):
         self.profile = tempfile.mkdtemp(prefix="terminal-edge-")
         self.proc = subprocess.Popen(headless(self.profile, "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", f"--window-size={width},{height}",
-                                              "--disable-renderer-backgrounding", "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1", "about:blank"),
+                                              "--disable-renderer-backgrounding", "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1", "about:blank"), env={**os.environ, **HOME},
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.sock, self.buf, self.last, self.events = None, b"", 0, []
         port = Path(self.profile) / "DevToolsActivePort"
@@ -122,6 +123,8 @@ class Page:
             if got:
                 return got
             time.sleep(0.02)
+        with contextlib.suppress(AssertionError, OSError):
+            what += ": " + " ".join(self.js("([...document.querySelectorAll('.modal')].at(-1) || document.body).innerText").split())[:600]
         raise AssertionError("never: " + what)
 
     def type(self, text):

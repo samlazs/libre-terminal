@@ -13,6 +13,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import _cdp  # noqa: F401  (keeps the real home for the browser, before it moves below)
 from _browser import find_browser
 from _common import TMP_LOCAL, browser_server, check, done
 
