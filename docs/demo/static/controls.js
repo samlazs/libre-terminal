@@ -186,7 +186,7 @@
         var total = opts.length;
         foot.textContent = "";
         foot.appendChild(el("span", null, loading ? "Loading options…" : err ? err : !total ? "No options" + (cfg.allowFree ? " — type a value and press Enter" : "") : shown.length + (shown.length < total ? " of " + total : "") + " options"));
-        if (vals().length) {
+        if (vals().length && !cfg.always) {
           var clr = el("a", { href: "#", style: { marginLeft: "auto" } }, "Clear");
           clr.addEventListener("mousedown", function (e) { e.preventDefault(); commit(cfg.multi ? [] : null); if (!cfg.multi) T.closePop(box); else draw(); });
           foot.appendChild(clr);

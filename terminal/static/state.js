@@ -368,6 +368,8 @@
       if (dirty || special || active || paused || S.stateBroken) return;
       retryAction = null; status("saved");
     }
+    /** The reader goes on: "Saved" was about the page before. */
+    function rest() { if (signal.textContent === words.saved && !dirty && !special) signal.textContent = ""; }
     function start(st, tag) {
       owner = S.state; token = tag; base = copy(unpack(st));
       // Stable across saves and fresh starts. The revision and generation stay in the write token.
@@ -396,7 +398,7 @@
       window.removeEventListener("beforeunload", unload);
       if (channel) channel.close();
     }
-    return { close: close, start: start, current: current, settle: settle, settled: settled,
+    return { close: close, start: start, rest: rest, current: current, settle: settle, settled: settled,
       /** The next save leaves a recovery copy of the work before it, named by what happened. */
       keep: function (what) { keeping = keeping || what; }, serial: function () { return serial; },
       /** Why something was refused before it began. */

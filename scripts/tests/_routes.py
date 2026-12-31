@@ -8,7 +8,7 @@ import xwidgets
 from _search import cards, layouts
 
 BUILT = layouts()
-now = {"dashboards": BUILT["dashboards"], "hold": None, "shown": "built", "v5": True}
+now = {"dashboards": BUILT["dashboards"], "hold": None, "shown": "built", "v5": True, "answers": {}}      # answers: path -> what to say, or a function of the request that does it
 asked = []
 SYMBOLS = ["NVDA", "AAPL", "MSFT", "SAP.DE", "7203.T", "JPM", "BRK-B", "XOM", "KO", "ORCL"]
 
@@ -51,6 +51,10 @@ class Handler(server.Handler):
             return self._json(200, V5) if now["v5"] else self.send_error(503)
         if path == "/api/dashboards":
             return self._json(200, {"dashboards": now["dashboards"], "sections": BUILT["sections"], "layoutRev": "test"}, {"X-Dashboards": now["shown"]})
+        if path in now["answers"]:
+            answer = now["answers"][path]
+            status, body = answer(self.path) if callable(answer) else (200, answer)
+            return self._json(status, body)
         if path in ("/x/board", "/v5/rows", "/x/comps"):
             return self._json(200, {"results": rows(), "as_of": "2026-12-29", "sources": [{"name": "Test source"}]})
         if path == "/x/news":

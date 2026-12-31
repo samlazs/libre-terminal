@@ -289,6 +289,7 @@
 
   /* Actions: [id, title, where it lives in the page, words, needs a second Enter]. */
   W.actions = [
+    ["start", "Open Start", "Sidebar › Start", "start|start page|first steps|welcome|opening page"],
     ["restart", "Restart data services", "Sidebar › Restart", "restart|restart services|restart data|reload services|fix charts not loading", true],
     ["stop", "Stop Libre Terminal", "Sidebar › Stop", "stop|quit|exit|close terminal|shut down|shutdown", true],
     ["new-dashboard", "Create a new dashboard", "Sidebar › My dashboards", "new dashboard|create dashboard|add dashboard|new desk|my own dashboard"],

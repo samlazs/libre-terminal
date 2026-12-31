@@ -64,6 +64,12 @@
     into.append(head("Search"));
     var known = el("div"); into.append(known);
     T.sec.ready().then(function () { if (T.sec.index) known.append(row("Companies and tickers", T.search.about(T.sec.index.companies), [])); });
+    var opening = T.opening && T.opening();
+    if (opening) {
+      var opens = T.dropdown({ value: opening.value, options: opening.options, width: 300, always: true, onChange: T.setOpening });
+      opens.setAttribute("aria-label", "The terminal opens with");
+      into.append(head("Opening page"), row("The terminal opens with", "Start has a few questions with their answers, and your own work. To always begin on another page, open that page first, then choose it here.", [opens]));
+    }
     if (!T.DEMO && T.setAddressHistory) {
       into.append(head("Address of a page"));
       var tick = el("input", { type: "checkbox", id: "set-addr", "aria-label": "Company or country in the address", checked: T.addressHistory(), onchange: function () { T.setAddressHistory(tick.checked); } });

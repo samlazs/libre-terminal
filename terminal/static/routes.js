@@ -124,7 +124,7 @@
 
   /**
    * The steps of this window. page: {S, shipped(id), addressed() (may the address say what was chosen?), frame() (the place now, nothing on a page
-   * that is none), shows(frame) (is it still there?), show(frame, quiet), gone(o), start(), title(parts), paintBack(frame), focus()}.
+   * that is none), shows(frame) (is it still there?), show(frame, quiet), gone(o), start(named: asked for by its address, else what the terminal opens with), title(address), paintBack(frame), focus()}.
    * quiet: the reader did not ask for this place here, so nothing of it is saved.
    */
   T.routes = function (page) {
@@ -140,7 +140,7 @@
     /** The address of the place on screen. */
     function here() { return S.view ? S.view.address || location.hash || "#/" : addressOf(page.frame(true)); }
     function addressOf(f) {
-      return f ? T.address.write({ dash: f.dash, tab: f.tab, solo: f.solo, live: f.live, groups: Object.keys(f.groups).map(function (g) { return { name: g, value: f.groups[g] }; }) }, page.shipped, !page.addressed()) : "#/";
+      return f && f.start ? START : f ? T.address.write({ dash: f.dash, tab: f.tab, solo: f.solo, live: f.live, groups: Object.keys(f.groups).map(function (g) { return { name: g, value: f.groups[g] }; }) }, page.shipped, !page.addressed()) : "#/";
     }
     function entry(how, i, url) {
       var rest = new URLSearchParams(location.search);
@@ -254,6 +254,7 @@
       again: function () {
         var v = S.view;
         if (!v || !v.address) return;
+        if (v.again) return v.again();                         // a page that looks after itself
         moving = true;
         try { if (v.frame && page.shows(v.frame)) page.show(unpack(v.frame), true); else if (!v.frame) open(v.address); } finally { moving = false; }
         mark(); page.focus(); save();
@@ -291,7 +292,7 @@
       forget: function (id) { if (id) delete picks[id]; else picks = {}; save(); },
       /** The page or one card (solo: its uid) in a second window. Returns false when the browser refuses. */
       open: function (f, size) {
-        var url = T.address.write({ dash: f.dash, tab: f.tab, solo: f.solo, live: f.live, groups: Object.keys(f.groups).map(function (g) { return { name: g, value: f.groups[g] }; }) }, page.shipped, !page.addressed()), w = null;
+        var url = addressOf(f), w = null;
         try {
           sessionStorage.setItem(HAND, JSON.stringify(pack(f)));
           w = window.open(location.pathname + url, "_blank", size ? "popup,width=" + size[0] + ",height=" + size[1] : "");

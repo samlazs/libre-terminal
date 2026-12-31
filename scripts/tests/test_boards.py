@@ -7,6 +7,8 @@ from _common import check, done
 
 import composite as C
 import xwidgets
+from composite.core.http import FAILURES, failed_in
+from composite.markets.boards import board as price_board
 from composite.markets.prices import INDEX_BASIS
 
 # Sunday 31 March 2024 ends 365 daily closes from 2 April 2023 and 90 from 2 January 2024.
@@ -107,4 +109,28 @@ for wid in ("x_board", "x_watchlist"):
     cols = xwidgets.widgets()[wid]["data"]["table"]["columnsDefs"]
     check(any(c["field"] == "basis" and c["headerName"] == "Basis" and c["hide"] and c["showIfAny"] for c in cols),
           f"{wid} shows the Basis column only when supplied")
+# ---- a board asked for while the data service is not there yet: three rows are stored here, five are not. It is not Yahoo that has no price.
+today = dt.date.today()
+for symbol in ("^VIX", "^VVIX", "^VXN"):
+    stored = [((today - dt.timedelta(days=i)).isoformat(), 15.0 + i % 5) for i in range(500, 0, -1)]
+    C._sym_hist_save(symbol, "1d", stored[0][0], stored, {})
+
+
+def unanswered(what, **asked):
+    """The board while no history comes. what: "refused" (no service took the question) or "other" (it was asked, and had none)."""
+    seen = FAILURES.set({what})
+    try:
+        with patch.object(C, "_fetch_history", lambda symbols, *_a, **_k: C.PriceHistory({s: [] for s in symbols})):
+            return price_board(**asked), None
+    except C.CompositeError as e:
+        return None, e
+    finally:
+        FAILURES.reset(seen)
+
+
+answer, error = unanswered("refused", preset="volatility")
+check(answer is None and failed_in(error) == "refused" and "Yahoo" not in str(error), f"the card waits for the service instead of naming Yahoo: {error}")
+answer, error = unanswered("other", symbols="^VIX,^VVIX,^VXN,NONE1,NONE2,NONE3,NONE4,NONE5")
+check(error is None and "5 of 8 rows have no price from Yahoo Finance" in answer["warning"] and sum(r.get("price") is not None for r in answer["results"]) == 3, f"Yahoo without an answer is still said, beside the stored rows: {error}, {(answer or {}).get('warning')}")
+
 done("test_boards")

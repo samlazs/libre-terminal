@@ -397,23 +397,34 @@ def _eurostat_figure(file, country, other):
     return hit if hit and hit[0] >= (other or "") else None
 
 
-def country_monitor(**_):
+def _own_yield(country):
+    """The 10-year yield of one country, as global_yields has it, without asking for the other forty."""
+    found = C.yield_curve_table(country=country, compare="")
+    ten = min((r for r in found["results"] if abs(r["maturity_years"] - 10) <= 1), key=lambda r: abs(r["maturity_years"] - 10), default=None)
+    return {"results": [{"key": country, "y10": ten["yield"], "as_of": ten["as_of"], "source": ten["source"]}] if ten else [], "sources": found["sources"]}
+
+
+def country_monitor(country=None, **_):
     """Latest actuals by country: real GDP growth, inflation, unemployment, policy rate, 3-month and 10-year rates. Growth and
     unemployment come from Eurostat for its countries, else from the OECD. National and harmonised inflation are two columns:
-    the baskets differ, and the euro area only has the second."""
+    the baskets differ, and the euro area only has the second. country: this one alone, without its 3-month rate, much sooner."""
+    if country and country not in MONITOR:
+        raise C.CompositeError(f"No country figures for '{country}'. Available: {', '.join(MONITOR)}", kind="input")
+    shown = [country] if country else MONITOR
+
     def run():
         start = f"{dt.date.today().year - 2}-01-01"
-        with C.cf.ThreadPoolExecutor(max_workers=len(eurostat.DATASETS)) as ex:          # beside the others: a slow Eurostat takes none of their time
+        with C.cf.ThreadPoolExecutor(max_workers=len(eurostat.DATASETS) + 3) as ex:      # each source beside the others: a slow one takes none of their time
             asked = {kind: ex.submit(C._safe, C._eurostat_latest, kind, missing=f"Eurostat {what}") for kind, (_, what, *_) in eurostat.DATASETS.items()}
+            beside = [ex.submit(C._safe, C._imf_cpi, MONITOR, start, missing="IMF consumer prices"), ex.submit(C._safe, C._policy_series, *([[C.COUNTRIES[country][3]]] if country else []), missing="policy rates (BIS)"),
+                      ex.submit(C._safe, _own_yield, country, missing="10-year rate") if country else ex.submit(C._safe, C.global_yields, missing="3-month and 10-year rates")]
             gdp, une = (C._safe(C._oecd_all, p, start, missing=label) or {}
                         for p, label in (("economy/gdp/real", "OECD real GDP"), ("economy/unemployment", "OECD unemployment")))
-            cpi = C._safe(C._imf_cpi, MONITOR, start, missing="IMF consumer prices") or {}
-            pol = C._safe(C._policy_series, missing="policy rates (BIS)") or {}
-            yields = C._safe(C.global_yields, missing="3-month and 10-year rates") or {}
+            cpi, pol, yields = (job.result() or {} for job in beside)
         gy = {r["key"]: r for r in yields.get("results", [])}
         eu, eu_used = {kind: job.result() or {} for kind, job in asked.items()}, set()
         rows, late, banks, dates = [], [], [], []                    # dates: every data point shown, for the answer's as_of
-        for k in MONITOR:
+        for k in shown:
             label, _, _, iso = C.COUNTRIES.get(k, (k.replace("_", " ").title(), None, None, None))
             row = {"country": MONITOR_LABELS.get(k, label), "key": k}
             g, own, quarter = C._oecd_for(gdp, k), None, None
@@ -484,13 +495,13 @@ def country_monitor(**_):
             rows.append(row)
         newest = C.newest_date(str(d) for d in dates if d)
         unused = [C.BIS_SOURCE, C.FED_SOURCE, C.ECB_SOURCE] + [s for kind, s in eurostat.SOURCES.items() if kind not in eu_used]
-        others = [s for s in C.static_sources("country_monitor") if s not in unused]
+        others = [s for s in C.static_sources("country_monitor") if s not in unused and not (country and s in C.static_sources("global_yields"))] + (yields.get("sources") or [] if country else [])
         notes = (["Older 3-month and 10-year rates: " + ", ".join(late)] if late else []) + _old_figures(rows)
         return {"results": rows, "sources": others + C.policy_sources(pol.get("__meta__"), banks),
                 "convention": _newest_figures(rows) + "Unemployment is seasonally adjusted.",
                 **({"notes": notes} if notes else {}), **({"fallback": yields["fallback"]} if yields.get("fallback") else {}),
                 **({"as_of": newest} if newest else {"as_of_na": "No country figure answered just now."})}
-    return C.cached(("country_monitor",), 1800, run)
+    return C.cached(("country_monitor", country) if country else ("country_monitor",), 1800, run)
 
 
 IMF_CPI_SOURCE = C.src("IMF", "Consumer prices, year over year (euro area: HICP)", "https://data.imf.org/")

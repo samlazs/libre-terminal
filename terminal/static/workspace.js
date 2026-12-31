@@ -378,8 +378,9 @@ window.T.layoutWorkspace = function (page, layouts) {
   function rememberGroup(g) {
     if (S.previewing) return;
     if (!S.cur) return;
-    S.state.groups = S.state.groups || {};
-    (S.state.groups[S.cur.id] = S.state.groups[S.cur.id] || {})[g.name] = g.value;
+    var all = S.state.groups = S.state.groups || {}, kept = all[S.cur.id] = all[S.cur.id] || {};
+    if (g.name in kept && JSON.stringify(kept[g.name]) === JSON.stringify(g.value)) return;       // saved already, as on the way back to a page
+    kept[g.name] = g.value;
     T.saveState();
   }
   function forgetGroup(g) {

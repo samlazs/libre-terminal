@@ -170,8 +170,7 @@
   var arrivedTimer = null;
   function applyBackendArrival(b) {
     paintSidebar();
-    if (S.view) return routes.again();
-    if (!S.cur) return openDefault();
+    if (!S.cur) return S.view ? routes.again() : openDefault();
     var ss = S.state.srcsel && S.state.srcsel[S.cur.id];
     var replaced = false;
     S.cards.slice().forEach(function (c) {
@@ -767,6 +766,10 @@
     }
     function match(d) { return !q || d.name.toLowerCase().indexOf(q) >= 0 || (d.description || "").toLowerCase().indexOf(q) >= 0; }
 
+    if (start && (!q || "start".indexOf(q) === 0)) {
+      var on = onStart(), aside = function (e) { if (!apart(e)) return false; showIn({ start: true, label: "Start" }, null); return true; };
+      box.appendChild(el("button", { class: "dash-item" + (on ? " active" : ""), type: "button", "aria-current": on ? "page" : null, title: "A few questions, answered at once, and your own work", onclick: function (e) { if (!aside(e)) showStart(); }, onauxclick: aside }, el("span", { class: "nm" }, "Start")));
+    }
     var mine = userDashboards().filter(match);
     box.appendChild(el("div", { class: "dash-sec" }, [el("span", null, "My dashboards"), el("button", { class: "icon-btn", type: "button", icon: "plus", title: "New dashboard", onclick: newDashboard })]));
     mine.forEach(row);
@@ -875,6 +878,7 @@
   // The pages left in this window, latest first: only here, never saved
   var seen = [];
   function leaving() {
+    writer.rest();
     var frame = !S.previewing && currentFrame();
     if (!frame) return;
     delete frame.live; delete frame.scroll;
@@ -941,6 +945,7 @@
   /** Take the page off the screen: something that is no dashboard comes. */
   function leave() {
     if (S.cur) leaving();
+    if (start) start.hide();
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
     S.cards.forEach(function (c) { c.destroy(); });
@@ -952,28 +957,79 @@
     paintTitle(); paintSidebar(); paintTabs(); paintGroups(); paintFold(); paintAIBlocks(); paintEmpty();
     if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange();
   }
+  /** The page of questions. The preview on the web does not load start.js: it has no service to ask. */
+  var start = T.startPage ? T.startPage({
+    open: function (id, tab, picks) { openDashboard(id, tab, false, picks); }, own: userDashboards, shipped: shipped, worked: function () { return !untouched(); }, newDashboard: function () { newDashboard(); },
+    last: function () {
+      var at = lastSeen(), p = at && placeOf({ dash: at.id, tab: at.tab }), mine = p && p.d && Object.assign({}, (S.state.groups || {})[at.id], routes.chosen(at.id));
+      var who = mine && p.d.groups.map(function (g) { return !blank(mine[g.name]) && T.selection.entity(g.paramName) && !g.startUrl ? T.idLabel(g.paramName, String(mine[g.name])) : ""; }).filter(Boolean)[0];
+      return p && p.d ? p.d.name + " › " + (p.tab || p.d.tabs[0] || {}).name + (who ? " · " + who : "") : "";
+    },
+    back: function () { var at = lastSeen(); openDashboard(at.id, at.tab); },
+    setting: function () { return S.state.ui.open || "last"; }, choose: function (v) { T.setOpening(v); }
+  }) : null;
+  function onStart() { return !!S.view && S.view.kind === "start"; }
+  /** f: a step to come back to. */
+  function showStart(f) {
+    if (!f && !onStart()) routes.step();
+    leave();
+    S.view = { kind: "start", address: "#/start", again: start.again };
+    paintView();
+    $("canvas-wrap").scrollTop = 0;
+    start.show($("canvas-wrap"), f);
+    if (f && f.scroll) $("canvas-wrap").scrollTop = f.scroll;
+    routes.mark();
+  }
+  /** Nothing of one's own is here yet: no page seen, no dashboard, choice, company or list. */
+  function untouched() {
+    var p = T.privateState(), some = function (o) { return !!o && Object.keys(o).length > 0; };
+    return !lastSeen() && !some(S.state.dashboards) && !some(S.state.groups) && !some(p.recent) && !some(p.watchlists) && !some(p.notes);
+  }
+  /** What the terminal opens with: "last" (where the reader left off), "start", or one page {dash, tab}. */
+  T.opening = function () {
+    if (!start || S.stateBroken) return null;
+    var now = S.state.ui.open || "last", kept = typeof now === "object" ? now : null, here = S.cur && { dash: S.cur.id, tab: S.tabId }, all = [{ label: "Where I left off", value: "last" }, { label: "Start", value: "start" }];
+    [kept, here].forEach(function (at) {
+      var p = at && placeOf(at), v = at && JSON.stringify({ dash: at.dash, tab: at.tab });
+      if (at && !all.some(function (o) { return o.value === v; })) all.push({ label: p.tab ? "Always " + p.d.name + " › " + p.tab.name : "A page that was removed since", value: v });
+    });
+    return { value: kept ? JSON.stringify({ dash: kept.dash, tab: kept.tab }) : now, options: all };
+  };
+  T.setOpening = function (v) {
+    if (S.stateBroken) return;
+    S.state.ui.open = v.charAt(0) === "{" ? JSON.parse(v) : v === "start" ? v : "last";
+    T.saveState();
+  };
+  T.openStart = start && function () { showStart(); };
   var routes = T.routes({
-    S: S, shipped: shipped, addressed: T.addressHistory, frame: currentFrame, paintBack: paintBack, gone: showGone, goneText: goneText,
-    shows: function (f) { return !!placeOf(f).card; },
+    S: S, shipped: shipped, addressed: T.addressHistory, paintBack: paintBack, gone: showGone, goneText: goneText,
+    frame: function (bare) { return onStart() ? Object.assign({ start: true, label: "Start", scroll: $("canvas-wrap").scrollTop }, start.frame()) : currentFrame(bare); },
+    shows: function (f) { return f.start ? !!start : !!placeOf(f).card; },
     show: function (f, quiet) {
+      if (f.start) return showStart(f);
       var go = function () { return openDashboard(f.dash, f.tab, quiet, f.groups, f, f.refs); }, p = f.asked && placeOf(f);
       if (p && !p.card) return showGone(p.tab ? { title: "You removed this card", text: "It is on " + p.d.name + " › " + p.tab.name + " as shipped, but not on yours.", dash: f.dash, tab: f.tab, address: f.address }
         : { title: "You removed this page", text: "It belongs to " + p.d.name + " as shipped, but you took it off yours.", hidden: true, dash: f.dash, tab: f.tab, address: f.address });
       return quiet ? onlyShow(go) : go();
     },
-    start: function () { openDefault(true); },
+    start: function (named) {
+      if (!named) openDefault(true);
+      else if (start) showStart();
+      else showGone({ title: "No such page", text: "This preview has no Start page.", address: "#/start" });
+    },
     passed: function (f) { T.toast((f.label || "That page").split(" · ")[0] + " was removed since. This is the page beside it.", true, 6000); },
     /** The name of the browser's tab: the page, and what was chosen on it when the address says so too. */
     title: function (address) {
       var d = S.cur && address !== "#/own" && shipped(S.cur.id), tab = d && d.tabs.find(function (t) { return t.id === S.tabId; }), card = tab && S.solo && tab.items.find(function (it) { return it.uid === S.solo; });
       var who = tab && T.addressHistory() && S.cur.groups.map(function (g) { return g.value && address.indexOf(g.name + "=") > 0 && T.selection.entity(g.paramName) ? T.idLabel(g.paramName, String(g.value)) : ""; }).filter(Boolean)[0];
+      if (onStart()) return document.title = "Start · " + T.product;
       document.title = [who, card && T.names.item(card), tab && tab.name, d && d.name, T.product].filter(Boolean).join(" · ");
     },
     /** Where the keyboard goes on after a jump: what it was on, if that is still there, else the open tab. */
     focus: function () {
       var at = document.activeElement;
       if (at && at !== document.body && at.isConnected) return;
-      var to = document.querySelector("#tabs .tab.active .tab-go, #empty button") || $("canvas-wrap");
+      var to = document.querySelector("#tabs .tab.active .tab-go, #start .st-job[aria-pressed=true]") || document.querySelector("#start .st-job, #empty:not(.hidden) button") || $("canvas-wrap");
       if (to && !document.querySelector(".modal-bg")) { T.parked = to; to.focus({ preventScroll: true }); }      // parked: a card that finds its old row may take it from there
     }
   });
@@ -987,9 +1043,10 @@
   function showIn(f, size) {
     if (!routes.open(f, size)) T.toast("The browser did not open a new window. Allow pop-ups for this address, then try again.", true, 8000);
   }
+  function apart(e) { return e.ctrlKey || e.metaKey || e.button === 1; }
   /** Another dashboard or tab beside this one: Ctrl and a click, or the middle button. True when the click asked for that. */
   function beside(e, id, tabId) {
-    if (!(e.ctrlKey || e.metaKey || e.button === 1)) return false;
+    if (!apart(e)) return false;
     var d = onlyShow(function () { return findDashboard(id); });
     if (d) showIn({ dash: id, tab: tabId || d.tabs[0].id, label: d.name, groups: Object.assign({}, routes.chosen(id)), live: new Map(), starts: [], scroll: 0 }, null);
     return true;
@@ -1010,11 +1067,13 @@
       if (hasOwn(mine, g.name) && (g.syncFrom || g.resetWith || !blank(mine[g.name]))) g.value = mine[g.name];
     });
     var changes = T.selection.changes(d.groups, picks || {});
-    if (!returning && S.cur && (S.cur.id !== id || S.tabId !== tabId ||
+    if (!returning && onStart()) pushOrigin();
+    else if (!returning && S.cur && (S.cur.id !== id || S.tabId !== tabId ||
         Array.from(changes.keys()).some(function (g) { return T.selection.entity(g.paramName); }))) pushOrigin();
     if (S.cur) leaving();
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
+    if (start) start.hide();
     S.cur = d; S.tabId = tabId; S.view = null; S.solo = returning && returning.solo || null; held = returning && returning.live || null;
     changes.forEach(function (value, g) { desk.docHeld(g); g.value = value; started.delete(g); if (!returning || returning.starts.indexOf(g.name) < 0) rememberGroup(g); });
     if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); forgetGroup(g); } });
@@ -1054,7 +1113,7 @@
   function paintTitle() {
     var d = S.cur, sec = d && S.sections.filter(function (s) { return s.id === d.section; })[0], title = $("dash-title");
     title.textContent = "";
-    if (!d) { title.title = ""; return; }
+    if (!d) { title.title = ""; title.textContent = onStart() ? "Start" : ""; return; }
     if (sec && d.source !== "user") title.appendChild(el("span", { class: "crumb" }, sec.name + " › "));
     title.appendChild(document.createTextNode(d.name));
     title.title = d.description || d.name;
@@ -1065,7 +1124,8 @@
     }
   }
   function openDefault(preserveLast) {
-    var last = lastSeen();
+    var set = (S.state.ui || {}).open, last = set && set.dash ? { id: set.dash, tab: set.tab } : lastSeen();
+    if (start && (set === "start" || !set && !S.stateBroken && untouched())) return showStart();
     if (last && openDashboard(last.id, last.tab, preserveLast)) return;
     if (openDashboard(HOME, null, preserveLast)) return;
     var first = templates()[0] || userDashboards()[0];
@@ -1732,7 +1792,7 @@
   function checkAll() { S.cards.forEach(function (c) { c.check(); }); }
   function paintEmpty() {
     var e = $("empty"), tab = curTab();
-    var isEmpty = (!tab || !tab.items.length || S.solo && !S.cards.length) && !hasAIBlocks();
+    var isEmpty = !onStart() && (!tab || !tab.items.length || S.solo && !S.cards.length) && !hasAIBlocks();
     e.classList.toggle("hidden", !isEmpty);
     if (!isEmpty) return;
     e.textContent = "";

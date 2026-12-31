@@ -31,6 +31,7 @@ window.T.gotoCommands = function (page) {
     else T.openSecurity(pair + "=X");
   };
   function paintJumps(box) {
+    if (S.solo) return;                                    // a window with one card: the way on is its page
     // links in a row where the bar has room, one "Open in" menu where it does not (.tb-l)
     var holder = el("div", { class: "jumps" }), menu = el("button", { class: "btn jump jump-menu", type: "button", "aria-haspopup": "menu", icon: "go" }, "Open in"), items = [];
     menu.addEventListener("click", function () { T.menu(menu, items); });
@@ -329,7 +330,7 @@ window.T.gotoCommands = function (page) {
     keys: function () { openSettings("keys"); }, "key-eia": function () { openSettings("keys", "EIA_API_KEY"); },
     "key-bls": function () { openSettings("keys", "BLS_API_KEY"); }, "key-fred": function () { openSettings("keys", "FRED_API_KEY"); },
     "ai-settings": function () { openSettings("ai"); }, "ai-chat": function () { $("btn-ai").click(); }, chat: function () { $("btn-chat").click(); },
-    help: function () { openSettings("help"); }, report: function () { T.report(); }, data: function () { openSettings("data"); }
+    help: function () { openSettings("help"); }, start: function () { T.openStart(); }, report: function () { T.report(); }, data: function () { openSettings("data"); }
   };
   /**
    * One box for everything: securities, every dashboard, page and card, countries, bills, IDs and actions. It is all found on this
@@ -360,7 +361,7 @@ window.T.gotoCommands = function (page) {
         value: set, recent: T.sec.recent().map(function (r) { return r.s; }), empty: q.trim() ? null : start(), now: Date.now(),
         lists: (T.privateState().watchlists || []).reduce(      // the reader's own, not the example list
           function (all, l) { return all.concat(l.symbols); }, []),
-        offer: !preview(), without: preview() ? ["restart", "stop", "keys", "key-eia", "key-bls", "key-fred", "ai-settings", "ai-chat", "chat"] : null
+        offer: !preview(), without: preview() ? ["restart", "stop", "keys", "key-eia", "key-bls", "key-fred", "ai-settings", "ai-chat", "chat", "start"] : null
       };
     }
     function find(q) {

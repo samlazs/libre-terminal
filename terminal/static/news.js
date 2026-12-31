@@ -87,7 +87,7 @@
     var ref = T.entities.resolve("symbol", symbol, { name: name });
     return [
       { label: "Price and news that day", onClick: function () { openDay(symbol, row); } },
-      ref && ref.kind === "listing" && T.marketOf(symbol) === "us" ? { label: "Filings", onClick: function () { T.jumpTo({ dash: "d:filings", tab: "filings", group: "Symbol", value: symbol, entity: ref }); } } : null
+      ref && ref.kind === "listing" && T.marketOf(symbol) === "us" ? { label: "Filings", onClick: function () { T.jumpTo({ dash: "d:filings", tab: "search-read", group: "Symbol", value: symbol, entity: ref }); } } : null
     ].concat(T.entities.actions(ref));
   }
   /** The company's news page on the day a story came out: the server turns its time into a trading day. */
