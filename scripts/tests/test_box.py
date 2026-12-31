@@ -265,6 +265,17 @@ try:
     page.clear()
     page.type("yield curve")
     lit = page.js("document.querySelector('.lib-item.hl').dataset.key")
+    check(page.js("document.querySelector('.lib-item').classList.contains('hl')"), "the best match is the first row")
+    wrong = page.js("""(() => {
+      const on = {}, bare = (b, w) => b + ":" + w.replace(/_chart$/, "");
+      T.S.generated.forEach(d => d.tabs.forEach(t => t.items.forEach(it => [[it.backend, it.widgetId]].concat((it.choices || []).map(c => [c.b, c.w])).forEach(([b, w]) =>
+        (on[bare(b, w)] = on[bare(b, w)] || []).push(d.name + " › " + t.name)))));
+      const rows = [...document.querySelectorAll(".lib-item")].filter(r => on[r.dataset.key.replace(/_chart$/, "")]);
+      return rows.length ? rows.filter(r => !on[r.dataset.key.replace(/_chart$/, "")].some(p => r.querySelector(".area").textContent.includes(p))).map(r => r.innerText) : ["no rows"];
+    })()""")
+    check(not wrong, f"a widget is filed under a page that has it ({wrong})")
+    tags = page.js("[...document.querySelectorAll('.lib-item .tag[title]')].map(t => [t.title.split(' · ').length, t.textContent])")
+    check(any(n > 3 for n, _ in tags) and all(("+" in t) == (n > 3) for n, t in tags), f"many sources are written as on a card ({tags[:4]})")
     page.press("Enter")
     page.until("T.S.cards.length === 1", "a card was added")
     check(page.js("T.S.cards[0].item.backend + ':' + T.S.cards[0].item.widgetId") == lit, "Enter adds what is lit")

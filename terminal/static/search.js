@@ -59,7 +59,7 @@
   };
   S.companies = function (text) {
     var C = { n: 0, sym: [], name: [], cik: [], kind: [], text: [], at: new Map(), byCik: new Map(), base: new Map(), alias: new Map(), aka: [], said: new Set(), day: "", used: new Map() };
-    var listed = String(text || "").split("\n"), us = 0;
+    var listed = String(text || "").split(/\r?\n/), us = 0;
     listed.forEach(function (line) {
       if (!line) return;
       if (line.charAt(0) === "#") { C.day = line.slice(1).trim(); return; }
@@ -187,7 +187,7 @@
             if (!label) return;
             var n = used[sig] = (used[sig] || 0) + 1;
             var sameEverywhere = W.means[sig] || W.means[wid];
-            add(Object.assign({ key: "card:" + base + (own ? it.uid : sig) + (n > 1 ? "~" + n : ""), kind: "Card", type: 0, label: label, where: route, path: route + " " + home, text: text, own: own,
+            add(Object.assign({ key: "card:" + base + (own ? it.uid : sig) + (n > 1 ? "~" + n : ""), kind: "Card", type: 0, same: own ? "" : sig, label: label, where: route, path: route + " " + home, text: text, own: own,
               dash: d.id, tab: t.id, uid: it.uid, link: link, countries: countries, means: sameEverywhere ? sameEverywhere.split("|") : [], low: t.id === "data-status" && !own, far: !own && (sig.indexOf("lib|") === 0 || /^d:(eq-nordic|eq-canada|explorers)$/.test(d.id)) }, extra));
           }
           function about(x, more) { return [x && x.subCategory, x && (Array.isArray(x.source) ? x.source.join(" ") : x.source), (it.src || []).join(" "), more, x && x.description].filter(Boolean).join(" "); }
@@ -292,7 +292,7 @@
     if (d.link && d.link.param === "country") who = COUNTRIES.filter(function (c) { return c.key === value; }).map(function (c) { return c.name; })[0] || value;
     var open = { dash: d.dash, tab: d.tab, uid: d.uid, choice: d.choice };
     if (value) open.pick = [d.link.group, value];
-    return Object.assign({ key: d.key, score: score, kind: d.kind, label: d.show || d.label, name: "", where: d.where, about: value ? who : "", order: d.i + (d.low ? 1e5 : d.far ? 1e4 : 0), open: open }, extra);
+    return Object.assign({ key: d.key, score: score, kind: d.kind, same: d.same, label: d.show || d.label, name: "", where: d.where, about: value ? who : "", order: d.i + (d.low ? 1e5 : d.far ? 1e4 : 0), open: open }, extra);
   }
   /** One row for a company or a country together with a card: what is shown is what opens. */
   function joined(ix, d, who, score, ctx, extra) {
@@ -740,6 +740,20 @@
     var top = rows.filter(function (r) { return !r.weak; }).sort(function (a, b) { return b.score - a.score || (a.order || 0) - (b.order || 0); }), a = top[0], b = top[1];
     if (a && b && !a.said && a.score === b.score && a.score < 500 && a.open.dash && b.open.dash && a.label !== b.label && !a.choose) { a.choose = b.choose = "Several pages match. Pick one."; }
   }
+  /** A card that stands on several pages is one row, for the page that fits best, and says how many more have it. */
+  function once(rows) {
+    var seen = new Map();
+    return rows.filter(function (r) {
+      var k = r.kind === "Card" && r.same && [r.same, r.label, r.about].join("\n"), first = k && seen.get(k);
+      if (first) { first.push(r.where); return false; }
+      if (k) seen.set(k, [r]);
+      return true;
+    }).map(function (r) {
+      var all = r.same && seen.get([r.same, r.label, r.about].join("\n"));
+      if (all && all[0] === r && all.length > 1) r.where += " · also on " + (all.length > 2 ? all.length - 1 + " other pages" : all[1]);
+      return r;
+    });
+  }
   function finish(rows, ctx, more) {
     var recent = ctx.recent || [], lists = ctx.lists || [], count = {}, out = [];
     function near(r) { var s = r.open && r.open.symbol; return !s ? 0 : lists.indexOf(s) >= 0 ? 2 : recent.indexOf(s) >= 0 ? 1 : 0; }
@@ -747,6 +761,7 @@
       return b.score - a.score || near(b) - near(a) || (a.order || 0) - (b.order || 0) || a.label.length - b.label.length || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0);
     });
     if (more && more.all) return Object.assign({ rows: rows, first: rows[0] ? rows[0].key : null, hint: "", ask: null }, more);
+    rows = once(rows);
     rows.forEach(function (r) {
       var k = r.kind === "Card" || r.kind === "Page" || r.kind === "Dashboard" ? "place" : /^(ask|cmd):/.test(r.key) ? "ask" : r.open && r.open.symbol ? "symbol" : r.kind;
       count[k] = (count[k] || 0) + 1;
@@ -1086,7 +1101,7 @@
       }
       if (s) rows.push({ key: id, score: s, label: e.d.name, order: i, entry: e });
     });
-    return rows.sort(function (a, b) { return b.score - a.score || (toks.length ? a.label.length - b.label.length : 0) || a.order - b.order; });
+    return rows.sort(function (a, b) { return b.score - a.score || (toks.length ? a.label.length - b.label.length || a.entry.at - b.entry.at || 0 : 0) || a.order - b.order; });
   };
   S.words = words;
 })(window.T = window.T || {});

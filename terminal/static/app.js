@@ -17,7 +17,7 @@
     backends: [], byId: {}, widgets: {},
     sections: [], generated: [], sourceApps: [], concepts: {}, conceptIx: null,
     state: { v: 4, dashboards: {}, last: null, ui: { collapsed: {} } },
-    cur: null, tabId: null, cards: [], grid: null, lib: null, epIndex: null, areaOf: null
+    cur: null, tabId: null, cards: [], grid: null, lib: null, epIndex: null, areaOf: null, placeOf: null
   };
   T.S = S;
 
@@ -152,7 +152,7 @@
           if (a.ok) { var apps = await a.json(); (Array.isArray(apps) ? apps : []).forEach(function (app) { if (app && app.name && app.tabs) S.sourceApps.push(normalizeApp(app, b.id)); }); }
         } catch (e) { /* apps are optional */ }
       }
-      S.lib = S.epIndex = S.areaOf = S.conceptIx = S.conceptIxSrc = null;
+      S.lib = S.epIndex = S.areaOf = S.placeOf = S.conceptIx = S.conceptIxSrc = null;
       aliasCache = {};
     } catch (e) {
       b.up = false;
@@ -419,13 +419,20 @@
   function providerLabel(bid, d) {
     return T.providerName(d) || "Default";
   }
+  /** A table and its chart are one widget to a reader. */
+  function tableId(bid, id) { return bid + ":" + String(id).replace(/_chart$/, ""); }
   function buildIndex() {
     S.epIndex = {};
     S.backends.forEach(function (b) {
       var defs = S.widgets[b.id] || {};
       Object.keys(defs).forEach(function (id) { var k = epKey(b.id, defs[id]); (S.epIndex[k] = S.epIndex[k] || []).push({ backend: b.id, widgetId: id }); });
     });
-    S.areaOf = {};
+    S.areaOf = {}; S.placeOf = {};                   // of the function, and of the widget itself: the same function serves the euro and the dollar curve
+    var n = 0;
+    function put(id, k, where) {
+      if (!S.areaOf[k]) S.areaOf[k] = where;
+      if (!S.placeOf[id]) S.placeOf[id] = { area: where, n: ++n };
+    }
     S.generated.forEach(function (d) {
       var sec = S.sections.filter(function (s) { return s.id === d.section; })[0];
       d.tabs.forEach(function (t) {
@@ -434,12 +441,12 @@
           if (!def) return;
           var k = epKey(it.backend, def).replace("#chart", "");
           var where = { section: d.section, text: (sec ? sec.name : "") + " › " + d.name + " › " + t.name };
-          if (!S.areaOf[k]) S.areaOf[k] = where;
+          put(tableId(it.backend, it.widgetId), k, where);
           (it.choices || []).forEach(function (c) {
             var cd = resolveDef(c.b, c.w);
             if (!cd) return;
             var ck = epKey(c.b, cd).replace("#chart", "");
-            if (!S.areaOf[ck]) S.areaOf[ck] = { section: d.section, text: where.text + (it.title ? " › " + it.title : "") };
+            put(tableId(c.b, c.w), ck, { section: d.section, text: where.text + (it.title ? " › " + it.title : "") });
           });
         });
       });
@@ -1747,9 +1754,9 @@
       var defs = S.widgets[b.id] || {};
       Object.keys(defs).forEach(function (id) {
         var d = defs[id];
-        var src = Array.isArray(d.source) ? d.source.join(" ") : d.source || "";
-        var area = S.areaOf[epKey(b.id, d).replace("#chart", "")] || null;
-        out.push({ b: b, d: d, src: src, area: area, hay: [d.name, d.category, d.subCategory, src, id, area ? area.text : "", d.description].join(" ").toLowerCase(), name: (d.name || id).toLowerCase() });
+        var from = [].concat(d.source || []), src = from.join(" · "), place = S.placeOf[tableId(b.id, id)];
+        var area = place ? place.area : S.areaOf[epKey(b.id, d).replace("#chart", "")] || null;
+        out.push({ b: b, d: d, src: src, by: T.shortSource(T.sourceLabel(from)), at: place ? place.n : 1e6, area: area, hay: [d.name, d.category, d.subCategory, src, id, area ? area.text : "", d.description].join(" ").toLowerCase(), name: (d.name || id).toLowerCase() });
       });
     });
     out.sort(function (x, y) { return x.name.localeCompare(y.name); });
@@ -1813,7 +1820,7 @@
     function row(r) {
       var e = r.entry;
       return [el("span", { class: "nm" }, e.d.name),
-        el("span", { class: "tg" }, [el("span", { class: "tag" }, e.d.type === "multi_file_viewer" ? "docs" : e.d.type), e.src ? el("span", { class: "tag", title: e.src }, e.src) : null, e.b.id === "v4" ? el("span", { class: "tag be-v4" }, "legacy") : null]),
+        el("span", { class: "tg" }, [el("span", { class: "tag" }, e.d.type === "multi_file_viewer" ? "docs" : e.d.type), e.src ? el("span", { class: "tag", title: e.src }, e.by) : null, e.b.id === "v4" ? el("span", { class: "tag be-v4" }, "legacy") : null]),
         el("span", { class: "ds" }, [e.area ? el("b", { class: "area" }, e.area.text) : null, (e.area ? " · " : "") + (e.d.description || [e.d.category, e.d.subCategory].filter(Boolean).join(" › "))])];
     }
     var M = T.picker(input, {

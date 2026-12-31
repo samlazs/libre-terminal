@@ -172,6 +172,18 @@
     check(later.rows.filter(function (x) { return /changed hands/.test(x.name); }).length === 1 && /changed hands/.test(later.rows[0].name), "a list older than a year says once that a ticker may have changed hands (" + later.rows[0].name + ")");
     check(!sooner.rows.some(function (x) { return /changed hands/.test(x.name); }) && later.rows[0].open.name === "Apple Inc.", "a younger one does not, and the name that opens stays clean");
 
+    // ---------- one row per card, and the list with Windows line ends ----------
+    var win = S.companies(text.replace(/\r?\n/g, "\r\n"));
+    check(win.n === C.n && win.kind.join("") === C.kind.join("") && win.day === C.day && C.kind[C.at.get("JEPI")] === "e", "line ends of Windows leave every kind as it is");
+    ["oil", "crypto", "inflation", "yield curve"].forEach(function (q) {
+      var names = find(q).rows.filter(function (r) { return r.kind === "Card"; }).map(function (r) { return r.same + " " + r.label + " " + (r.about || ""); });
+      check(names.length && new Set(names).size === names.length, "“" + q + "”: a card on several pages is one row (" + names.join(", ") + ")");
+    });
+    var tanker = find("oil tanker transits").rows.filter(function (r) { return /^Oil tanker transits/.test(r.label); });
+    check(tanker.length === 1 && /· also on \d other pages$|· also on /.test(tanker[0].where), "and says where else it is (" + tanker.map(function (r) { return r.where; }) + ")");
+    var lib = [["b", "ECB", 9], ["b", "FRED", 1e6], ["b", "Fed", 4]].map(function (x) { return { b: { id: x[0] }, d: { widgetId: x[1], name: "Yield Curve" }, src: x[1], at: x[2], area: null }; });
+    same(S.widgets(lib, "yield curve").map(function (r) { return r.entry.src; }), ["Fed", "ECB", "FRED"], "Add widget: among equal names the one the terminal shows first leads");
+
     // ---------- a company and a request ----------
     function first(q, more) { var r = find(q, more); return r.first; }
     function lead(q, key, opens, about) {
