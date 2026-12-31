@@ -86,6 +86,18 @@
     node.classList.add("pop");
     if (opts.width) node.style.width = Math.min(opts.width, window.innerWidth - 16) + "px";
     document.getElementById("pop-root").appendChild(node);
+    place(anchor, node);
+    popStack.push({ node: node, anchor: anchor, onClose: opts.onClose, onEscape: opts.onEscape });
+    watchAnchor();
+    return node;
+  };
+  /** Its content changed: the same place under its anchor, or above it, with the room there is now. */
+  T.placePop = function (node) {
+    var p = popStack.filter(function (x) { return x.node === node; })[0];
+    if (p && p.anchor && p.anchor.isConnected) place(p.anchor, node);
+  };
+  function place(anchor, node) {
+    node.style.maxHeight = node.style.overflowY = "";
     var r = anchor.getBoundingClientRect();
     var w = node.offsetWidth, h = node.offsetHeight;
     var left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
@@ -93,14 +105,11 @@
     var top = r.bottom + 4, below = window.innerHeight - 8 - top, above = r.top - 4 - 8;
     if (h > below) {
       var room = Math.max(below, above);
-      if (h > room && room >= 60) { node.style.maxHeight = room + "px"; node.style.overflowY = "auto"; h = room; }
+      if (h > room && room >= 60) { node.style.maxHeight = room + "px"; if (!node.querySelector("[role=listbox]")) node.style.overflowY = "auto"; h = room; }
       if (above > below || h > below) top = Math.max(8, r.top - h - 4);
     }
     node.style.left = left + "px"; node.style.top = top + "px";
-    popStack.push({ node: node, anchor: anchor, onClose: opts.onClose, onEscape: opts.onEscape });
-    watchAnchor();
-    return node;
-  };
+  }
 
   function normOpts(list) {
     return (list || []).map(function (o) {

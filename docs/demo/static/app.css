@@ -391,7 +391,9 @@ input.ask { width: 100%; font-size: var(--t-title); padding: 7px 9px; }
 .lib-item:hover, .lib-item.hl { background: var(--surface-2); }
 .lib-item .nm { font-weight: 600; }
 .lib-item .ds { color: var(--muted); font-size: var(--t-sm); grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-item .tg { display: flex; gap: 4px; align-items: center; }
+.lib-item .tg { display: flex; gap: 4px; align-items: center; max-width: 340px; min-width: 0; }
+.lib-item .tg .tag { overflow: hidden; text-overflow: ellipsis; }
+.lib-item .tg .tag:first-child { flex: none; }
 .tag { font-size: var(--t-cap); padding: 1px 6px; border-radius: var(--r-s); background: var(--surface-3); color: var(--text-2); white-space: nowrap; }
 .tag.be-v5 { background: var(--wash); color: var(--accent); }
 .tag.be-v4 { background: var(--wash-warn); color: var(--warn); }
@@ -436,13 +438,21 @@ input.ask { width: 100%; font-size: var(--t-title); padding: 7px 9px; }
 .lib-item .ds .area { color: var(--accent); font-weight: 500; }
 #goto { width: 320px; max-width: 32vw; min-width: 150px; padding: 5px 9px 5px 26px; flex: 0 1 auto;
   background: var(--page) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23898781' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") no-repeat 8px center; }
-.goto-list .opt { gap: 8px; padding: 5px 8px; }
+/* the list under a box one types in: what it is, its name, what it says, where it leads; one row is chosen, for the keys and the pointer alike */
+.pop.goto-list { max-height: min(560px, calc(100vh - 16px)); }
+.goto-list .pop-list { padding: 4px; }
+.goto-list .opt { gap: 10px; min-height: 28px; padding: 0 10px; }
+.picks > :hover:not(.hl) { background: none; }
+.picks > .hl { background: var(--surface-3); color: var(--text); }
+.goto-list .part { margin-top: 5px; }
+.goto-list .part::before { content: ""; position: absolute; inset: -3px 0 auto; border-top: 1px solid var(--hair); }
+.goto-list .part { position: relative; overflow: visible; }
+.pop.goto-list .tag { flex: none; width: 72px; padding: 0; background: none; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .goto-list .gl { color: var(--text); font-weight: 600; flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
-.goto-list .gn { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.goto-list .gn { color: var(--text-2); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.goto-list .ga { color: var(--muted); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .goto-list .gw { color: var(--muted); font-size: var(--t-cap); overflow: hidden; text-overflow: ellipsis; margin-left: auto; flex: none; max-width: 40%; }
-.goto-list .tag { flex: none; min-width: 62px; text-align: center; }
-.goto-list .tag.sec { background: var(--wash); color: var(--accent); }
-.goto-list .tag.cmd { background: var(--wash-warn); color: var(--warn); }
+.goto-list .pop-foot { min-height: 28px; padding: 5px 14px; }
 .mono { font-family: var(--mono); }
 .tv tr.hl td { background: var(--row-hl); color: var(--text); font-weight: 600; }
 .tv tr.hl td.pin { background: var(--row-hl); }

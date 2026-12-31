@@ -559,7 +559,7 @@
     scan(ix, toks, open, function (d, s, good) { out(placeRow(ix, d, s, ctx, { said: s === 590 || (good && s >= 600), weak: !good })); });
 
     // a country
-    var c = COUNTRY.get(phrase);
+    var c = !ctx.only && COUNTRY.get(phrase);
     if (c) countryRows(ix, c, known ? 850 : 700, ctx, out);
     var unseen = c && !["d:macro-country/snapshot", "d:rates/by-country"].some(function (p) { var d = ix.places.at.get(p); return d && covers(d, c); });
     if (unseen) {                                                  // Taiwan: no page can be set to it, and a company that carries its name is not what was asked
@@ -567,7 +567,7 @@
       ctx.none = why;
       out = function (r) { say(r.open.symbol && r.score < 700 ? Object.assign(r, { score: Math.min(r.score, 392), choose: why + " These mention it." }) : r); };
     }
-    else if (phrase.length > 2 && open) COUNTRY.forEach(function (x, n) { if (n.indexOf(phrase) === 0) countryRows(ix, x, 420, ctx, function (r) { out(Object.assign(r, { weak: true })); }, true); });
+    else if (phrase.length > 2 && open && !ctx.only) COUNTRY.forEach(function (x, n) { if (n.indexOf(phrase) === 0) countryRows(ix, x, 420, ctx, function (r) { out(Object.assign(r, { weak: true })); }, true); });
 
     // what a company page shows, asked without a company: the card opens for the company the page is on
     var bareAsk = COMPANY_ASK.map.get(phrase), bd = bareAsk && bareAsk[1] && ix.places.at.get(bareAsk[1]);
@@ -580,14 +580,15 @@
     hits.forEach(function (h) { out(companyRow(ix, h[0], h[1], { weak: !h[2], alias: h[1] === 560 })); });
 
     // something about a company or a country, unless the words are a company's whole name ("bank of america")
-    if (toks.length > 1 && !hits.some(function (h) { return h[1] >= 555; })) together(ix, q, raw, toks, open, ctx, out);
+    if (toks.length > 1 && !ctx.only && !hits.some(function (h) { return h[1] >= 555; })) together(ix, q, raw, toks, open, ctx, out);
 
     // an action, in plain words
-    ACTIONS.forEach(function (a) {
+    if (!ctx.only) doable(ctx).forEach(function (a) {
       if (a.words.indexOf(phrase) >= 0) out(Object.assign(actionRow(a, 588), { said: true }));
       else if (phrase.length > 3 && a.words.some(function (w) { return w.indexOf(phrase) === 0; })) out(Object.assign(actionRow(a, 394), { weak: true }));
     });
   }
+  function doable(ctx) { return ctx.without ? ACTIONS.filter(function (a) { return ctx.without.indexOf(a.id) < 0; }) : ACTIONS; }
   function actionRow(a, score) {
     return { key: "act:" + a.id, score: score, kind: "Action", label: a.label, name: "", where: a.where, order: ACTIONS.indexOf(a), sure: a.sure, open: { action: a.id } };
   }
@@ -652,7 +653,9 @@
     });
     // a company that is certain and a request nothing answers: keep the company, say what was not found
     if (!found && noted) {
-      out(noted.i >= 0 ? companyRow(ix, noted.i, 340, { missing: noted.rawRest.join(" "), choose: "No card for “" + noted.rawRest.join(" ") + "”. The company is kept: open it, or change the words." }) : typedRow(C, noted.sym, 340, { choose: "No card for “" + noted.rawRest.join(" ") + "”." }));
+      var lone = words(noted.rawRest[noted.rawRest.length - 1] || "").pop();
+      if (lone && begins(ix, lone)) out(noted.i >= 0 ? companyRow(ix, noted.i, 340, { choose: "Type on, or pick the company." }) : typedRow(C, noted.sym, 340, { choose: "Type on, or pick the ticker." }));      // a word that is not finished yet
+      else out(noted.i >= 0 ? companyRow(ix, noted.i, 340, { missing: noted.rawRest.join(" "), choose: "No card for “" + noted.rawRest.join(" ") + "”. The company is kept: open it, or change the words." }) : typedRow(C, noted.sym, 340, { choose: "No card for “" + noted.rawRest.join(" ") + "”." }));
     }
     // a command with a ticker this list does not know ("ABCD FA")
     if (!found && !way && raw.length === 2 && /^[A-Z0-9.^=-]{1,12}$/.test(raw[0].toUpperCase()) && !COUNTRY.has(toks[0]) && !PLAIN.has(toks[0]) && !S.symbol(C, raw[0]) && !WORD_CODES.has(raw[1].toUpperCase()) && !ix.places.words.has(toks[0])) {
@@ -726,7 +729,7 @@
       } else if (large) {
         if (TOPIC.has(q.toLowerCase()) && rows.some(function (r) { return r.topic && r.score < 800; })) rows.forEach(function (r) { if (r.topic || r === t) { r.score = r === t ? 608.5 : r.score; r.choose = "“" + q + "” is a topic and the ticker of " + t.name.replace(/\.$/, "") + ". Pick one."; } });
       } else if (said.length) t.score = Math.min(t.score, best(said) - 0.5);
-      else if (!named && ordinary(ix, stem(phrase))) {
+      else if (!named && !ctx.only && ordinary(ix, stem(phrase))) {
         var good = rows.filter(function (r) { return !r.weak && !r.open.symbol; });
         if (good.length) t.score = Math.min(t.score, best(good) - 0.5);
         else if (q !== q.toUpperCase() || PLAIN.has(phrase) || TERMS.has(phrase) || SUBJECT.has(phrase) || ASKED.has(phrase)) { t.score = 399; t.choose = "“" + q + "” is also an ordinary word. Pick the row to open " + t.label + "."; }
@@ -754,10 +757,25 @@
     return Object.assign({ rows: out, first: top && !top.choose && !top.weak ? top.key : null, hint: top && (top.choose || top.note) || "", ask: null }, more);
   }
 
-  /** ctx: value(dash, group) (what a page is set to now), recent and lists (tickers), empty (rows for an empty box), now, bills(id). */
+  /**
+   * The same answer for a box that takes a security and nothing else (Symbol, a watchlist). A ticker typed in full is always
+   * taken there. ctx: empty; yields (a government yield is taken too); list (several tickers at once are); offer (false: no worldwide search).
+   */
+  S.securities = function (ix, typed, ctx) {
+    var r = S.find(ix, typed, Object.assign({}, ctx, { only: true, none: "Not in the list on this computer." }));
+    if (!r.q) return r;
+    r.rows = r.rows.filter(function (x) { return x.open.lookup || (ctx.list && x.open.list) || (ctx.yields && x.open.yield) || (x.open.symbol && !x.open.dash); });
+    if (!r.rows.some(function (x) { return x.key === r.first; })) r.first = null;
+    if (!r.rows.length && /^[A-Za-z0-9.^=-]{1,12}$/.test(r.q)) {
+      r.rows = [typedRow(ix.companies, r.q.toUpperCase(), 100)];
+      r.hint = "Not in the list on this computer. Pick the row to take it as typed.";
+    } else if (!r.rows.length) r.hint = r.hint || "Not in the list on this computer.";
+    return r;
+  };
+  /** ctx: value(dash, group) (what a page is set to now), recent and lists (tickers), empty (rows for an empty box), now, bills(id), offer (false: no worldwide search), without (ids of actions that are not here). */
   S.find = function (ix, typed, ctx) {
     ctx = Object.assign({}, ctx, { typed: String(typed == null ? "" : typed) });
-    var q = ctx.typed.replace(/\s+/g, " ").trim(), got = new Map(), C = ctx.companies = ix.companies;
+    var q = ctx.typed.replace(/\s+/g, " ").replace(/^[ ,;]+|[ ,;]+$/g, ""), got = new Map(), C = ctx.companies = ix.companies;
     function out(r) {
       var old = got.get(r.key);
       if (!old || old.score < r.score || (old.score === r.score && old.weak && !r.weak)) { if (old && old.ticker) r.ticker = true; got.set(r.key, r); }
@@ -765,7 +783,7 @@
     function best(good) { var s = 0; got.forEach(function (r) { if (r.score > s && !(good && r.weak)) s = r.score; }); return s; }
     function end(more) { return Object.assign(finish(Array.from(got.values()), ctx, more), { q: q }); }
     if (!q) return { q: "", rows: ctx.empty || [], first: null, hint: "", ask: null };
-    var many = S.list(C, ctx.typed);
+    var many = (!ctx.only || ctx.list) && S.list(C, ctx.typed);
     if (many && !(q.split(" ").length === 2 && !/[,;\t\n]/.test(ctx.typed) && command(q.split(" ")[0].toUpperCase(), q.split(" ")[1]))) {
       out({ key: "list:" + many.symbols.join(","), score: 950, kind: "List", label: many.symbols.length + (many.symbols.length === 1 ? " ticker" : " tickers"), name: many.symbols.slice(0, 8).join(", ") + (many.symbols.length > 8 ? "…" : ""),
         where: "→ review before adding to a list", order: 0, open: { list: many } });
@@ -773,9 +791,9 @@
       return end({ hint: many.unknown.length ? "Not recognised: " + many.unknown.slice(0, 5).join(", ") : "" });
     }
     if (q.length > 120) return end({ hint: "Too long to look up. Use a ticker, a name or a few words." });
-    if (q.charAt(0) === ">") {
+    if (q.charAt(0) === ">" && !ctx.only) {
       var want = words(q.slice(1));
-      ACTIONS.forEach(function (a) {
+      doable(ctx).forEach(function (a) {
         if (!want.length) return out(actionRow(a, 500));
         var p = want.join(" "), all = a.words.concat(words(a.label).join(" "));
         if (all.indexOf(p) >= 0) out(actionRow(a, 900));
@@ -810,7 +828,7 @@
           if (cc && br) out({ key: "cty:" + cc.key + "/rates", score: 890, kind: "Country", label: cc.name, name: "", where: "→ " + br.show, order: 0, open: { dash: br.dash, tab: br.tab, pick: ["Country", cc.key] } });
         }
         if (/^(?:YIELD:)?[A-Z]{2}\d{1,2}Y$/i.test(q) && !y) note = "No yield feed under " + q.toUpperCase() + ".";
-        else if (!papers(q, ctx, out)) look();
+        else if (ctx.only || !papers(q, ctx, out)) look();
       }
     }
     function look() {
@@ -884,7 +902,7 @@
     if (wide) { res.rows.forEach(function (r) { r.choose = r.choose || "Read as “" + q + "”. Pick a row to confirm."; }); res.first = null; res.hint = res.rows.length ? "Read as “" + q + "”. Pick a row to confirm." : ""; }
     if (note) res.hint = note;
     if (!res.rows.length && !res.hint) res.hint = ctx.none || "Nothing here matches.";
-    if (q.length > 1 && q.length <= 60 && !/[<>{}]/.test(q) && !note) res.ask = { key: "ask:wide", kind: "Worldwide", label: "Search worldwide for “" + q + "”", name: "", where: "sends these words to Yahoo Finance", open: { wide: q } };
+    if (ctx.offer !== false && q.length > 1 && q.length <= 60 && !/[<>{}]/.test(q) && !note) res.ask = { key: "ask:wide", kind: "Worldwide", label: "Search worldwide for “" + q + "”", name: "", where: "sends these words to Yahoo Finance", open: { wide: q } };
     return res;
   };
 
@@ -919,6 +937,7 @@
    *   refresh()                       same text, newer index: the rows down to the chosen one and the one under the pointer stay where they are
    *   replace(rows)                   a filter changed what is on show
    *   hide()                          the list lost its place on screen: nothing can be opened until show(), which gives back the row chosen by hand
+   *   again()                         the text is looked up as if it had just been typed (byHand(): was the row chosen by hand?)
    *   clear()                         Escape, blur, a pick
    */
   S.choice = function (opts) {
@@ -995,7 +1014,7 @@
       if (row.idle) return null;
       if (row.sure && M.asking !== row.key) { if (!(e && e.repeat)) { M.asking = row.key; changed(); } return null; }
       if (e && e.repeat) return null;
-      if (row.open && row.open.wide) return M.wide && M.wide.state !== "failed" ? null : row;      // the list stays: its answer goes under it, and one search is enough
+      if (row.open && (row.open.wide || row.open.lookup)) return M.wide && M.wide.state !== "failed" ? null : row;      // the list stays: its answer goes under it, and one search is enough
       M.clear();
       return row;
     };
@@ -1009,7 +1028,11 @@
       if (!token || !M.wide || M.wide.state !== "asking" || token.turn !== turn || !M.open || M.composing) return false;
       M.wide.state = rows ? "done" : "failed";
       M.hint = rows ? (rows.length ? "" : "Nothing found worldwide either.") : "Worldwide search is not available right now. The matches above still work.";
-      var more = [];
+      var more = [], id = M.rows.findIndex(function (r) { return r.open && r.open.lookup; });
+      if (id >= 0 && rows && rows.length === 1) {              // an ISIN names one security: its row says which, in the same place
+        M.rows[id] = Object.assign({}, M.rows[id], { kind: rows[0].kind, label: rows[0].label, name: rows[0].name, where: rows[0].where, open: rows[0].open });
+        rows = [];
+      }
       (rows || []).forEach(function (r) {
         var i = M.rows.findIndex(function (x) { return x.key === r.key; }), old = M.rows[i];
         if (old) { if (old.guess && r.name) M.rows[i] = Object.assign({}, old, { name: r.name, kind: r.kind, open: r.open, where: r.where, guess: false }); }      // same row, same place, now with its name
@@ -1019,6 +1042,8 @@
       changed();
       return true;
     };
+    M.byHand = function () { return mine; };
+    M.again = function () { if (M.composing) return; away = null; drop(); fill(false); changed(); };
     M.refresh = function () { if (M.open && !M.composing) { fill(true); changed(); } };
     M.replace = function (rows) { put(rows); M.open = true; if (!has(M.key)) { M.key = null; mine = false; } M.asking = null; changed(); };
     M.hide = function () {

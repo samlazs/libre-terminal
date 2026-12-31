@@ -2423,7 +2423,7 @@ window.__fcPromise = (async function (T) {
         var popSymIn = document.querySelector('#groups input[data-group-param="symbol"]');
         ok(!!popSymIn, "paintGroups renders Symbol group input for suggest Escape check");
         if (popSymIn) {
-          T.sec.search = function () { return Promise.resolve([{ symbol: "NVDA", name: "NVIDIA Corp", type: "equity", type_label: "Stock" }]); };
+          T.sec.search = function () { throw new Error("typing asked elsewhere"); };
           popSymIn.focus();
           popSymIn.value = "NVD";
           popSymIn.dispatchEvent(new Event("input", { bubbles: true }));
@@ -4955,9 +4955,9 @@ window.__fcPromise = (async function (T) {
       ok(add.disabled && !p.watchlists[2].symbols.length, "create waits for matching receipt");
       allow(true); await Promise.resolve();
       ok(!add.disabled && !add.value && document.activeElement === add, "fresh membership input after create");
-      add.value = "Z,Y"; enter(add);
-      ok(p.watchlists[2].symbols.join() === "Z,Y" && first.symbols.join() === "A,B", "new symbols go only to the new list");
-      var remove = document.querySelector('.le button[title="Remove Y"]');
+      await T.sec.ready(); add.value = "KO,PEP"; add.dispatchEvent(new Event("input")); enter(add);
+      ok(p.watchlists[2].symbols.join() === "KO,PEP" && first.symbols.join() === "A,B", "new symbols go only to the new list");
+      var remove = document.querySelector('.le button[title="Remove PEP"]');
       S.state = { private: { v: 1, watchlists: [first] } };
       remove.click();
       ok(first.symbols.join() === "A,B", "old editor cannot mutate a fallback list");
@@ -6746,23 +6746,26 @@ window.__fcPromise = (async function (T) {
     var box = function () { return document.querySelector('#groups input[data-group-param="symbol"]'); };
     var type = async function (v, ms) { box().focus(); box().value = v; box().dispatchEvent(new Event("input", { bubbles: true })); await tick(ms || 180); };
     var press = function (k) { box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); };
-    var opts = function () { return [].map.call(document.querySelectorAll("#pop-root .goto-list .opt"), function (o) { return o.querySelector(".gl").textContent; }).join(); };
+    var opts = function () { return [].map.call(document.querySelectorAll("#pop-root .goto-list .opt .gl"), function (o) { return o.textContent; }).join(); };
     try {
       open(group, ["economy_fred_search_fred_obb", "economy_fred_series_fred_obb"]);
       await type("DGS2");
-      ok(opts() === "DGS2,DGS20" && asked.indexOf("search") < 0, "series box: series are suggested, never listings (" + opts() + " asked " + asked.join() + ")");
+      ok(opts() === "DGS2,Search FRED for “DGS2”" && !asked.length, "series box: typing asks nobody (" + opts() + " asked " + asked.join() + ")");
       press("Enter"); await tick();
       ok(group.value === "DGS2" && box().value === "DGS2", "series box: Enter keeps what was typed (" + group.value + ")");
       await type("DGS2"); press("ArrowDown"); press("Enter"); await tick();
+      ok(opts() === "DGS2,DGS20" && asked.indexOf("search") < 0 && group.value === "DGS2", "series box: asked for, FRED's series follow, never listings, and the list stays (" + opts() + " asked " + asked.join() + ")");
+      press("ArrowDown"); press("Enter"); await tick();
       ok(group.value === "DGS20", "series box: a suggestion chosen by hand is taken (" + group.value + ")");
-      await type("NEWID"); ok(opts() === "NEWID,DGS2MO", "series box: an ID nobody suggests stands first (" + opts() + ")"); press("Enter"); await tick();
+      await type("NEWID"); ok(/^NEWID,/.test(opts()), "series box: an ID nobody suggests stands first (" + opts() + ")"); press("Enter"); await tick();
       ok(group.value === "NEWID", "series box: and is taken as typed (" + group.value + ")");
-      hold = new Promise(function () {}); await type("SLOWID", 10); press("Enter"); await tick(); hold = null;
+      hold = new Promise(function () {}); await type("SLOWID", 10); press("ArrowDown"); press("Enter"); press("ArrowUp"); press("Enter"); await tick(); hold = null;
       ok(group.value === "SLOWID", "series box: Enter does not wait for the search (" + group.value + ")");
       await type("DGS10, dgs2"); ok(opts() === "DGS10,DGS2" || /DGS10,DGS2/.test(opts()), "series box: several IDs are one entry (" + opts() + ")"); press("Enter"); await tick();
       ok(group.value === "DGS10,DGS2", "series box: several IDs as typed (" + group.value + ")");
       await type("2-year treasury"); press("Enter"); await tick();
-      ok(group.value === "DGS2", "series box: words take the best match (" + group.value + ")");
+      ok(opts() === "DGS2" && group.value === "DGS10,DGS2", "series box: words are looked up at FRED, and set nothing by themselves (" + opts() + ")"); press("ArrowDown"); press("Enter"); await tick();
+      ok(group.value === "DGS2", "series box: what FRED found is taken (" + group.value + ")");
       await type("two words"); box().blur(); box().dispatchEvent(new Event("change")); await tick();
       ok(group.value === "DGS2" && box().value === "DGS2", "series box: words left behind are no ID, the last one stays (" + group.value + ")");
       await type("DE10Y"); press("Enter"); await tick();
@@ -6773,7 +6776,10 @@ window.__fcPromise = (async function (T) {
       ok(group.value === "ETH-PERPETUAL" && !asked.length, "code box: taken as typed, nothing searched (" + group.value + " " + asked.join() + ")");
       group.value = "AAPL";
       open(group, ["x_chart", "economy_fred_series_fred_obb"]);
-      await type("DGS2 turbo"); ok(asked.join() === "search" && opts() === "DGS2B.NX", "security box: still searches securities (" + asked.join() + " " + opts() + ")");
+      await type("DGS2 turbo"); press("Enter"); await tick();
+      ok(!asked.length, "security box: typing asks nobody, nor Enter with nothing chosen (" + asked.join() + ")");
+      press("ArrowUp"); press("Enter"); await tick();
+      ok(asked.join() === "search" && /DGS2B\.NX$/.test(opts()), "security box: still searches securities when asked (" + asked.join() + " " + opts() + ")");
       press("Escape");
       // the other ID boxes have no suggestions at all: Enter keeps the entry
       var cusip = { name: "Bond", paramName: "cusip", value: "037833EH9" }, rssd = { name: "Bank", paramName: "rssd_id", value: "852218" }; asked = [];

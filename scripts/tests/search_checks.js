@@ -311,6 +311,11 @@
         same([m.key, names(m).slice(0, was.length)], [before, was], id + " " + how[0] + ": the chosen row and the rows above stay");
         if (how[1] === 2) check(/not available/.test(m.hint) && m.rows.length, id + ": a failed lookup says so and keeps the matches");
         if (before === "ask:wide") return;                          // the only other row there is
+        var chosen = m.all().filter(function (x) { return x.key === before; })[0];
+        if (chosen.open.lookup) {                                    // an ID that only the lookup can name: answered once, it has nothing more to open
+          check(how[1] === 3 || how[1] === 2 ? m.enter(KEY).key === before && m.open : m.enter(KEY) === null && m.open, id + " " + how[0] + ": Enter asks outside once, and again only after a failure");
+          return;
+        }
         var row = m.enter(KEY);
         if (id === "S143") { check(row === null && m.asking === (how[1] === 1 ? m.asking : before), id + ": the first Enter only asks"); if (how[1] !== 1) row = m.enter(KEY); }
         check(how[1] === 1 && id === "S143" || (row && row.key === before), id + " " + how[0] + ": Enter opens the row that was chosen (" + (row && row.key) + ")");
@@ -321,6 +326,10 @@
     m.type("ZZZQ.DE"); var tk = m.ask(), where = names(m).indexOf("sym:ZZZQ.DE");
     m.answer(tk, S.found([{ symbol: "ZZZQ.DE", name: "Zeta Q AG", exchange: "XETRA", type: "equity" }, { symbol: "ZZZQ.F", name: "Zeta Q AG", exchange: "Frankfurt", type: "equity" }]));
     same([m.all()[where].name, m.key, names(m)[names(m).length - 1]], ["Zeta Q AG", "sym:ZZZQ.DE", "sym:ZZZQ.F"], "a lookup fills in the name of the row that is there, and adds the rest below");
+    m = choice(); m.type("US0378331005"); tk = m.ask();
+    m.answer(tk, S.found([{ symbol: "AAPL", name: "Apple Inc.", exchange: "NASDAQ", type: "equity" }]));
+    same([m.key, m.rows[0].label, m.more.length], ["isin:US0378331005", "AAPL", 0], "an ID that names one security becomes that security, in its place");
+    same(S.entry(m.enter(KEY)).sec.symbol, "AAPL", "and Enter opens it");
     m = choice(); m.type("toyota"); tk = m.ask();
     m.answer(tk, S.found(Array.from({ length: 20 }, function (_, i) { return { symbol: "Q" + i + "X", name: "n", type: "equity" }; })));
     check(m.more.length === 7, "a lookup adds at most seven rows");

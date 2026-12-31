@@ -9,7 +9,6 @@ one query per line and prints what comes back.
 
 import contextlib
 import gzip
-import io
 import json
 import shutil
 import subprocess
@@ -28,11 +27,10 @@ if not browser:
     print("test_search: 0 checks passed")
     sys.exit(0)     # lt-allow: as in every browser suite, only outside strict runs; --strict fails when the browser is missing
 
-import build_dashboards as bd  # noqa: E402
 import build_symbols  # noqa: E402
 import local_paths  # noqa: E402
 import server  # noqa: E402
-import xwidgets  # noqa: E402
+from _search import layouts  # noqa: E402
 
 local_paths.ensure()
 HERE = ROOT / "scripts" / "tests"
@@ -42,27 +40,6 @@ QUERIES = json.loads((HERE / "fixtures" / "search" / "queries.json").read_text(e
 MORE = json.loads((HERE / "fixtures" / "search" / "more.json").read_text(encoding="utf-8"))
 # fewer right answers than this in a group is a loss
 RIGHT = {"review": 76, "fresh": 32, "second": 36}
-
-
-def cards():
-    """The V5 widget list, as far as search and the layout build read it."""
-    raw = json.loads((HERE / "fixtures" / "search" / "cards.json").read_text(encoding="utf-8"))
-    return {wid: {**d, "widgetId": wid, "params": [{"paramName": p[0], "value": p[1] if len(p) > 1 else None, **({"options": [{"label": o, "value": o} for o in p[2]]} if len(p) > 2 else {})} for p in d["params"]]} for wid, d in raw.items()}
-
-
-def layouts():
-    """The built-in dashboards as the page gets them, and the few fields of each card definition that search reads."""
-    v5, own = cards(), xwidgets.widgets()
-    bd.load = lambda: {"x": xwidgets.widgets(), "v5": cards(), "v4": {}}
-    bd.credentials = lambda: set(bd.KEYS.values())
-    with contextlib.redirect_stdout(io.StringIO()):
-        out = bd.build()
-    keep = ("name", "description", "source", "category", "subCategory", "titleParam", "titlePrefix", "titleParam2")
-
-    def small(d):
-        titled = {d.get("titleParam"), d.get("titleParam2"), "country"} - {None}
-        return {**{k: d[k] for k in keep if d.get(k)}, "params": [{"paramName": p["paramName"], "options": p.get("options")} for p in d.get("params", []) if p["paramName"] in titled]}
-    return {"dashboards": out["dashboards"], "sections": out["sections"], "defs": {"x": {k: small(d) for k, d in own.items()}, "v5": {k: small(d) for k, d in v5.items()}}}
 
 
 tries = None

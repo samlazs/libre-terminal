@@ -29,6 +29,7 @@ test_boards 96 96 96
 test_boc_mof 37 37 37
 test_bond_math 70 70 70
 test_bonds 22 22 22
+test_box 36 36 36 browser
 test_budget 31 31 31
 test_bundesbank 28 28 28
 test_cache 21 21 21
@@ -104,7 +105,7 @@ test_filed_lines 149 149 149
 test_filing_pages 42 42 42
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1826 1826 1826 browser page migration
+test_frontend 1829 1829 1829 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15
@@ -192,7 +193,7 @@ test_returns 38 38 38
 test_revisions 55 55 55
 test_risk 90 90 90
 test_saved_layout 42 42 42 browser
-test_search 440 440 440 browser
+test_search 463 463 463 browser
 test_sec_events 137 137 137
 test_sec_growth 16 16 16
 test_sec_pace 23 23 23

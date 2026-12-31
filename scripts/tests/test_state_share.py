@@ -19,7 +19,8 @@ CASES = r"""
     const [a, b] = await two();
     const closing = a.lists.editWatchlist("alpha");
     b.research.shortlist("TSLA", "alpha"); await save(b);
-    const input = a.$(".le-add"); input.value = "KO,";
+    const input = a.$(".le-add"); input.value = "KO,"; input.focus();
+    await a.sec.ready(); input.dispatchEvent(new a.frame.contentWindow.Event("input"));
     input.dispatchEvent(new a.frame.contentWindow.KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
     await until(() => !a.writer.pending(), "saved");
     a.press("Done", a.dialog());

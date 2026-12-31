@@ -9,35 +9,21 @@
 
   // ---------- lookup ----------
   T.sec = {};
-  var PATIENCE = 600;      // ms a reader waits for the worldwide search before the list on this computer answers
   var here = null;         // the list on this computer, ready to be searched
   /** Reads the list on this computer ahead of the first letter. */
   T.sec.ready = function () {
-    if (!T.search) return Promise.resolve(null);           // the preview on the web has no list
     return here = here || T.search.load().then(function (text) {
       if (!text) { here = null; return null; }
-      return T.search.index(null, T.search.companies(text));
+      return T.sec.index = T.search.index(null, T.search.companies(text));
     });
   };
-  /** The same rows from the list on this computer; `local` says so. No guess at what was meant. */
-  function listed(q) {
-    return T.sec.ready().then(function (ix) {
-      return ix ? T.search.find(ix, q, {}).rows.filter(function (r) { return r.open.symbol && !r.guess && !r.choose && ix.companies.at.has(r.open.symbol); })
-        .map(function (r) { return { symbol: r.open.symbol, name: r.open.name, type: r.open.type, type_label: r.kind }; }) : [];
-    }).catch(function () { return []; }).then(function (rows) { rows.local = true; return rows; });
-  }
-  /**
-   * Securities matching a ticker or a name, for a box someone types in: worldwide from Yahoo Finance. The list on this
-   * computer answers while the data service starts, when it fails, and when it takes longer than a reader waits.
-   */
+  T.sec.index = null;      // the same once it has been read
+  /** Securities anywhere in the world, from Yahoo Finance. Only for a reader who asked for it: the words leave this computer. */
   T.sec.search = function (q) {
     q = String(q || "").trim();
     if (!q) return Promise.resolve([]);
-    if (T.starting && T.starting()) return listed(q);
-    return new Promise(function (done) {
-      var late = setTimeout(function () { listed(q).then(function (rows) { if (rows.length) done(rows); }); }, PATIENCE);
-      worldwide(q).then(function (rows) { clearTimeout(late); done(rows); }, function () { clearTimeout(late); listed(q).then(done); });
-    });
+    if (T.starting && T.starting()) return new Promise(function (go) { setTimeout(go, 1500); }).then(function () { return T.sec.search(q); });      // the data service answers this one
+    return worldwide(q);
   };
   function worldwide(q) {
     var k = q.toLowerCase();
@@ -59,7 +45,7 @@
     var k = "series:" + String(q || "").trim().toLowerCase();
     if (!found[k]) {
       found[k] = T.requestJSON("/x/series_search?query=" + encodeURIComponent(k.slice(7)), { timeout: 20000 })
-        .then(function (j) { return (j && j.results) || []; }).catch(function () { delete found[k]; return []; });
+        .then(function (j) { return (j && j.results) || []; }).catch(function (e) { delete found[k]; throw e; });
     }
     return found[k];
   };
@@ -105,92 +91,53 @@
     save();
   };
 
+  /** Rows of the securities opened last, for a box with nothing in it. */
+  T.sec.recentRows = function () {
+    return T.sec.recent().map(function (r) {
+      return { key: "sym:" + r.s, kind: "Recent", label: r.s, name: r.n || "", where: "→ " + T.sec.where(r.s, r.t), open: { symbol: r.s, type: r.t, name: r.n || "" } };
+    });
+  };
   /**
-   * Search-as-you-type on a text input. opts: { onPick(row), onRaw(text) (Enter with nothing found), recents: bool, width,
-   * yields: bool (DE10Y is a government yield: offered at once, without a company search) }.
-   * Enter picks the highlighted match; if the search has not answered yet it waits for it.
-   * ids: true (a box of IDs, not of securities): `search` finds the rows, and an ID typed in full is taken as typed: it
-   * stands first in the list and Enter never swaps it for a suggestion. Words ("2-year treasury") still take a match.
+   * The list under a box that takes a security. opts: onPick({symbol, name, type}), onList(list) (several tickers at once), onCancel() (Escape),
+   * recents, yields (DE10Y is a government yield), width.
+   * ids: true (a box of IDs, not of securities): an ID typed in full stands first and Enter takes it as typed; `search`(words)
+   * finds others when the reader asks for it, at `from`. Typing alone is answered on this computer and sends nothing.
    */
   T.sec.suggest = function (input, opts) {
-    var shown = [], shownFor = null, hl = 0, seq = 0, open = false, wantPick = false, popBox = null;
-    function close() { if (open) { T.closePop(); open = false; popBox = null; } }
-    function typedId(q) { return !!opts.ids && !!q && (!opts.search || !/[^\s,]\s+[^\s,]/.test(q)); }
-    function withTyped(q, rows) {
-      if (!typedId(q)) return rows;
-      var id = q.toUpperCase().replace(/\s+/g, ""), known = rows.filter(function (r) { return r.symbol === id; })[0];
-      return [known || { symbol: id, name: "as typed", type_label: "ID", exchange: "" }].concat(rows.filter(function (r) { return r !== known; }));
+    var from = opts.from || "Yahoo Finance";
+    function typed(q) {
+      var ids = q.toUpperCase().replace(/\s*,\s*/g, ",").replace(/,$/, "");
+      return !q || opts.search && /\s/.test(ids) ? null : { key: "sym:" + ids, guess: true, kind: "ID", label: ids.replace(/\s+/g, ""), name: "as typed", where: "", open: { symbol: ids.replace(/\s+/g, "") } };
     }
-    function rowsFor(q) {
-      if (opts.ids && (!q || !opts.search || q.indexOf(",") >= 0)) return q ? withTyped(q, []) : [];
-      var y = q && opts.yields && T.sec.yieldOf(q);
-      if (y) return [{ symbol: y.symbol, name: y.name, type_label: "Yield", exchange: "" }];
-      if (q) return null;
-      return opts.recents ? T.sec.recent().map(function (r) { return { symbol: r.s, name: r.n, type: r.t, type_label: "Recent", exchange: "" }; }) : [];
-    }
-    function paintHl(next) {
-      var listEl = popBox && popBox.querySelector(".pop-list");
-      if (!listEl) return;
-      if (listEl.children[hl]) listEl.children[hl].classList.remove("hl");
-      hl = next;
-      if (listEl.children[hl]) {
-        listEl.children[hl].classList.add("hl");
-        if (listEl.children[hl].scrollIntoView) listEl.children[hl].scrollIntoView({ block: "nearest" });
+    function find(text) {
+      var q = String(text).replace(/\s+/g, " ").trim(), row;
+      if (opts.ids) {
+        row = typed(q);
+        var ask = opts.search && q.length > 1 && q.indexOf(",") < 0 ? { key: "ask:wide", kind: from, label: "Search " + from + " for “" + q + "”", name: "", where: "sends these words to " + from, open: { wide: q, from: from } } : null;
+        return { rows: row ? [row] : [], first: row ? row.key : ask ? ask.key : null, hint: "", ask: ask };
       }
+      if (!q) return { rows: opts.recents ? T.sec.recentRows() : [], first: null, hint: "", ask: null };
+      if (!T.sec.index) return { rows: [], first: null, hint: "Reading the company list…", ask: null };
+      return T.search.securities(T.sec.index, text, { yields: opts.yields, list: !!opts.onList, recent: T.sec.recent().map(function (r) { return r.s; }), offer: !T.DEMO });
     }
-    function draw(rows) {
-      shown = rows;
-      if (hl >= rows.length) hl = 0;
-      if (!rows.length) return close();
-      var list = el("div", { class: "pop-list goto-list" });
-      rows.forEach(function (r, i) {
-        var row = el("div", { class: "opt" + (i === hl ? " hl" : "") }, [el("span", { class: "tag" }, r.type_label || ""), el("span", { class: "gl mono" }, r.symbol), el("span", { class: "gn" }, r.name || ""), el("span", { class: "gw" }, r.exchange || "")]);
-        row.addEventListener("mousedown", function (e) { e.preventDefault(); pick(r); });
-        list.appendChild(row);
-      });
-      var box = el("div", null, [list, el("div", { class: "pop-foot" }, 
-        !opts.ids ? "↑↓ move · Enter picks · type a ticker or a company name (toyota, rheinmetall, shell)" : !opts.search ? "Enter takes it as typed" :
-          "↑↓ move · Enter picks · type a series ID (DGS2) or words (2-year treasury)")]);
-      T.popover(input, box, { width: opts.width || 560, onClose: function () { if (popBox === box) { open = false; popBox = null; } }, onEscape: opts.onCancel });
-      popBox = box; open = true;                 // after the popover: opening it closes the list drawn before
-    }
-    function pick(r) { close(); wantPick = false; opts.onPick(r); }
-    function run() {
-      if (input.disabled || !input.isConnected) return;
-      var q = input.value.trim(), my = ++seq;
-      var direct = rowsFor(q);
-      if (direct) {
-        shownFor = q; hl = 0;
-        if (wantPick) { wantPick = false; if (direct[0]) return pick(direct[0]); }
-        return draw(direct);
-      }
-      if (typedId(q) && document.activeElement === input) { shownFor = q; hl = 0; draw(withTyped(q, [])); }
-      (opts.search || T.sec.search)(q).then(function (rows) {
-        if (my !== seq || input.disabled || !input.isConnected) return;
-        rows = withTyped(q, rows);
-        shownFor = q; hl = 0;
-        if (wantPick) { wantPick = false; if (rows[0]) pick(rows[0]); else { close(); if (opts.onRaw) opts.onRaw(q); } return; }
-        if (document.activeElement === input) draw(rows);
-      });
-    }
-    var later = T.debounce(run, 150);
-    input.addEventListener("input", function () { wantPick = false; later(); });
-    input.addEventListener("focus", function () { if (!input.value.trim() && opts.recents) run(); });
-    input.addEventListener("blur", function () { setTimeout(function () { if (document.activeElement !== input) { wantPick = false; close(); } }, 120); });
-    input.addEventListener("keydown", function (e) {
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && open && shown.length) {
-        var next = e.key === "ArrowDown" ? Math.min(hl + 1, shown.length - 1) : Math.max(hl - 1, 0);
-        paintHl(next); e.preventDefault(); e.stopImmediatePropagation();
-      } else if (e.key === "Enter") {
-        var q = input.value.trim();
-        if (!q) return;
-        e.preventDefault(); e.stopImmediatePropagation();
-        if (open && shownFor === q && shown[hl]) pick(shown[hl]);
-        else if (typedId(q)) { ++seq; pick(withTyped(q, [])[0]); }
-        else { wantPick = true; run(); }
+    var M = T.picker(input, {
+      find: find, name: opts.ids ? "IDs" : "Securities", width: opts.width, leave: opts.onCancel, focus: !!opts.recents,
+      wide: function (q) { return (opts.search || T.sec.search)(q); },
+      line: function (m) { return T.pickFoot(m, "takes"); },
+      run: function (r) {
+        var o = r.open;
+        if (o.list) return opts.onList(o.list);
+        opts.onPick(o.yield ? { symbol: T.sec.yieldOf(o.yield).symbol, name: r.name } : { symbol: o.symbol, name: o.name || "", type: o.type || "" });
       }
     });
-    return { close: function () { seq++; wantPick = false; close(); } };
+    input.addEventListener("focus", function () { if (!opts.ids && !T.sec.index) T.sec.ready().then(function () { M.refresh(); }); });
+    return { close: M.end };
+  };
+  /** The security a text names by itself: a ticker in full, or in capitals. Null for words, which name nothing for sure. */
+  T.sec.named = function (text) {
+    text = String(text || "").trim();
+    var y = T.sec.yieldOf(text), k = y ? { sym: y.symbol } : T.sec.index && T.search.symbol(T.sec.index.companies, text);
+    return k ? k.sym : /^[A-Z0-9^][A-Z0-9.:^=-]{0,14}$/.test(text) ? text : null;
   };
 
   // ---------- watchlists and peer lists ----------
@@ -243,8 +190,6 @@
   };
   T.lists.changed = function () {};      // set by the app: refresh the cards that show lists
 
-  function parseSymbols(text) { return String(text || "").split(/[\s,;]+/).map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean); }
-
   /** Shared editor body: an add box with name search, and the list with remove / move buttons. */
   function listEditor(get, set, hint) {
     var input = el("input", { type: "text", placeholder: "Add: type a ticker or a company name, Enter (several: AAPL, MSFT, 7203.T)", spellcheck: "false", autocomplete: "off", class: "le-add", "aria-label": "Add symbols" });
@@ -261,12 +206,18 @@
     var suggestions = T.sec.suggest(input, {
       width: 520,
       onPick: function (r) { T.sec.learn(r.symbol, r.name); add([r.symbol]); },
-      onRaw: function (q) { add(parseSymbols(q)); }
+      onList: several
     });
-    input.addEventListener("keydown", function (e) {     // a pasted list of tickers ("AAPL, MSFT" or "AAPL MSFT 7203.T") is added as is
-      var v = input.value.trim();
-      if (e.key === "Enter" && (/[,;]/.test(v) || (/\s/.test(v) && v === v.toUpperCase()))) { e.preventDefault(); e.stopImmediatePropagation(); T.closePop(); add(parseSymbols(v)); }
-    }, true);
+    /** A pasted list: added at once when every ticker is known, else looked through first. */
+    function several(list) {
+      list.symbols.forEach(function (s, i) { T.sec.learn(s, list.names[i]); });
+      if (!list.unknown.length && !list.over) return add(list.symbols);
+      T.lists.review(list, add);
+    }
+    input.addEventListener("paste", function (e) {       // the box would run the lines of a pasted column together
+      var text = e.clipboardData && e.clipboardData.getData("text"), list = text && /[\t\r\n]/.test(text.trim()) && T.sec.index && T.search.list(T.sec.index.companies, text);
+      if (list) { e.preventDefault(); suggestions.close(); several(list); }
+    });
     function move(i, d) { var cur = get().slice(), j = i + d; if (j < 0 || j >= cur.length) return; var t = cur[i]; cur[i] = cur[j]; cur[j] = t; set(cur); paint(); }
     // moving or removing keeps the place: the same button of the same symbol, else its nearest neighbour, else the add box
     var acts = ["up", "down", "remove"];
@@ -509,6 +460,51 @@
       } }, "Done")],
       function () { document.removeEventListener("saved-work", again); ed.pause(true); if (dirty) T.lists.changed(); if (onDone && owner === st() && valid()) onDone(cur); });
     ed.input.focus();
+  };
+
+  /**
+   * A pasted list (T.search.list) before it is added: every ticker with its name, ticked; one this computer does not know is there without a tick.
+   * into(symbols): where they go; without it the reader chooses one of their lists.
+   */
+  T.lists.review = function (list, into) {
+    var target = T.research.active().id, m, owner = st(), body = el("div", { class: "le-rows" }), head = el("div", { class: "le-bar" });
+    var rows = list.symbols.map(function (s, i) { return { sym: s, name: list.names[i], on: i < list.symbols.length - list.over }; });
+    var odd = list.unknown.filter(function (w) { return /^[A-Za-z0-9.^=-]{1,12}$/.test(w); });
+    rows = rows.concat(odd.map(function (w) { return { sym: w.toUpperCase(), name: "Not in the list on this computer", on: false }; }));
+    var rest = list.unknown.filter(function (w) { return odd.indexOf(w) < 0; });
+    var go = el("button", { class: "btn primary", type: "button", onclick: function () {
+      var add = rows.filter(ticked).map(function (r) { return r.sym; });
+      if (into) { m.close(); return into(add); }
+      if (owner !== st() || target && !T.lists.all().some(function (l) { return l.id === target; })) return T.toast(T.stateWords.stale);
+      var all = own(), to = all.filter(function (l) { return l.id === target; })[0];
+      if (!to) all.push(to = { id: "l" + T.newStateId(), name: "Watchlist " + (all.length + 1), symbols: [] });
+      rows.forEach(function (r) { if (r.on) T.sec.learn(r.sym, r.on && r.name); });
+      to.symbols = to.symbols.concat(add); save(); T.lists.changed(); m.close();
+      T.whenSaved(add.length + " added to “" + to.name + "”");
+    } });
+    function has(r) { var to = !into && T.lists.all().filter(function (l) { return l.id === target; })[0]; return !!to && to.symbols.indexOf(r.sym) >= 0; }
+    function ticked(r) { return r.on && !has(r); }
+    function name() { var to = T.lists.all().filter(function (l) { return l.id === target; })[0]; return to ? "“" + to.name + "”" : "a new list"; }
+    function count() { var n = rows.filter(ticked).length; go.disabled = !n; go.textContent = n ? "Add " + n + (into ? "" : " to " + name()) : "Nothing to add"; }
+    function paint() {
+      body.textContent = "";
+      rows.forEach(function (r) {
+        var box = el("input", { type: "checkbox", disabled: has(r), onchange: function () { r.on = box.checked; count(); } });
+        box.checked = r.on || has(r);
+        body.appendChild(el("label", { class: "le-row", "data-symbol": r.sym }, [box, el("span", { class: "le-sym" }, r.sym), el("span", { class: "le-nm" }, has(r) ? "Already in the list" : r.name)]));
+      });
+      count();
+    }
+    if (!into) {
+      var dd = T.dropdown({ value: target, options: T.lists.options().concat([{ label: "A new list", value: "" }]), width: 300, onChange: function (v) { target = v || ""; paint(); } });
+      dd.classList.add("le-dd"); dd.setAttribute("aria-label", "List");
+      head.append(el("label", { class: "muted small" }, "Add to"), dd);
+    }
+    var notes = [list.repeated ? list.repeated + " repeated, taken once" : "", list.over ? "More than 80: the rest has no tick" : "", list.columns > 1 ? "Read from column " + (list.column + 1) + " of " + list.columns + ", the others were not kept" : "", rest.length ? "Left out: " + rest.slice(0, 6).join(", ") + (rest.length > 6 ? " and " + (rest.length - 6) + " more" : "") : ""].filter(Boolean).join(". ");
+    paint();
+    m = dialog(list.symbols.length + (list.symbols.length === 1 ? " ticker" : " tickers"), { head: [into ? null : head, notes ? el("div", { class: "muted small" }, notes + ".") : null].filter(Boolean), body: body },
+      [el("span", { class: "muted small" }, "Read on this computer. Nothing was looked up."), go]);
+    go.focus();
   };
 
   /** Peer-list editor for one company. auto: the peers found automatically (shown until the user changes them). */

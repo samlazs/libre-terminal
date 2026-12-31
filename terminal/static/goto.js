@@ -1,11 +1,12 @@
-/* Company jumps, typed commands, the security picker and keyboard help. */
+/* Company jumps, typed commands, the box that finds everything, and keyboard help. */
 window.T.gotoCommands = function (page) {
   "use strict";
   var T = window.T;
   var { groupOf, openDashboard, S, el, groupRef, userDashboards,
     templates, resolveDef, STATUS, curTab, setGroup, openDefault,
     showCard, confirmBox, makeCard, paintGroups, paintEmpty, swapChoice,
-    $, mergeDashboard, touch } = page;
+    $, mergeDashboard, touch, openLibrary, importLayouts, exportLayouts, newDashboard,
+    restartServices, stopTerminal, openSettings, visited } = page;
 
   /**
    * Company jump buttons (HANDOFF P3-4): Options, Filings, Bonds, News for the company in Symbol, each opening its
@@ -79,8 +80,15 @@ window.T.gotoCommands = function (page) {
     if (!jumpCache[sym]) jumpCache[sym] = T.request("/x/company_links?symbol=" + encodeURIComponent(sym), { timeout: 20000 }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     jumpCache[sym].then(draw);
   }
+  /** Already on this page with these picks: stay, with whatever is typed, chosen and scrolled there. */
+  function here(dash, tab, picks) {
+    return !!S.cur && S.cur.id === dash && S.tabId === tab && Object.keys(picks || {}).every(function (n) {
+      return S.cur.groups.some(function (g) { return g.name === n && String(g.value) === String(picks[n]); });
+    });
+  }
   function jumpTo(l) {
     if (l.group) {
+      if (here(l.dash, l.tab, Object.assign({ [l.group]: l.value }, l.groups))) return;
       openDashboard(l.dash, l.tab, false, Object.assign({ [l.group]: l.value }, l.groups), null, { [l.group]: l.entity });
       return;
     }
@@ -130,7 +138,7 @@ window.T.gotoCommands = function (page) {
     add("HDS OWN MGMT INS", "d:eq-company", "ownership-insiders", "Symbol", "Ownership & insiders", "Company › Ownership & Insiders");
     add("DVD EVTS CAL", "d:eq-company", "dividends-events", "Symbol", "Dividends & events", "Company › Dividends & Events");
     add("8K KD DEV", "d:eq-company", "dividends-events", "Symbol", "Key developments (SEC 8-K) & events", "Company › Dividends & Events");
-    add("SEG KPI", "d:eq-company", "financials", "Symbol", "Financials, segments & KPIs", "Company › Financials");
+    add("SEG KPI", "d:eq-company", "segments", "Symbol", "Segments & KPIs", "Company › Segments");
     add("FIL SEC", "d:eq-company", "filings-sec-data", "Symbol", "Filings & SEC data", "Company › Filings & SEC Data");
     add("SI SHORT FTD", "d:eq-company", "shorts-dark-pool", "Symbol", "Shorts & dark pool", "Company › Shorts & Dark Pool");
     add("OMON OPT", "d:options", "chain", "Symbol", "Option chain", "Options › Chain");
@@ -230,48 +238,6 @@ window.T.gotoCommands = function (page) {
     } catch (e) { if (request === certRequest) T.toast("No verified active bank for CERT " + cert); }
   };
   // ---------- "Go to": jump to a ticker, dashboard, tab or widget ----------
-  function buildGoto() {
-    var out = [], seen = {};
-    function secName(d) { var s = S.sections.filter(function (x) { return x.id === d.section; })[0]; return s ? s.name : "My dashboards"; }
-    userDashboards().concat(templates()).forEach(function (d) {
-      var sn = secName(d);
-      out.push({ kind: "Dashboard", label: d.name, where: sn, dash: d.id, hay: (d.name + " " + (d.description || "") + " " + sn).toLowerCase(), rank: 0 });
-      if (d.section === "sources") return;
-      d.tabs.forEach(function (t) {
-        out.push({ kind: "Tab", label: d.name + " › " + t.name, where: sn, dash: d.id, tab: t.id, hay: (d.name + " " + t.name).toLowerCase(), rank: 1 });
-        t.items.forEach(function (it) {
-          var def = resolveDef(it.backend, it.widgetId);
-          if (!def) return;
-          var label = it.title || def.name;
-          if (!it.title && def.titleParam && it.params && it.params[def.titleParam]) {
-            var tp = def.params.filter(function (p) { return p.paramName === def.titleParam; })[0];
-            var o = tp && (tp.options || []).filter(function (x) { return String(x.value) === String(it.params[def.titleParam]); })[0];
-            if (o) label = (def.titlePrefix || "") + o.label.replace(/^[^·]+ · /, "");
-            if (o && def.titleParam2 && it.params[def.titleParam2]) {
-              var p2 = def.params.filter(function (p) { return p.paramName === def.titleParam2; })[0];
-              var o2 = p2 && (p2.options || []).filter(function (x) { return String(x.value) === String(it.params[def.titleParam2]); })[0];
-              if (o2) label += ": " + o2.label;
-            }
-          }
-          var where = sn + " › " + d.name + " › " + t.name, k = label + "|" + where;
-          if (seen[k]) return;
-          seen[k] = 1;
-          var rank = d.source === "user" ? 4 : t.id === STATUS[1] ? 3 : 2;
-          if (it.choices && it.choices.length) {
-            it.choices.forEach(function (c, ci) {
-              var cd = resolveDef(c.b, c.w);
-              out.push({ kind: "Data", label: c.l, where: where + " › " + (it.title || "Library"), dash: d.id, tab: t.id, uid: it.uid, choice: ci, rank: rank,
-                hay: (c.l + " " + (c.g || "") + " " + where + " " + (it.title || "") + " " + (cd && cd.description || "")).toLowerCase() });
-            });
-            return;
-          }
-          out.push({ kind: "Data", label: label, where: where, dash: d.id, tab: t.id, uid: it.uid, rank: rank,
-            hay: (label + " " + (def.subCategory || "") + " " + (Array.isArray(def.source) ? def.source.join(" ") : def.source || "") + " " + where + " " + (def.description || "")).toLowerCase() });
-        });
-      });
-    });
-    return out;
-  }
   /**
    * "AAPL <GO>": a stock opens in Company, an ETF or fund in ETFs & Funds, an index, currency, future or coin in the
    * Markets Summary chart. Already on that dashboard: stay on the current tab if it follows the ticker.
@@ -312,7 +278,7 @@ window.T.gotoCommands = function (page) {
     if (e.jump) jumpTo(e.jump);
     else if (e.sec) return openSecurity(e.entity ? e.entity.id : e.sec.symbol, e.sec.type, e.sec.name, e.entity);
     else if (e.ticker) return openSecurity(e.ticker, null, null, e.entity);
-    else if (!openDashboard(e.dash, e.tab)) return;
+    else if (!here(e.dash, e.tab || S.tabId) && !openDashboard(e.dash, e.tab)) return;
     if (e.widgetId) {
       var focused = S.cards.find(function (c) { return c.item.widgetId === e.widgetId; });
       if (focused) showCard(focused);
@@ -350,104 +316,89 @@ window.T.gotoCommands = function (page) {
     if (e.choice != null && card.item.choices) card = swapChoice(card.item, e.choice, true) || card;
     showCard(card);
   }
+  /** Before anything was opened: what the box understands, one row of each sort. */
+  var TRY = [["apple", "a company by its name"], ["7203.T", "any ticker, here Toyota in Tokyo"], ["AAPL options", "a company and what to see of it"], ["10y yield", "a figure or a page"], ["uk inflation", "a country and a figure"], ["> add widget", "an action"]]
+    .map(function (t) { return { key: "try:" + t[0], kind: "Example", label: t[0], name: t[1], where: "", open: { fill: t[0] } }; });
+  /** What the actions of the box do; their names and words are in search_words.js. */
+  var ACTS = {
+    restart: function () { restartServices(); }, stop: function () { stopTerminal(true); },
+    "new-dashboard": function () { newDashboard(); }, "add-widget": function () { openLibrary(); },
+    refresh: function () { $("btn-refresh").click(); }, export: function () { exportLayouts(); }, import: function () { importLayouts(false); },
+    keys: function () { openSettings("keys"); }, "key-eia": function () { openSettings("keys", "EIA_API_KEY"); },
+    "key-bls": function () { openSettings("keys", "BLS_API_KEY"); }, "key-fred": function () { openSettings("keys", "FRED_API_KEY"); },
+    "ai-settings": function () { openSettings("ai"); }, "ai-chat": function () { $("btn-ai").click(); }, chat: function () { $("btn-chat").click(); },
+    help: function () { openHelp(); }
+  };
   /**
-   * One box for everything: securities by ticker or company name (looked up as you type, worldwide listings),
-   * recent securities, and every dashboard, tab and dataset by name.
+   * One box for everything: securities, every dashboard, page and card, countries, bills, IDs and actions. It is all found on this
+   * computer (search.js); words go to Yahoo Finance only when the reader picks the row that says so.
    */
   function initGoto() {
-    var input = $("goto"), index = null, shown = [], hl = 0, box = null, secRows = [], secFor = null, seq = 0, wantPick = false;
-    function close() { if (box) T.closePop(); box = null; }
-    function yielded(q) { var m = T.parseMnemonic(q); return !!(m && m.yield); }
-    function secEntry(r, kind) {
-      var ref = T.entities.resolve("symbol", r.symbol, r);
-      return { kind: kind || r.type_label || "Security", label: ref ? ref.id : r.symbol, name: r.name || "",
-        where: [ref && T.entities.detail(ref), "→ " + T.sec.where(r.symbol, r.type)].filter(Boolean).join("  "), sec: r, entity: ref };
+    var input = $("goto"), places = null, ix = null, preview = function () { return !!T.DEMO; };
+    function index() {
+      if (ix && ix.companies === (T.sec.index || {}).companies) return ix;
+      places = places || T.search.places({ sections: S.sections, def: resolveDef, dashboards: userDashboards().concat(templates()).map(function (d) {
+        return preview() ? Object.assign({}, d, { tabs: d.tabs.filter(function (t) { return t.demo; }) }) : d;      // the preview on the web only finds what it can show
+      }).filter(function (d) { return d.tabs.length || !preview(); }) });
+      return ix = T.search.index(places, T.sec.index ? T.sec.index.companies : null);
     }
-    function draw() {
-      var q = input.value.trim(), ql = q.toLowerCase(), foot;
-      if (!q) {
-        var rec = T.sec.recent();
-        if (!rec.length) return close();
-        shown = rec.map(function (r) { return secEntry({ symbol: r.s, name: r.n, type: r.t }, "Recent"); });
-        foot = "Recent · type a ticker, a company name, or the name of a dashboard or dataset";
-      } else {
-        if (!index) index = buildGoto();
-        var terms = ql.split(/\s+/);
-        var hits = index.filter(function (e) { return terms.every(function (t) { return e.hay.indexOf(t) >= 0; }); });
-        var nq = ql.replace(/[-_]+/g, " ");                        // "high yield" finds "High-yield and CCC spreads"
-        var at = function (e) { return e.label.toLowerCase().replace(/[-_]+/g, " ").indexOf(nq); };
-        hits.sort(function (a, b) {
-          var as = at(a), bs = at(b);
-          return (as < 0) - (bs < 0) || a.rank - b.rank || (as > 0) - (bs > 0) || a.label.length - b.label.length;
-        });
-        var secs = !yielded(q) && secFor === q ? secRows.slice(0, 7).map(function (r) { return secEntry(r); }) : [];
-        var mn = T.parseMnemonic(q), command = mn || T.entities.lookup(q);
-        var direct = command ? [command] : [];
-        if (!yielded(q) && secFor === q && !secs.length && /^[A-Za-z0-9.^=\-]{1,12}$/.test(q)) secs = [{ kind: "Ticker", label: q.toUpperCase(), name: "open as typed", where: "→ " + T.sec.where(q), ticker: q.toUpperCase() }];
-        // data first when the words clearly name a dashboard or dataset (cpi, sofr, options), securities first otherwise
-        // and when no security matched (only the "open as typed" guess: "wasde") or a phrase is in a dataset's name ("high yield")
-        var fallbackOnly = secs.length === 1 && !!secs[0].ticker;
-        var dataFirst = hits.some(function (e) { var i = at(e); return i === 0 || (i > 0 && /\s/.test(nq)); })
-          || (fallbackOnly && hits.length > 0);
-        var local = hits.slice(0, secs.length ? 9 : 14);
-        // an equity CUSIP is found by the security search too: the listing first, the bond lookup after it
-        var equityCusip = direct.length && direct[0].kind === "CUSIP" && secs.length && !fallbackOnly;
-        var dataMatchesPhrase = mn && mn.jump && hits.some(function (e) { return at(e) >= 0; });
-        shown = equityCusip ? secs.concat(direct, local) : dataMatchesPhrase ? local.concat(direct, secs)
-          : direct.concat(dataFirst ? local.concat(secs) : secs.concat(local));
-        foot = (yielded(q) ? "" : secFor !== q ? "Looking up securities… · " : secRows.local ? "Companies from the list on this computer · " : "") + hits.length + " dashboards and datasets · ↑↓ move · Enter opens";
+    function set(dash, group) {
+      var g = S.cur && S.cur.id === dash && S.cur.groups.find(function (x) { return x.name === group; });
+      return g ? g.value : ((S.state.groups || {})[dash] || {})[group];
+    }
+    /** Before a word is typed: the pages and securities opened last, else what one may type. */
+    function start() {
+      var pages = visited().slice(0, 3).map(function (v) {
+        return { key: "seen:" + v.key, kind: "Page", label: v.page, name: v.who, where: "opened before", open: { seen: v } };
+      }), back = pages.concat(T.sec.recentRows().slice(0, 7));
+      return back.length ? back : preview() ? TRY.filter(function (t) { return find(t.open.fill).first; }) : TRY;
+    }
+    function context(q) {
+      return {
+        value: set, recent: T.sec.recent().map(function (r) { return r.s; }), empty: q.trim() ? null : start(), now: Date.now(),
+        lists: (T.privateState().watchlists || []).reduce(      // the reader's own, not the example list
+          function (all, l) { return all.concat(l.symbols); }, []),
+        offer: !preview(), without: preview() ? ["restart", "stop", "keys", "key-eia", "key-bls", "key-fred", "ai-settings", "ai-chat", "chat"] : null
+      };
+    }
+    function find(q) {
+      var res = T.search.find(index(), q, context(q));
+      if (preview()) {                                                   // a ticker taken as typed, or a yield, has no page here
+        res.rows = res.rows.filter(function (r) { return !r.guess && !(r.open && (r.open.lookup || r.open.yield)); });
+        if (!res.rows.some(function (r) { return r.key === res.first; })) res.first = null;
       }
-      if (hl >= shown.length) hl = 0;
-      var list = el("div", { class: "pop-list goto-list" });
-      shown.forEach(function (e, i) {
-        var row = el("div", { class: "opt" + (i === hl ? " hl" : "") }, [el("span", { class: "tag" + (e.cmd ? " cmd" : e.sec || e.ticker ? " sec" : "") }, e.kind),
-          el("span", { class: "gl" + (e.sec || e.ticker || e.cmd ? " mono" : "") }, e.label), e.name != null ? el("span", { class: "gn" }, e.name) : null, el("span", { class: "gw" }, e.where)]);
-        row.addEventListener("mousedown", function (ev) { ev.preventDefault(); pick(e); });
-        list.appendChild(row);
-      });
-      if (!shown.length) list.appendChild(el("div", { class: "pop-foot" }, secFor !== q ? "Searching…" : secRows.local && T.starting() ? "Not in the list on this computer. The worldwide search follows as soon as the data service is ready." : "Nothing matches. Try fewer words."));
-      var nb = el("div", null, [list, el("div", { class: "pop-foot" }, foot)]);
-      T.popover(input, nb, { width: 680, onClose: function () { if (box === nb) box = null; } });
-      box = nb;
+      return res;
     }
-    function lookup() {
-      var q = input.value.trim(), my = ++seq;
-      if (!q || yielded(q)) return;                              // DE10Y names a yield: no company search
-      T.sec.search(q).then(function (rows) {
-        if (my !== seq || input.value.trim() !== q) return;
-        secRows = rows; secFor = q;
-        if (wantPick) { wantPick = false; draw(); if (shown[0]) pick(shown[0]); return; }
-        if (document.activeElement !== input) return;
-        draw();
-        // not in the list: asked worldwide by itself once the data service is there
-        if (rows.local && !rows.length && T.starting()) setTimeout(function () { if (my === seq && document.activeElement === input) lookup(); }, 2000);
-      });
-    }
-    var lookupLater = T.debounce(lookup, 140);
-    function pick(e) { close(); input.value = ""; input.blur(); wantPick = false; goTo(e); }
-    function moveHl(next) {
-      var listEl = box && box.querySelector(".pop-list");
-      if (!listEl) { hl = next; return draw(); }
-      if (listEl.children[hl]) listEl.children[hl].classList.remove("hl");
-      hl = next;
-      if (listEl.children[hl]) {
-        listEl.children[hl].classList.add("hl");
-        if (listEl.children[hl].scrollIntoView) listEl.children[hl].scrollIntoView({ block: "nearest" });
+    var M = T.picker(input, {
+      name: "Everything that matches", width: 720, focus: true, wide: T.sec.search,
+      find: find,
+      leave: function () { input.value = ""; input.blur(); },
+      line: function (m) {
+        if (preview() && T.sec.index && (!m.text.trim() || !m.all().length)) return "This preview has recorded pages for " + T.sec.index.companies.sym.join(", ") + ". The app itself finds every listed company.";
+        if (!m.text.trim()) return T.sec.index ? T.search.about(T.sec.index.companies) + " Words also find pages and cards, > finds actions." : "";
+        if (!T.sec.index) return "The company list is not there yet. " + T.pickFoot(m);
+        return T.pickFoot(m);
+      },
+      run: function (r) {
+        var e = r.open.seen ? null : T.search.entry(r), v = r.open.seen;
+        input.value = ""; input.blur();
+        if (r.open.fill) { input.focus(); input.value = r.open.fill; return M.type(input.value); }
+        if (v) return here(v.dash, v.tab, v.groups) || openDashboard(v.dash, v.tab, false, v.groups, null, v.refs);
+        if (e.action) return ACTS[e.action]();
+        if (e.list) return T.lists.review(e.list);
+        goTo(e);
       }
-    }
-    input.addEventListener("input", function () { hl = 0; wantPick = false; draw(); lookupLater(); });
-    input.addEventListener("focus", function () { index = null; T.sec.ready(); draw(); });
-    input.addEventListener("blur", function () { setTimeout(function () { if (document.activeElement !== input) { wantPick = false; close(); } }, 120); });
-    input.addEventListener("keydown", function (e) {
-      if (e.key === "ArrowDown" && shown.length) { moveHl(Math.min(hl + 1, shown.length - 1)); e.preventDefault(); }
-      else if (e.key === "ArrowUp" && shown.length) { moveHl(Math.max(hl - 1, 0)); e.preventDefault(); }
-      else if (e.key === "Enter") {
-        e.preventDefault();
-        var q = input.value.trim();
-        if (!q || secFor === q || (shown[hl] && (shown[hl].jump || shown[hl].cmd || shown[hl].entity))) { if (shown[hl]) pick(shown[hl]); }
-        else { wantPick = hl === 0; if (!wantPick && shown[hl]) pick(shown[hl]); else lookup(); }   // wait for the lookup, then take the best match
-      }
-      else if (e.key === "Escape") { input.value = ""; close(); input.blur(); }
+    });
+    input.addEventListener("focus", function () {
+      places = ix = null;                                                // a dashboard may have been made, renamed or loaded since
+      T.sec.ready().then(function () { if (document.activeElement === input) M.refresh(); });
+    }, true);
+    document.addEventListener("saved-work", function () { places = ix = null; M.refresh(); });
+    // a box drops line breaks and tabs: a pasted column of tickers is read before that
+    input.addEventListener("paste", function (e) {
+      var text = e.clipboardData && e.clipboardData.getData("text"), list = text && /[\t\r\n]/.test(text.trim()) && T.sec.index && T.search.list(T.sec.index.companies, text);
+      if (!list) return;
+      e.preventDefault(); M.end(); input.value = ""; T.lists.review(list);
     });
     document.addEventListener("keydown", function (e) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") { e.preventDefault(); input.focus(); input.select(); } });
   }

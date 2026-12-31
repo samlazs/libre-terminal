@@ -184,6 +184,15 @@
     return jsonResp({ results: hits.slice(0, 12) }, 200);
   }
 
+  /** The company list the search reads (static/symbols.tsv in the app): only what this preview has pages for. */
+  function symbolList(m) {
+    var shown = {};
+    Object.keys(m.routes || {}).forEach(function (k) { var s = /[?&]symbol=([^&]+)/.exec(k); if (s) shown[decodeURIComponent(s[1])] = true; });
+    return (m.search_index || []).filter(function (r) { return shown[r.symbol]; }).map(function (r) {
+      return [r.symbol, r.name, "", r.symbol.charAt(0) === "^" ? "i" : r.type === "etf" ? "e" : "q"].join("\t");
+    }).join("\n");
+  }
+
   async function resolveRoute(url, opts, privateSymbols) {
     var m = await loadManifest();
     var exact = canonicalKey(url, opts, false);
@@ -288,6 +297,7 @@
       }
       return Promise.resolve(jsonResp(DEMO_ERR, 404));
     }
+    if (path === "/static/symbols.tsv") return loadManifest().then(function (m) { return new Response(symbolList(m), { status: 200 }); });
     if (path === "/x/search") return loadManifest().then(function (m) { return searchDemo(url, m); });
     if (path.indexOf("/x/") === 0 || path.indexOf("/api/v1/") === 0) return resolveRoute(url, opts);
 

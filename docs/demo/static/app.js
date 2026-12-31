@@ -860,6 +860,21 @@
     });
     return { dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts, scroll: $("canvas-wrap").scrollTop };
   }
+  // The pages left in this window, latest first: only here, never saved
+  var seen = [];
+  function leaving() {
+    var frame = !S.previewing && currentFrame();
+    if (!frame) return;
+    delete frame.live; delete frame.scroll;
+    var who = S.cur.groups.map(function (g) { return g.value && T.selection.entity(g.paramName) && !g.startUrl && frame.starts.indexOf(g.name) < 0 ? frame.refs[g.name] ? frame.refs[g.name].id : T.idLabel(g.paramName, g.value) : ""; }).filter(Boolean)[0] || "";
+    Object.assign(frame, { who: who, page: S.cur.name + " › " + curTab().name, key: [frame.dash, frame.tab, who].join("/") });
+    seen = [frame].concat(seen.filter(function (f) { return f.key !== frame.key; })).slice(0, 8);
+  }
+  function visited() {
+    var now = currentFrame();
+    return seen.filter(function (f) { return !(now && f.dash === now.dash && f.tab === now.tab && Object.keys(f.groups).every(function (g) { return String(f.groups[g]) === String(now.groups[g]); }))
+      && userDashboards().concat(templates()).some(function (d) { return d.id === f.dash && d.tabs.some(function (t) { return t.id === f.tab; }); }); });
+  }
   function pushOrigin() {
     var frame = currentFrame();
     if (!frame) return;
@@ -893,6 +908,7 @@
     var changes = T.selection.changes(d.groups, picks || {});
     if (!returning && S.cur && (S.cur.id !== id || S.tabId !== tabId ||
         Array.from(changes.keys()).some(function (g) { return T.selection.entity(g.paramName); }))) pushOrigin();
+    if (S.cur) leaving();
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
     S.cur = d;
@@ -1181,12 +1197,11 @@
         }
         if (ids) {
           T.sec.suggest(control, {
-            ids: true, search: kind === "fred" ? T.sec.searchSeries : null,
+            ids: true, search: kind === "fred" ? T.sec.searchSeries : null, from: "FRED",
             onPick: function (r) { control.value = r.symbol; setGroup(g, r.symbol); control.blur(); },
-            onRaw: notAnId, onCancel: cancelGroupInput
+            onCancel: cancelGroupInput
           });
         } else if (isSym) {
-          // names are looked up as you type; Enter takes the best match
           T.sec.suggest(control, {
             yields: true,
             onPick: function (r) {
@@ -1199,18 +1214,25 @@
               setGroup(g, sym, null, false, listing);
               control.blur();
             },
-            onRaw: function (q) { if (takeYield(q)) return; control.blur(); setGroup(g, q); },
             onCancel: cancelGroupInput
           });
+        }
+        // text left behind: a ticker is taken, words name nobody for sure, so the box says what the cards show
+        function notATicker(v) {
+          if (!isSym || ids || !v || v.toUpperCase() === String(g.value || "").toUpperCase() || T.sec.named(v)) return false;
+          cancelGroupInput();
+          T.toast("“" + v + "” was not taken. Pick a company from the list, or press Enter on it.");
+          return true;
         }
         control.addEventListener("keydown", function (e) {
           if (e.key === "Enter") control.blur();
           else if (e.key === "Escape") { cancelGroupInput(); e.stopPropagation(); }
         });
-        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v) || notAnId(v)) return;
+        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v) || notAnId(v) || notATicker(v)) return;
           if (ids) v = v.replace(/\s*,\s*/g, ",");
           if (g.startUrl && v === String(written())) return;
           if (g.startUrl && v) { v = T.paperId(g.paramName, v); if (!v) { cancelGroupInput(); return T.toast("Not found. Write it like " + (g.paramName === "law_id" ? "119-21." : "S.Amdt. 12.")); } }
+          if (isSym && !ids && v) v = T.sec.named(v) || v;
           if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
       }
       var ref = groupRef(g), detail = ref && T.entities.detail(ref);
@@ -1226,7 +1248,8 @@
     groupOf, openDashboard, S, el, groupRef, userDashboards,
     templates, resolveDef, STATUS, curTab, setGroup, openDefault,
     showCard, confirmBox, makeCard, paintGroups, paintEmpty, swapChoice,
-    $, mergeDashboard, touch
+    $, mergeDashboard, touch, openLibrary, importLayouts, exportLayouts, newDashboard,
+    restartServices, stopTerminal, openSettings, visited
   });
 
   /** What a pick is called on the screen: the bill's number, or the name in the row clicked, not the id behind it. */
@@ -1465,7 +1488,7 @@
     return card;
   }
   function openTab(tabId, preserveLast, viaDashboard, live, scroll) {
-    if (!viaDashboard && tabId !== S.tabId) pushOrigin();
+    if (!viaDashboard && tabId !== S.tabId) { pushOrigin(); leaving(); }
     S.tabId = tabId;
     S.cards.forEach(function (c) { c.destroy(); });
     S.cards = [];
@@ -1665,11 +1688,7 @@
       }
     }
     items.push("sep");
-    function download(suffix, data) {
-      if (writer.pending() || S.stateBroken) { T.toast(T.stateWords.finish, true); return; }
-      T.download(T.product.toLowerCase().replace(/[^a-z0-9]+/g, "-") + suffix, JSON.stringify(data), "application/json");
-    }
-    items.push({ label: "Export all my layouts (JSON)", onClick: function () { download("-layouts.json", T.portableLayouts()); } });
+    items.push({ label: "Export all my layouts (JSON)", onClick: exportLayouts });
     items.push({ label: "Import layouts (JSON)…", onClick: function () { importLayouts(false); } });
     items.push({ label: "Back up private data (JSON)…", onClick: function () {
       confirmBox("This unencrypted file contains your lists, peers, recent searches, notes and review checkpoint. Keep it private.", "Download private backup")
@@ -1686,6 +1705,12 @@
     if (T.appearance) items = items.concat(T.appearance.menu());          // the look (glass.js)
     T.menu($("btn-more"), items);
   }
+  function download(suffix, data) {
+    if (writer.pending() || S.stateBroken) { T.toast(T.stateWords.finish, true); return; }
+    T.download(T.product.toLowerCase().replace(/[^a-z0-9]+/g, "-") + suffix, JSON.stringify(data), "application/json");
+  }
+  function exportLayouts() { download("-layouts.json", T.portableLayouts()); }
+  function openSettings(tab, key) { withAI(function (ai) { ai.openSettings(tab, key); }); }
   function renameDashboard() {
     var d = S.cur;
     if (!d || d.source !== "user") return;
@@ -1729,9 +1754,9 @@
   function openLibrary(sectionId) {
     if (!S.cur) return;
     if (!S.lib) S.lib = buildLib();
-    var be = "", type = "", area = typeof sectionId === "string" && sectionId !== "sources" ? sectionId : "", hl = 0, shown = [];
+    var be = "", type = "", area = typeof sectionId === "string" && sectionId !== "sources" ? sectionId : "", total = 0;
     var input = el("input", { type: "search", placeholder: "Search " + S.lib.length.toLocaleString() + " widgets: income statement, yield curve, CDS, CPI, options…", autocomplete: "off" });
-    var chips = el("div", { class: "chips" }), areas = el("div", { class: "lib-areas", role: "group", "aria-label": "Area" }), list = el("div", { class: "lib-list" }), foot = el("div", { class: "modal-foot" });
+    var chips = el("div", { class: "chips" }), areas = el("div", { class: "lib-areas", role: "group", "aria-label": "Area" }), list = el("div", { class: "lib-list" }), foot = el("div", { class: "modal-foot", role: "status" });
     var box = el("div", { class: "modal lib" }, [T.modalTitle("Add widget", function () { m.close(); }), el("div", { class: "modal-head" }, [input, chips]), el("div", { class: "lib-body" }, [areas, list]), foot]);
     var m = T.modal(box, null, "Add a widget");
     /** One choice out of a few: the button pressed is drawn again, so the keyboard goes on from it. */
@@ -1754,50 +1779,37 @@
         chips.appendChild(seg("Source", [["", "All sources"]].concat(S.backends.filter(function (b) { return b.up; }).map(function (b) { return [b.id, b.name]; })), be, function (v) { be = v; }));
       });
     }
+    /** The widgets the three filters let through, best first for the words in the box. */
+    function find() {
+      var rows = T.search.widgets(S.lib.filter(function (e) {
+        return !(be && e.b.id !== be) && !(area && (!e.area || e.area.section !== area)) && !(type && e.d.type !== type && !(type === "iframe" && e.d.type === "html"));
+      }), input.value);
+      if (area && !input.value.trim()) rows.sort(function (a, b) { return a.entry.area.text.localeCompare(b.entry.area.text) || a.label.localeCompare(b.label); });
+      total = rows.length; rows = rows.slice(0, 250);
+      return { rows: rows, first: rows[0] && input.value.trim() ? rows[0].key : null, hint: "", ask: null };      // an empty box adds nothing
+    }
+    function row(r) {
+      var e = r.entry;
+      return [el("span", { class: "nm" }, e.d.name),
+        el("span", { class: "tg" }, [el("span", { class: "tag" }, e.d.type === "multi_file_viewer" ? "docs" : e.d.type), e.src ? el("span", { class: "tag", title: e.src }, e.src) : null, e.b.id === "v4" ? el("span", { class: "tag be-v4" }, "legacy") : null]),
+        el("span", { class: "ds" }, [e.area ? el("b", { class: "area" }, e.area.text) : null, (e.area ? " · " : "") + (e.d.description || [e.d.category, e.d.subCategory].filter(Boolean).join(" › "))])];
+    }
+    var M = T.picker(input, {
+      find: find, list: list, foot: foot, item: "lib-item", row: row, name: "Widgets",
+      line: function (m) {
+        var on = m.rows.find(function (r) { return r.key === m.key; });
+        var twin = on && m.rows.some(function (r) { return r !== on && r.label === on.label; });
+        return total.toLocaleString() + " matching widgets" + (total > 250 ? ", the first 250 are listed" : "") + (!total ? ": try fewer words or another source" : on ? " · Enter adds “" + on.label + "”" + (twin && on.entry.src ? " from " + on.entry.src : "") + " to " + S.cur.name + " › " + curTab().name : " · choose with ↑ ↓") + " · Esc closes";
+      },
+      run: function (r) { m.close(); addWidget(r.entry); }
+    });
+    /** After a filter: the card chosen by hand stays chosen while it is on show, and is never swapped for another. */
     function draw() {
       drawChips();
-      var terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      var total = 0; shown = [];
-      for (var i = 0; i < S.lib.length; i++) {
-        var e = S.lib[i];
-        if (be && e.b.id !== be) continue;
-        if (area && (!e.area || e.area.section !== area)) continue;
-        if (type && e.d.type !== type && !(type === "iframe" && e.d.type === "html")) continue;
-        if (!terms.every(function (t) { return e.hay.indexOf(t) >= 0; })) continue;
-        total++;
-        if (shown.length < 250) shown.push(e);
-      }
-      if (terms.length) {
-        var q = terms.join(" ");
-        shown.sort(function (a, b) { return (b.name.indexOf(q) >= 0) - (a.name.indexOf(q) >= 0) || a.name.length - b.name.length; });
-      } else if (area) {
-        shown.sort(function (a, b) { return a.area.text.localeCompare(b.area.text) || a.name.localeCompare(b.name); });
-      }
-      if (hl >= shown.length) hl = 0;
-      list.textContent = "";
-      shown.forEach(function (e, i) {
-        var row = el("div", { class: "lib-item" + (i === hl ? " hl" : "") }, [
-          el("span", { class: "nm" }, e.d.name),
-          el("span", { class: "tg" }, [el("span", { class: "tag" }, e.d.type === "multi_file_viewer" ? "docs" : e.d.type), e.src ? el("span", { class: "tag" }, e.src) : null, e.b.id === "v4" ? el("span", { class: "tag be-v4" }, "legacy") : null]),
-          el("span", { class: "ds" }, [e.area ? el("b", { class: "area" }, e.area.text) : null, (e.area ? " · " : "") + (e.d.description || [e.d.category, e.d.subCategory].filter(Boolean).join(" › "))])
-        ]);
-        row.addEventListener("click", function () { m.close(); addWidget(e); });
-        list.appendChild(row);
-      });
-      foot.textContent = total.toLocaleString() + " matching widgets" + (total > shown.length ? " (showing first " + shown.length + ", type to narrow)" : "") + (total ? " · Enter adds the highlighted one" : ": try fewer words or another source") + " · Esc closes";
+      if (M.byHand()) M.replace(find().rows); else M.again();
     }
-    function moveHl(next) {
-      if (list.children[hl]) list.children[hl].classList.remove("hl");
-      hl = next;
-      if (list.children[hl]) { list.children[hl].classList.add("hl"); list.children[hl].scrollIntoView({ block: "nearest" }); }
-    }
-    input.addEventListener("input", function () { hl = 0; draw(); list.scrollTop = 0; });
-    input.addEventListener("keydown", function (e) {
-      if (e.key === "ArrowDown" && shown.length) { moveHl(Math.min(hl + 1, shown.length - 1)); e.preventDefault(); }
-      else if (e.key === "ArrowUp" && shown.length) { moveHl(Math.max(hl - 1, 0)); e.preventDefault(); }
-      else if (e.key === "Enter" && shown[hl]) { m.close(); addWidget(shown[hl]); }
-    });
-    draw();
+    input.addEventListener("input", function () { list.scrollTop = 0; });
+    drawChips(); M.type("");
     input.focus();
   }
 
@@ -2037,9 +2049,9 @@
   T.restartServices = restartServices;
 
   /** Stop the whole terminal (data services and the page's server), like Stop.cmd. The layout is saved first. */
-  async function stopTerminal() {
+  async function stopTerminal(agreed) {
     if (S.stopping) return;
-    var go = await T.confirm("Stop Libre Terminal? The data services and this page stop. Start it again from the Start menu, " +
+    var go = agreed === true || await T.confirm("Stop Libre Terminal? The data services and this page stop. Start it again from the Start menu, " +
       "the Desktop icon or Start.cmd.", "Stop");
     if (!go) return;
     S.stopping = true;
