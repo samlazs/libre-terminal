@@ -282,10 +282,11 @@ try:
 
     # ---- the open tab is in sight, also in a small window
     go("d:eq-company", "filings-sec-data")
+    in_sight = "(() => { const n = document.getElementById('tabs').getBoundingClientRect(), t = document.querySelector('.tab.active').getBoundingClientRect(); return t.left >= n.left - 1 && t.right <= n.right + 1; })()"
     for width in (1600, 700, 1100, 620):
         page.size(width, 900)
-        page.until("(() => { const n = document.getElementById('tabs').getBoundingClientRect(), t = document.querySelector('.tab.active').getBoundingClientRect(); return t.left >= n.left - 1 && t.right <= n.right + 1; })()", f"the open tab is in sight at {width} px")
-    check(True, "the open tab is in sight at four widths")
+        page.until(in_sight, f"the open tab is in sight at {width} px")
+    check(page.js(in_sight), "the open tab is in sight at four widths, the narrowest last")
     page.size(1600, 1000)
 
     # ---- a card in a window of its own; two windows on two companies

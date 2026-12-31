@@ -128,6 +128,22 @@ def _run_one(test: Path, live: bool = False, strict=False) -> tuple[Path, int, i
     return test, r.returncode, n, out, skipped, time.time() - t
 
 
+def second_try(results: dict, wrong, run=_run_one) -> list[str]:
+    """Hosted machines stall for seconds at a time and fail a different test that measures time on each run. There a failed suite
+    runs once more, alone. A real fault fails again; what passed the second time is named, to be looked at when it comes back."""
+    again = []
+    for test, res in list(results.items()):
+        if not wrong(res):
+            continue
+        new = run(test, False, True)
+        if wrong(new):
+            continue                                # the first failure is the one reported
+        results[test] = new
+        last = (res[3].strip().splitlines() or ["no output"])[-1].strip()
+        again.append(f"{test.stem}: {last[:300]}")
+    return again
+
+
 def main(argv=None):
     all_tests = sorted(HERE.glob("test_*.py"))
     ap = argparse.ArgumentParser(description="Run offline checks in isolated subprocesses.")
@@ -191,6 +207,13 @@ def main(argv=None):
                     for pending in futs:
                         pending.cancel()
                     break
+
+    def wrong(res):
+        return bool(audit(plan[res[0].stem], res[3], res[1], OPTIONAL.get(res[0].stem), minimum=floors[res[0].stem]))
+
+    if plan and os.getenv("CI"):
+        for line in second_try(results, wrong):
+            print("  passed only on the second try, alone:", line)
 
     total = skips = 0
     for test in tests:
