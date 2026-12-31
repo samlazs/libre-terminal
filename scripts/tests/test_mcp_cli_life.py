@@ -40,7 +40,7 @@ for i in ids:
     c.notify("notifications/cancelled", {"requestId": i})
 t = time.monotonic()
 err, snap = c.tool("company_snapshot", {"symbol": "NEXT"})
-check(not err and time.monotonic() - t < 5 and len(ui.seen) == M.MAX_RUNNING + 1, "after eight cancels the next call runs at once")
+check(not err and time.monotonic() - t < 5 and len(ui.seen) == M.MAX_RUNNING + 1, "after eight cancels the next call runs at once")  # lt-allow: five seconds still tell it from a wait of 30; a hosted machine took more than one
 r = [c.ask("tools/call", {"name": "market_news", "arguments": {}}, mid="twin") for _ in range(2)]
 r = c.wait(lambda m: isinstance(m, dict) and "error" in m, 5)
 check(r["error"]["code"] == -32600 and r["id"] is None, "an id still in use is refused")
