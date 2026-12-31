@@ -326,7 +326,7 @@ case("table rows are the view's rows", table["rows"][1] == {"meeting": "2027-03-
 case("calc table row", derived["rows"] == [{"label": "Average EV/EBITDA", "expression": "avg([25.0, 21.4, 18.2])", "result": med["result"]}])
 case("chart rows copied, not typed", [r["revenue"] for r in chart["rows"]] == [395760.0, 391035.0, 383285.0, 260174.0])
 brief = ws["items"][0]
-case("brief across the full width at the top", (brief["x"], brief["y"], brief["w"]) == (0, 0, 40))
+case("the text at the top left, half the grid wide", (brief["x"], brief["y"], brief["w"]) == (0, 0, 20))
 
 # 24 collision-free packing of the built workspace and of random item sets
 items = ws["items"]
@@ -346,7 +346,9 @@ case("150 random layouts: no overlap, in bounds, deterministic", bad == 0, bad)
 
 # 25 the export keeps only real cards and data-bound blocks
 exp = workspaces.to_user_dashboard(ws)
-case("export: 4 real cards and 4 data-bound blocks", len(exp["dashboard"]["tabs"][0]["items"]) == 4 and len(exp["dashboard"]["aiBlocks"]) == 4
+kept = exp["dashboard"]["tabs"][0]["items"]
+case("export: 4 real cards and 4 data-bound blocks", len(kept) == 8 and sum("block" in i for i in kept) == 4 and not exp["left"]
+     and [(i["x"], i["y"], i["w"], i["h"]) for i in kept] == [(i["x"], i["y"], i["w"], i["h"]) for i in ws["items"]]
      and server.validate_state({"v": 1, "dashboards": {exp["id"]: exp["dashboard"]}}) is None)
 case("state.json never written", not local_paths.STATE_FILE.exists())
 
@@ -411,7 +413,7 @@ vals = [x["value"] for x in g["ref_lines"]]
 case("ref lines: mean 20, median 20, mean +/- population std", not err and vals[:2] == [20.0, 20.0]
      and abs(vals[2] - 28.164965809277263) < 1e-12 and abs(vals[3] - 11.83503419072274) < 1e-12
      and abs(vals[2] - (20 + sd)) < 1e-12 and [x["label"] for x in g["ref_lines"]][1] == "Median" and g["y_format"] == "number", vals)
-case("chart placed where asked", (g["x"], g["y"], g["w"], g["h"]) == (0, 0, 20, 10) and g.get("placed") is True)
+case("chart placed where asked", (g["x"], g["y"], g["w"], g["h"]) == (0, 0, 20, 10) and not g.get("_auto"))
 _, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], ref_lines=[{"label": "target", "value": 25}])
 case("a literal ref line value is refused", err and r["error"]["kind"] == "input" and "value" in r["error"]["message"])
 _, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], ref_lines=[{"calc_call_id": tid_b, "calc_label": "gm"}])
@@ -498,7 +500,7 @@ _, r, err = run("workspace_add_kpi_strip", title="AAPL", tiles=[
 k = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
 case("KPI tiles bound by row index, match and batch calc label", not err and [t["value"] for t in k["tiles"]] == [395760.0, 391035.0, 383285.0,
      b["by_label"]["gm"]] and k["tiles"][2]["delta"] == b["by_label"]["cagr5"] and k["tiles"][2]["source"]["match"]["equals"] == "FY2023"
-     and k["tiles"][1]["sub"] == "SEC, USD millions" and (k["w"], k["h"]) == (40, 4), r.get("error"))
+     and k["tiles"][1]["sub"] == "SEC, USD millions" and (k["w"], k["h"]) == (40, 6), r.get("error"))
 for tile, what in (({"label": "x", "value": 5}, "a literal value"), ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "delta": 1}, "a literal delta"),
                    ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "row_index": 9}, "a row outside the answer"),
                    ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "match": {"column": "period", "equals": "FY1999"}}, "a match of no row"),
@@ -513,7 +515,8 @@ _, r2, err = run("workspace_add_kpi_strip", tiles=[{"label": "Period", "tool_cal
 case("a text tile with format text", not err)
 run("workspace_remove_card", card_id=r2["item_id"])
 exp2 = workspaces.to_user_dashboard(workspaces.get(WS2["id"]))
-case("export carries the KPI strip as an aiBlock", any(blk["kind"] == "kpi" and blk["tiles"][0]["value"] == 395760.0 for blk in exp2["dashboard"]["aiBlocks"])
+kept2 = [i["block"] for i in exp2["dashboard"]["tabs"][0]["items"] if "block" in i]
+case("export carries the KPI strip as a card", any(blk["kind"] == "kpi" and blk["tiles"][0]["value"] == 395760.0 for blk in kept2)
      and server.validate_state({"v": 1, "dashboards": {exp2["id"]: exp2["dashboard"]}}) is None)
 
 # 32 workspace_get: exact grid slots; workspace_update_card moves any kind without overlap
@@ -521,7 +524,8 @@ _, gw, err = run("workspace_get")
 pos = {i["id"]: (i["kind"], i["x"], i["y"], i["w"], i["h"]) for i in gw["items"]}
 case("workspace_get: kinds, ids and exact positions", not err and gw["grid_cols"] == 40 and gw["items_count"] == len(gw["items"])
      and gw["items_left"] == 24 - len(gw["items"]) and gw["cards_left"] == 12 and pos[g["id"]] == ("chart", 0, 0, 20, 10)
-     and pos[tj["id"]] == ("table", 20, 0, 20, 10) and pos[k["id"]][0] == "kpi" and pos[k["id"]][3:] == (40, 4), pos)
+     and pos[tj["id"]][0] == "table" and pos[tj["id"]][3:] == (20, 10) and pos[k["id"]][0] == "kpi" and pos[k["id"]][3:] == (40, 6)
+     and not workspaces.overlaps(workspaces.get(WS2["id"])["items"]), pos)
 _, r, err = run("workspace_update_card", card_id=tj["id"], x=0, y=40, w=24, h=8, title="Joined peers")
 _, gw, _ = run("workspace_get")
 tj2 = next(i for i in gw["items"] if i["id"] == tj["id"])
@@ -529,8 +533,8 @@ case("a table moved and resized exactly", not err and (tj2["x"], tj2["y"], tj2["
      and r["position"] == {"x": 0, "y": 40, "w": 24, "h": 8})
 _, r, err = run("workspace_update_card", card_id=k["id"], x=0, y=0)
 items2 = workspaces.get(WS2["id"])["items"]
-case("a KPI strip moved onto the chart's slot is packed without overlap", not err and not workspaces.overlaps(items2)
-     and next(i for i in items2 if i["id"] == g["id"])[ "y"] == 0)
+case("a KPI strip moved onto the chart's slot gets it, the chart goes below", not err and not workspaces.overlaps(items2)
+     and [next(i for i in items2 if i["id"] == n)["y"] for n in (k["id"], g["id"])] == [0, 6])
 _, r, err = run("workspace_update_card", card_id=g["id"], x=10, y=60, h=12)
 g2 = next(i for i in workspaces.get(WS2["id"])["items"] if i["id"] == g["id"])
 case("a chart moved (y only and x) and resized", not err and (g2["x"], g2["y"], g2["w"], g2["h"]) == (10, 60, 20, 12))

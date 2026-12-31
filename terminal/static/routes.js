@@ -5,7 +5,7 @@
  * page: what app.js hands over (see T.routes below). */
 (function (T) {
   "use strict";
-  var KEY = "terminal.window", HAND = "terminal.hand", KEEP = 40, OWN = "#/own", PAGES = "#/pages";
+  var KEY = "terminal.window", HAND = "terminal.hand", KEEP = 40, OWN = "#/own", PAGES = "#/pages", DESK = "#/desk/";
   var has = function (o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); };
   function stored(key) { try { return JSON.parse(sessionStorage.getItem(key) || "null"); } catch (e) { return null; } }
   function drop(key) { try { sessionStorage.removeItem(key); } catch (e) { /* nothing was stored */ } }     // lt-allow: no storage, so nothing to remove
@@ -62,6 +62,7 @@
   T.address = {
     /** at: {dash, tab, groups: [{name, value}], live: Map(uid -> {widgetId, params}), solo: uid}. shipped(id) gives the dashboard as it came. bare: without what was chosen. */
     write: function (at, shipped, bare) {
+      if (/^desk:/.test(at.dash)) return DESK + (/^desk:_/.test(at.dash) ? "new" : at.dash.slice(5));       // a number the terminal gave it: it says nothing about what is on it
       var d = shipped(at.dash), tab = d && d.tabs.find(function (t) { return t.id === at.tab; }), out = [], card = tab && at.solo ? cardName(tab, at.solo) : "";
       if (!tab || at.solo && !card) return OWN;
       var items = at.solo ? tab.items.filter(function (x) { return x.uid === at.solo; }) : tab.items;
@@ -87,6 +88,8 @@
       if (/^#?\/?$/.test(hash)) return null;
       if (hash === OWN) return { own: true };
       if (hash === PAGES) return { pages: true };
+      var desk = /^#\/desk\/([a-z0-9_-]{3,40})$/.exec(hash);
+      if (desk && window.T.deskPages) return { dash: "desk:" + (desk[1] === "new" ? "_draft_0" : desk[1]), tab: "main", picks: {}, live: new Map(), solo: null };
       var old = /^#(d:[a-z0-9-]{1,60})(?:\/([a-z0-9-]{1,80}))?$/.exec(hash);                  // 1.9 and the preview on the web
       var m = old || hash.length < 1500 && /^#\/((?:app:)?[^\/?#]{1,120})(?:\/([^\/?#]{1,120}))?(?:\?(.*))?$/.exec(hash), dash, tabId, picks = {}, live = new Map(), solo = null, seen = {}, bad = null;
       function cut(v) { v = String(v).replace(/[\u0000-\u001f\u200e-\u202e\u2066-\u2069]/g, ""); return "“" + (v.length > 48 ? v.slice(0, 48) + "…" : v) + "”"; }
@@ -211,12 +214,11 @@
       }, 1500);
       history.go(n - owed - at);
     }
-    /** Something lies over the page: a list, a dialog, the Agent Workspace. The browser's Back takes that away first. */
+    /** Something lies over the page: a list, a dialog. The browser's Back takes that away first. */
     function uncover() {
-      var over = document.querySelector(".modal-bg, #pop-root > *"), desk = !over && document.querySelector(".ai-ws");
+      var over = document.querySelector(".modal-bg, #pop-root > *");
       if (over) document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      if (desk && T.ai) T.ai.closeWorkspace();
-      return !!(over || desk);
+      return !!over;
     }
     window.addEventListener("popstate", function (e) {
       if (!on || !alone) return;

@@ -135,7 +135,7 @@ class TurnContext:
         """Record an answer under tid. shown=True (direct callers): the payload is what the model was handed, so its
         figures verify; execute() records the whole stored answer with shown=False and the handed answer by note_shown."""
         with self._lock:
-            self.cache[tid] = {"name": name, "args": args, "payload": payload, "is_error": is_error}
+            self.cache[tid] = {"name": name, "args": args, "payload": payload, "is_error": is_error, "at": workspaces._now()}
             if shown and not is_error and name not in _NO_VERIFY and not str(name).startswith("workspace_"):
                 self.shown.append(self.ledger.capture(dict(payload, tool_call_id=tid), args))
             if not is_error and isinstance(payload, dict):
@@ -348,7 +348,7 @@ def execute(name: str, args, ctx: TurnContext) -> tuple:
             finally:
                 sem.release()
             if rows and isinstance(payload, dict):
-                ds = datasets.build(tid, rows, payload, {"tool": name, "args": dict(args)})
+                ds = datasets.build(tid, rows, payload, {"tool": name, "args": dict(args), "at": workspaces._now()})
                 if payload.get("view") == "etf_overlap":
                     ds.origin["portfolio"] = {k: payload.get(k) for k in ("columns", "metadata")}
                 ctx.store.put(ds)
@@ -390,12 +390,25 @@ def _ws_answer(ws: dict, item_id: str | None, **extra) -> dict:
 
 
 def card_identity(it, recipient):
-    if not recipient or it.get("_recipient") != recipient or it.get("kind") != "card":
+    """What a block is, for the connection that wrote it and for no other. The person's own edits take it back."""
+    if not recipient or it.get("_recipient") != recipient:
         return {}
-    detail = {k: it.get(k) for k in ("title", "widgetId", "backend")}
-    params = it.get("params") or {}
-    detail["params"] = {k: params[k] for k in ("symbol", "ticker", "company") if k in params}
-    return detail
+    if it.get("kind") == "card":
+        params = it.get("params") or {}
+        return {**{k: it.get(k) for k in ("title", "widgetId", "backend")},
+                "params": {k: params[k] for k in ("symbol", "ticker", "company") if k in params}}
+    return block_identity(it)
+
+
+def block_identity(it) -> dict:
+    """A block in a few words: its title, and for a chart or table what it was made from."""
+    out = {k: it[k] for k in ("title", "chart_type", "x_field", "y_fields", "y2_fields", "columns") if it.get(k)}
+    bound = it.get("binding") or {}
+    if bound.get("tool"):
+        out.update(tool=bound["tool"], params=bound.get("params") or {})
+    if it.get("kind") == "kpi":
+        out["tiles"] = [t.get("label") for t in it.get("tiles") or []]
+    return out
 
 
 def _item_summary(it: dict, titles: dict, recipient=None) -> dict:
@@ -424,7 +437,7 @@ def _bind_cache(ctx: TurnContext) -> dict:
         if ds is None:
             continue
         origin = ds.origin if isinstance(ds.origin, dict) else {}
-        out[did] = {"name": origin.get("tool") or "dataset", "args": origin.get("args") or {}, "is_error": False,
+        out[did] = {"name": origin.get("tool") or "dataset", "args": origin.get("args") or {}, "is_error": False, "at": origin.get("at"),
                     "payload": dict(ds.meta, dataset=did, label=ds.label, results=ds.rows, total_rows=len(ds.rows)),
                     "dataset": ds, "binding": datasets.binding_of(ds, ctx.store)}
     with ctx._lock:
@@ -444,20 +457,21 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
     wid = ctx.workspace_id
     if name == "workspace_get":
         return workspace_get(wid, ctx.titles, ctx.recipient)
+    mine = {"recipient": ctx.store.audience, "turn": ctx.turn_id}
     if name == "workspace_add_card":
-        ws, item_id = workspaces.add_card(wid, args, recipient=ctx.store.audience)
+        ws, item_id = workspaces.add_card(wid, args, **mine)
     elif name == "workspace_update_card":
         changes = {k: args[k] for k in ("params", "title", "x", "y", "w", "h") if k in args}
-        ws, item_id = workspaces.update_card(wid, args["card_id"], changes, recipient=ctx.store.audience)
+        ws, item_id = workspaces.update_card(wid, args["card_id"], changes, **mine)
     elif name == "workspace_add_kpi_strip":
-        ws, item_id = workspaces.add_kpi_strip(wid, args, _bind_cache(ctx))
+        ws, item_id = workspaces.add_kpi_strip(wid, args, _bind_cache(ctx), **mine)
     elif name == "workspace_remove_card":
-        ws, item_id = workspaces.remove_item(wid, args["card_id"])
+        ws, item_id = workspaces.remove_item(wid, args["card_id"], turn=ctx.turn_id)
     elif name == "workspace_set_brief":
         clean = verify.sanitize_links(args["markdown"], ctx.sources)
         check = verify.verify_numbers(clean["text"], ctx.payloads(), diagnostic="excerpt")
         clean["text"] = check.pop("text")
-        ws, item_id = workspaces.set_brief(wid, clean["text"], verification=check, allowed_urls=clean["allowed_urls"])
+        ws, item_id = workspaces.set_brief(wid, clean["text"], verification=check, allowed_urls=clean["allowed_urls"], spec=args, **mine)
         out = _ws_answer(ws, item_id, unverified=[u["raw"] for u in check["unverified"]], links_removed=len(clean["blocked_urls"]))
         if check["unverified"]:
             out["note"] = ("These figures need more evidence. Fetch the source rows or "
@@ -465,9 +479,9 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
         _changed(ctx, ws)
         return out
     elif name == "workspace_add_chart":
-        ws, item_id = workspaces.add_chart(wid, args, _bind_cache(ctx))
+        ws, item_id = workspaces.add_chart(wid, args, _bind_cache(ctx), **mine)
     elif name == "workspace_add_table":
-        ws, item_id = workspaces.add_table(wid, args, _bind_cache(ctx))
+        ws, item_id = workspaces.add_table(wid, args, _bind_cache(ctx), **mine)
     else:
         raise ValueError(f"Unknown tool: {name}")
     if item_id and args.get("title"):

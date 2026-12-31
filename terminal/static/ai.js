@@ -1,12 +1,12 @@
 /*
- * Agent Workspace: side drawer, full workspace (desk sidebar, canvas, chat), saved workspace blocks and the Settings modal (API keys and
- * AI connection). Loaded on demand by app.js (T.loadAI); never part of the page's cold start.
+ * The AI panel: the conversation beside a page, what goes with a question, the state of an answer, and the connection in
+ * Settings. Loaded on demand by app.js (T.loadAI) together with ai_evidence.js and ai_blocks.js; never part of a cold start.
+ * The desk an answer builds is a page of its own (desks.js).
  *
  * Every piece of text that comes from a model, a tool or the server is placed with createElement / textContent only:
  * no HTML string is ever parsed, no markdown library, no images, frames or embeds. Links are https only and
- * must be on the turn's allowlist or a known public-data host. The workspace never touches the saved layout: nothing
- * here saves the layout, edits a card, changes a selection or writes T.S.state. The one exception is the
- * explicit "Save as Dashboard" button, which hands the exported dashboard to T.saveExportedDashboard.
+ * must be on the turn's allowlist or a known public-data host. Nothing here writes the saved layout: only a click of the
+ * person makes or changes a dashboard (T.desks.keep).
  */
 (function (T) {
   "use strict";
@@ -414,106 +414,62 @@
   }
 
   // ---------- shared state ----------
-  var WIDTH_KEY = "lt-ai-width", MIN_W = 320, MAX_W = 720, DEF_W = 420;
-  var SIDEBAR_KEY = "lt-ai-sidebar", SETTLED_KEY = "lt-ai-settled", SETTLED_OPEN_KEY = "lt-ai-settled-open", DEF_MAX_ACTIVE = 4;
+  var WIDTH_KEY = "lt-ai-width", CLOSED_KEY = "lt-ai-closed", UNSENT_KEY = "terminal.unsent", MIN_W = 320, MAX_W = 720, DEF_W = 420, DEF_MAX_ACTIVE = 4;
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* memory only */ } }
+  function storedUnsent() { try { var v = JSON.parse(sessionStorage.getItem(UNSENT_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; } }
   var A = {
-    status: null, list: [], ws: null, wsId: null,
-    wsCache: {},               // workspace id -> full workspace, kept current by fetches, actions and turn events
+    status: null, wsId: null,
     chats: {},                 // desk key (workspace id or draft key) -> messages [{role, text, context_label, tools, final, error, live}]
+    chatSig: {},               // desk key -> which saved conversation those messages stand for
     turns: {},                 // desk key -> {id, ctl, key, wsId, msg, body, started, done}
     queue: [],                 // desk keys waiting for a free turn slot
-    unread: {},                // workspace id -> true when a turn finished while another desk was in view
-    unsent: {},                // desk key -> what is typed and not sent: closing the drawer or another desk does not lose it
+    unread: {},                // workspace id -> true when an answer finished while another desk was in view
+    unsent: storedUnsent(),    // desk key -> what is typed and not sent: one draft per desk, kept through a reload of this window
     drafts: {},                // draft key -> true: desks with no server workspace yet
     _draftKey: null,           // the draft in view, when no workspace is
+    target: null,              // {key, uid, id, title}: the block of the open desk that the next question is about
     ctxMode: "none",           // "none" | "screen" | "cards"
     ctxCards: [],              // tagged card uids on ctxDash + ctxTab
     ctxDash: null,
     ctxTab: null,
     picking: false,
-    drawer: null, view: null, panels: []
+    drawer: null, landing: null, panels: []
   };
   /** The turn of the desk in view (running or queued), or null. Other desks keep their own turns in A.turns. */
   Object.defineProperty(A, "turn", { enumerable: true, configurable: true, get: function () { return A.turns[activeKey()] || null; } });
+  /** The desk the conversation belongs to, as the server has it. */
+  Object.defineProperty(A, "ws", { enumerable: true, configurable: true, get: function () { return wsOf(A.wsId); } });
+  function wsOf(key) { return key ? T.desks.get(key) : null; }
   var draftSeq = 0;
   function isDraftKey(k) { return typeof k === "string" && k.indexOf("_draft_") === 0; }
   function activeKey() { return A.wsId || A._draftKey || null; }
-  function newDraftKey() { var k = "_draft_" + (++draftSeq); A.drafts[k] = true; return k; }
+  function newDraftKey() { var k = "_draft_" + Date.now().toString(36) + (++draftSeq); A.drafts[k] = true; return k; }
   function ensureKey() { if (!activeKey()) A._draftKey = newDraftKey(); return activeKey(); }
   function maxActive() { var l = A.status && A.status.limits; return l && +l.max_active > 0 ? +l.max_active : DEF_MAX_ACTIVE; }
   function activeTurnCount() { return Object.keys(A.turns).filter(function (k) { var t = A.turns[k]; return t && t.started && !t.done; }).length; }
-  function serverRunning(id) {
-    var list = A.status && Array.isArray(A.status.active_turns) ? A.status.active_turns : [];
-    return !!id && list.some(function (t) { return t && t.workspace_id === id; });
+  function keepUnsent(key, text) {
+    if (text) A.unsent[key] = text; else delete A.unsent[key];
+    try { sessionStorage.setItem(UNSENT_KEY, JSON.stringify(A.unsent)); } catch (e) { /* stays for as long as this page does */ }      // lt-allow: a browser without room only loses it on a reload
   }
-  /** "running" | "queued" | "unread" | "idle" for a desk's status dot. */
+  /** "running" | "queued" | "unread" | "idle" for a desk's mark in the list. */
   function deskState(key) {
-    var t = A.turns[key];
+    var t = A.turns[key], ws = wsOf(key);
     if (t && !t.done) return t.started ? "running" : "queued";
-    if (serverRunning(key)) return "running";
-    if (A.unread[key]) return "unread";
-    return "idle";
+    if (ws && ws.writing) return "running";
+    return A.unread[key] ? "unread" : "idle";
   }
   function isBusy(key) { var s = deskState(key); return s === "running" || s === "queued"; }
-  function loadSettled() {
-    try { var v = JSON.parse(lsGet(SETTLED_KEY) || "[]"); return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : []; } catch (e) { return []; }
-  }
-  A.settled = loadSettled();
-  function saveSettled() { lsSet(SETTLED_KEY, JSON.stringify(A.settled)); }
-  function isSettled(id) { return !!id && A.settled.indexOf(id) >= 0; }
-  function setSettled(id, on) {
-    if (!id || isDraftKey(id)) return false;
-    var i = A.settled.indexOf(id);
-    if (on) {
-      if (isBusy(id) || i >= 0) return false;
-      A.settled.push(id);
-      delete A.unread[id];
-      saveSettled();
-      if (A.wsId === id) { activate(firstOpenDesk()); return true; }
-    } else {
-      if (i < 0) return false;
-      A.settled.splice(i, 1);
-      saveSettled();
-    }
-    repaintAll(false);
-    return true;
-  }
-  function timeOf(v) {
-    if (typeof v === "number" && isFinite(v)) return v < 1e12 ? v * 1000 : v;
-    var t = Date.parse(String(v || ""));
-    return isFinite(t) ? t : 0;
-  }
-  function ago(v) {
-    var t = timeOf(v);
-    if (!t || t < 946684800000) return "";                 // before 2000: not a real timestamp
-    var s = Math.max(0, (Date.now() - t) / 1000);
-    if (s < 60) return "now";
-    if (s < 3600) return Math.floor(s / 60) + "m";
-    if (s < 86400) return Math.floor(s / 3600) + "h";
-    return Math.floor(s / 86400) + "d";
-  }
   function deskTitle(key) {
     if (isDraftKey(key) || !key) {
       var dm = key && A.chats[key] && A.chats[key][0];
-      if (dm && dm.role === "user" && dm.text) return String(dm.text).trim().slice(0, 60);
-      return "New desk";
+      return dm && dm.role === "user" && dm.text ? String(dm.text).trim().slice(0, 60) : "New desk";
     }
-    var ws = A.wsCache[key] || (A.ws && A.ws.id === key ? A.ws : null);
-    var hit = A.list.filter(function (w) { return w.id === key; })[0];
+    var ws = wsOf(key), hit = T.desks.list().filter(function (w) { return w.id === key; })[0];
     return String((ws && ws.title) || (hit && hit.title) || "Untitled desk");
   }
   function draftHasContent(k) { return !!(A.chats[k] && A.chats[k].length) || !!A.turns[k] || !!A.unsent[k]; }
-  /** Desks for the Open section: drafts in view or with content first, then non-settled workspaces by last update. */
-  function openDesks() {
-    var cur = activeKey();
-    var drafts = Object.keys(A.drafts).filter(function (k) { return k === cur || draftHasContent(k); });
-    var ws = A.list.filter(function (w) { return w && w.id && !isSettled(w.id); }).slice()
-      .sort(function (a, b) { return timeOf(b.updated) - timeOf(a.updated); }).map(function (w) { return w.id; });
-    return drafts.concat(ws);
-  }
-  function settledDesks() { return A.list.filter(function (w) { return w && w.id && isSettled(w.id); }).map(function (w) { return w.id; }); }
+  function openDrafts() { var cur = activeKey(), on = T.desks.key(); return Object.keys(A.drafts).filter(function (k) { return k === on || k === cur && !!A.turns[k] || draftHasContent(k); }); }
   function providerKeyOf(cfg) {
     if (!cfg) return "";
     if (cfg.mode === "local") return "local:" + (cfg.local_provider || "ollama");
@@ -543,140 +499,81 @@
     var dot = document.getElementById("ai-live");
     if (dot) dot.classList.toggle("hidden", !isConnected());
   }
-  function syncWsSwitch(aiActive) {
-    var h = document.getElementById("btn-ws-human"), a = document.getElementById("btn-ws-ai");
-    if (h) { h.classList.toggle("on", !aiActive); h.setAttribute("aria-selected", !aiActive ? "true" : "false"); }
-    if (a) { a.classList.toggle("on", !!aiActive); a.setAttribute("aria-selected", aiActive ? "true" : "false"); }
+  /** Which saved conversation this is: another answer, asked in this window or another one, gives another word. */
+  function chatWord(ws) {
+    var c = ws.chat || [], last = c[c.length - 1];
+    return [c.length, c[0] ? String(c[0].text).slice(0, 40) : "", last ? last.role + JSON.stringify(last).length : "", !!ws.writing].join("|");
   }
-  function limits() { return (A.status && A.status.limits) || { cards: 12, items: 24 }; }
-  function cardsOf(ws) { return ws ? (ws.items || []).filter(function (it) { return it && it.kind === "card"; }).length : 0; }
-  /** The messages of a desk. An unloaded workspace gets a fresh [] that is never cached, so its saved chat still loads later. */
+  /** The saved conversation as messages, with what became of every question: also the ones that failed, were stopped or never got an answer. */
+  function savedMessages(ws) {
+    var out = (ws.chat || []).filter(function (m) { return m && (m.role === "user" && m.text || m.role === "assistant" && (m.text || m.outcome)); }).map(function (m) {
+      var bot = m.role === "assistant", bare = bot && !m.text;
+      return { role: m.role, text: String(m.text || ""), context_label: [m.context_label, m.about && "About: " + m.about].filter(Boolean).join(" · "), tools: bot ? traceChips(m.tools) : [], changes: m.changes || null,
+        error: bare && m.outcome === "failed" ? String(m.error || "The AI could not answer.") : "", cancelled: bare && m.outcome === "cancelled", lost: bare && m.outcome === "lost",
+        final: bot && !bare ? { text: String(m.text), stopped: m.stopped || m.outcome === "stopped", denied_count: m.denied_count, verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
+          sources: Array.isArray(m.sources) ? m.sources : [] } : null,
+        notices: bot && Array.isArray(m.notices) ? m.notices.map(String) : [] };
+    });
+    var last = out[out.length - 1];
+    if (last && last.role === "user") out.push(ws.writing ? { role: "assistant", text: "", tools: [], elsewhere: true, live: true } : { role: "assistant", text: "", tools: [], lost: true });
+    return out;
+  }
+  /** The messages of a desk. A desk that is not here yet gets a fresh [] that is never kept, so its saved conversation still comes. */
   function msgsFor(key) {
     if (!key) return [];
-    var k = key;
-    if (!A.chats[k]) {
-      if (isDraftKey(k)) return (A.chats[k] = []);
-      var ws = A.wsCache[k] || (A.ws && A.ws.id === k ? A.ws : null);
+    if (!A.chats[key]) {
+      if (isDraftKey(key)) return (A.chats[key] = []);
+      var ws = wsOf(key);
       if (!ws) return [];
-      A.chats[k] = (ws.chat || []).filter(function (m) { return m && (m.role === "user" || m.role === "assistant") && m.text; })
-        .map(function (m) {
-          var bot = m.role === "assistant";
-          return { role: m.role, text: String(m.text), context_label: m.context_label ? String(m.context_label) : "",
-            tools: bot ? traceChips(m.tools) : [],
-            final: bot ? { text: String(m.text), stopped: m.stopped || m.outcome === "stopped", denied_count: m.denied_count, verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
-              sources: Array.isArray(m.sources) ? m.sources : [] } : null,
-            notices: bot && Array.isArray(m.notices) ? m.notices.map(String) : [] };
-        });
+      A.chats[key] = savedMessages(ws); A.chatSig[key] = chatWord(ws);
     }
-    return A.chats[k];
+    return A.chats[key];
   }
   function loadStatus() {
-    return getJSON("/api/ai/status").then(function (s) { A.status = s; paintLiveDot(); paintDesks(); return s; }, function () { return A.status; });
+    return getJSON("/api/ai/status").then(function (s) { A.status = s; paintLiveDot(); repaintAll(false); return s; }, function () { return A.status; });
   }
-  function loadList() {
-    return getJSON("/api/ai/workspaces").then(function (j) {
-      A.list = Array.isArray(j.workspaces) ? j.workspaces : [];
-      var known = {};
-      A.list.forEach(function (w) { if (w && w.id) known[w.id] = true; });
-      var kept = A.settled.filter(function (id) { return known[id]; });
-      if (kept.length !== A.settled.length) { A.settled = kept; saveSettled(); }
-      paintDesks();
-      return A.list;
-    }, function () { return A.list; });
+  /** The server's desk changed (T.desks): an answer, a change made here, another window. */
+  var look = null;
+  function took(ws) {
+    var k = ws.id;
+    if (!A.turns[k] && A.chats[k] && A.chatSig[k] !== chatWord(ws)) delete A.chats[k];
+    if (A.target && A.target.key === k && !(ws.items || []).some(function (it) { return it.id === A.target.id; })) A.target = null;
+    if (k === A.wsId) repaintAll(false);
+    clearTimeout(look);
+    if (ws.writing && !A.turns[k]) look = setTimeout(function () { if (!A.turns[k]) T.desks.fetch(k).catch(noop); }, 3000);      // written elsewhere: until it is done
   }
-  function listEntry(ws) {
-    var hit = A.list.filter(function (w) { return w.id === ws.id; })[0];
-    if (hit) { hit.title = ws.title; hit.items = (ws.items || []).length; hit.updated = ws.updated; }
-    else A.list.unshift({ id: ws.id, title: ws.title, updated: ws.updated, items: (ws.items || []).length });
-  }
-  /**
-   * A workspace arrived (fetch, action or turn event): refresh the cache and the desk list. The canvas and chat repaint
-   * only when it is the desk in view; a background desk is never brought into view. opts.unread marks it unread when
-   * not in view; opts.ifNewer skips a fetch result older than the cached copy.
-   */
-  function upsertWs(ws, opts) {
-    if (!ws || !ws.id) return;
-    opts = opts || {};
-    var cur = A.wsCache[ws.id];
-    if (opts.ifNewer && cur && typeof cur.v === "number" && typeof ws.v === "number" && ws.v < cur.v) return;
-    A.wsCache[ws.id] = ws;
-    listEntry(ws);
-    if (ws.id === A.wsId) { A.ws = ws; repaintAll(false); return; }
-    if (opts.unread) A.unread[ws.id] = true;
-    paintDesks();
-  }
-  function fetchWs(id) {
-    return getJSON("/api/ai/workspaces/" + encodeURIComponent(id)).then(function (j) { upsertWs(j.workspace, { ifNewer: true }); return j.workspace || null; },
-      function (e) { if (id === A.wsId) T.toast("Could not open the desk: " + errText(e)); return null; });
-  }
-  /** Bring a desk into view: a workspace id, a draft key, or nothing for a fresh (or reused empty) draft. */
+  /** Point the panel at a desk: a workspace id, a draft key, or nothing for a fresh (or reused empty) draft. */
   function activate(key) {
     if (!key) key = emptyDraft() || newDraftKey();
     var was = activeKey();
-    if (isDraftKey(key)) {
-      A.drafts[key] = true;
-      A.wsId = null; A.ws = null; A._draftKey = key;
-      repaintAll(was !== key);
-      return Promise.resolve(null);
-    }
-    A._draftKey = null;
-    A.wsId = key;
+    if (isDraftKey(key)) { A.drafts[key] = true; A.wsId = null; A._draftKey = key; repaintAll(was !== key); return Promise.resolve(null); }
+    A._draftKey = null; A.wsId = key;
     delete A.unread[key];
-    var cached = A.wsCache[key] || (A.ws && A.ws.id === key ? A.ws : null);
-    A.ws = cached || null;
-    if (cached) A.wsCache[key] = cached;
     repaintAll(was !== key);
-    if (cached) return Promise.resolve(cached);
-    return fetchWs(key);
+    if (wsOf(key)) return Promise.resolve(wsOf(key));
+    return T.desks.fetch(key).catch(function (e) { if (key === A.wsId) T.toast("Could not open the desk: " + errText(e)); return null; });
   }
-  function selectWorkspace(id) { return activate(id || null); }
-  /** An existing draft with nothing sent yet, to reuse for "+ New". */
-  function emptyDraft() {
-    return Object.keys(A.drafts).filter(function (k) { return !draftHasContent(k); })[0] || null;
-  }
-  function newDesk() { return activate(emptyDraft() || newDraftKey()); }
-  function firstOpenDesk() {
-    var ids = A.list.filter(function (w) { return w && w.id && !isSettled(w.id); }).map(function (w) { return w.id; });
-    return ids[0] || null;
-  }
-  /** On open: pick a desk only when none is in view (the first Open desk, else a fresh draft). */
+  /** An existing draft with nothing sent or typed yet, to reuse for "New desk". */
+  function emptyDraft() { return Object.keys(A.drafts).filter(function (k) { return !draftHasContent(k); })[0] || null; }
+  /** On open, when none is in view: the conversation that was changed last, as before; "+" starts another. */
   function autoSelect() {
-    if (A.wsId || A._draftKey) return Promise.resolve(null);
-    return activate(firstOpenDesk());
+    if (activeKey()) return Promise.resolve(null);
+    var last = T.desks.list().slice().sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); })[0];
+    return activate(last ? last.id : null);
   }
-  function wsAction(path, body) {
-    var id = A.wsId;
-    if (!id) return Promise.resolve(null);
-    return postJSON("/api/ai/workspaces/" + encodeURIComponent(id) + "/" + path, body || {}).then(function (j) { if (j.workspace) upsertWs(j.workspace); return j; },
-      function (e) { T.toast(errText(e)); return null; });
-  }
-  function removeItem(id) { return wsAction("update", { remove: [id] }); }
-  function deleteDesk(key) {
-    if (!key || isBusy(key)) return Promise.resolve(false);
-    function drop() {
-      reviews.delete(key);
-      delete A.chats[key]; delete A.wsCache[key]; delete A.unread[key]; delete A.drafts[key]; delete A.unsent[key];
-      A.list = A.list.filter(function (w) { return w.id !== key; });
-      var si = A.settled.indexOf(key);
-      if (si >= 0) { A.settled.splice(si, 1); saveSettled(); }
-      if (activeKey() === key) { A.wsId = null; A.ws = null; A._draftKey = null; activate(firstOpenDesk()); }
-      else repaintAll(false);
-      return true;
-    }
-    if (isDraftKey(key)) return Promise.resolve(drop());
-    return T.confirm("Delete the desk “" + deskTitle(key) + "”? Dashboards already saved from it are kept.", "Delete").then(function (yes) {
-      if (!yes) return false;
-      return postJSON("/api/ai/workspaces/" + encodeURIComponent(key) + "/delete", {}).then(drop, function (e) { T.toast(errText(e)); return false; });
-    });
+  function forgetDesk(key) {
+    reviews.delete(key);
+    delete A.chats[key]; delete A.chatSig[key]; delete A.unread[key]; delete A.drafts[key]; keepUnsent(key, "");
+    if (activeKey() === key) { A.wsId = null; A._draftKey = null; activate(null); }
   }
 
   function repaintAll(switched) {
     A.panels.forEach(function (p) { p.paint(switched); });
     paintDesks();
   }
-  /** The desk lists (workspace sidebar, drawer selector): status dots, Open / Settled, counts. */
+  /** The marks in the list of desks, the bar of an open one and the picker of the panel. */
   function paintDesks() {
-    if (A.view && A.view.paintDesks) A.view.paintDesks();
+    T.desks.paint();
     if (A.drawer && A.drawer.paintDesks) A.drawer.paintDesks();
   }
   function paintChats() { A.panels.forEach(function (p) { p.paintChat(); }); }
@@ -692,6 +589,29 @@
     else lastTimers[key] = setTimeout(flush, 80);
   }
 
+  // ---------- the block the next question is about ----------
+  /** On an open desk every block and card can be named: the answer then changes that one, in its place. */
+  function canChange(item) { return T.desks.on() && !isDraftKey(T.desks.key()) && item.uid.indexOf("ai-") === 0; }
+  function change(item, title, words) {
+    if (!canChange(item)) return;
+    activate(T.desks.key());
+    A.target = { key: T.desks.key(), uid: item.uid, id: item.uid.slice(3), title: title };
+    openDrawer(true);
+    var input = A.drawer.panel.input;
+    if (words && !input.value) { input.value = words; keepUnsent(activeKey(), words); }
+    A.drawer.panel.paint(); syncCardClasses();
+    setTimeout(function () { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 0);
+  }
+  function changeButton(item, title) {
+    var on = !!A.target && A.target.uid === item.uid && A.target.key === T.desks.key();
+    return el("button", { class: "icon-btn w-ai-tag w-ai-change" + (on ? " on" : ""), type: "button", icon: "spark", title: "Ask to change this block", "aria-pressed": String(on), onclick: function (e) {
+      if (A.target && A.target.uid === item.uid) dropTarget(); else change(item, title);
+      if (e.detail) e.currentTarget.blur();
+    } });
+  }
+  function dropTarget() { A.target = null; syncCardClasses(); if (A.drawer) A.drawer.panel.paint(); }
+  function targetFor(key) { return A.target && A.target.key === key && T.desks.key() === key ? A.target : null; }
+
   // ---------- card-level context tagging ----------
   function clearCardClasses() {
     [].forEach.call(document.querySelectorAll(".w.ai-tagged"), function (n) { n.classList.remove("ai-tagged"); });
@@ -706,7 +626,15 @@
     if (!open) { clearCardClasses(); return; }
     info = info || (T.getContextTargets ? T.getContextTargets() : null);
     var cards = (info && Array.isArray(info.cards)) ? info.cards : [];
-    var activeUids = {};
+    var activeUids = {}, aim = targetFor(T.desks.key());
+    if (T.desks.on()) {                                    // on a desk the mark says which block the next question is about
+      T.S.cards.forEach(function (c) {
+        var on = !!aim && aim.uid === c.item.uid, btn = c.node.querySelector(".w-ai-tag");
+        c.node.classList.toggle("ai-tagged", on);
+        if (btn) { btn.classList.toggle("on", on); btn.setAttribute("aria-pressed", String(on)); btn.title = on ? "The next question is about this card" : "Ask to change this card"; }
+      });
+      return;
+    }
     cards.forEach(function (c) {
       var tagged = A.ctxMode === "cards" && A.ctxCards.indexOf(c.uid) >= 0;
       if (tagged) activeUids[c.uid] = true;
@@ -725,11 +653,11 @@
   }
   function onPickClick(e) {
     if (!A.picking || !e.target || !e.target.closest) return;
-    if (e.target.closest("#ai-drawer, #ai-ws, .modal-bg")) return;
+    if (e.target.closest("#ai-drawer, .modal-bg")) return;
     var cardNode = e.target.closest(".w[data-uid]");
     if (!cardNode) return;
     var uid = cardNode.dataset.uid || "";
-    if (!uid || uid.indexOf("ai-") === 0) return;
+    if (!uid) return;
     e.preventDefault();
     e.stopPropagation();
     toggleCardContext(uid);
@@ -774,10 +702,16 @@
     return t;
   }
   function isCardTagged(uid) {
+    if (T.desks.on()) { var aim = targetFor(T.desks.key()); return !!aim && aim.uid === uid; }
     return A.ctxMode === "cards" && A.ctxCards.indexOf(uid) >= 0;
   }
   function toggleCardContext(uid) {
     if (!uid) return false;
+    if (T.desks.on()) {
+      var card = T.S.cards.filter(function (c) { return c.item.uid === uid; })[0], name = card && card.node.querySelector(".w-title");
+      if (A.target && A.target.uid === uid) dropTarget(); else if (card) change(card.item, name ? name.textContent.trim() : "this card");
+      return !!A.target;
+    }
     var info = syncCtxTargets();
     var i = A.ctxCards.indexOf(uid);
     if (i >= 0) A.ctxCards.splice(i, 1); else A.ctxCards.push(uid);
@@ -787,9 +721,13 @@
     return A.ctxCards.indexOf(uid) >= 0;
   }
   function onScreenChange() {
-    var info = syncCtxTargets();
+    var info = syncCtxTargets(), desk = T.desks.key();
+    if (desk && desk !== activeKey()) { if (A.picking) setPicking(false); activate(desk); }
+    if (A.target && A.target.key !== desk) A.target = null;
+    if (desk && !A.drawer && !A.hold && window.innerWidth >= 1200 && lsGet(CLOSED_KEY) !== "1" && (!isDraftKey(desk) || msgsFor(desk).length)) { A.hold = true; setTimeout(function () { A.hold = false; if (T.desks.key() === desk) openDrawer(true); }, 0); }
     syncCardClasses(info);
-    if (A.drawer && A.drawer.paintCtx) A.drawer.paintCtx();
+    if (A.drawer && A.drawer.on !== desk) { A.drawer.on = desk; A.drawer.panel.paint(); }       // on a desk it shows other things than beside a dashboard
+    else if (A.drawer) A.drawer.paintCtx();
   }
   function cardParamHint(params) {
     if (!params || typeof params !== "object") return "";
@@ -804,7 +742,7 @@
     return Array.isArray(fv) ? fv.slice(0, 3).join(", ") : String(fv).slice(0, 28);
   }
   function buildContext() {
-    if (A.ctxMode === "none" || !T.getScreenContext) return { obj: null, label: "" };
+    if (A.ctxMode === "none" || !T.getScreenContext || T.desks.on()) return { obj: null, label: "" };
     syncCtxTargets();
     if (A.ctxMode === "cards") {
       if (!A.ctxCards.length) return { obj: null, label: "" };
@@ -916,7 +854,7 @@
   function selected(obj, excluded) {
     return obj && Object.assign({}, obj, { cards: obj.cards.filter(function (c) { return !excluded.has(cardKey(c)); }) });
   }
-  function reviewBox(text, ctx, omit, current, preview, accept, dismiss, excluded) {
+  function reviewBox(text, aim, ctx, omit, current, preview, accept, dismiss, excluded) {
     var modal, seq = 0, body = el("div", { class: "ai-proof-body" });
     var screen = el("input", { type: "checkbox", class: "ai-share-screen" });
     var history = el("input", { type: "checkbox", class: "ai-share-history" });
@@ -943,6 +881,7 @@
       heading.replaceChildren(el("b", null, joinedTarget(j.destination)),
         el("p", null, "This AI receives your question and the selections below. It can also request data from the terminal."));
       if (text) heading.appendChild(el("div", { class: "ai-share-text" }, text));
+      if (aim && j.about) heading.appendChild(fold("About the block “" + aim.title + "”", j.about));
       details.replaceChildren();
       if (history.checked) {
         var past = el("details", null, el("summary", null, "Earlier messages (" + j.history.length + ")"));
@@ -993,18 +932,19 @@
     text = String(text || "").trim();
     if ((!text && !force) || reviewing) return;
     var key = keyArg || ensureKey();
-    if (A.turns[key]) return;
+    if (A.turns[key] || isBusy(key)) return;
     if (A.status && !isConnected()) {
       T.toast("Allow an AI provider in Settings → AI Connection first");
       openSettings("ai");
       return;
     }
+    var aim = targetFor(key);
     function context() { return withCtx !== false ? buildContext() : { obj: null, label: "" }; }
     var ctx = context(), snapshot = JSON.stringify(ctx.obj), prior = reviews.get(key), omit = !!(prior && prior.omit);
     var excluded = new Set(prior && prior.excluded);
     function preview(obj, skip, held) {
       return postJSON("/api/ai/context-preview", { workspace_id: isDraftKey(key) ? null : key,
-        context: obj, omit_history: skip, include_held: !!held }).then(function (j) {
+        context: obj, target: aim ? aim.id : undefined, omit_history: skip, include_held: !!held }).then(function (j) {
         if (!j.preview_id || !j.destination || !j.destination.provider || !Array.isArray(j.history)) throw new Error("Sharing preview unavailable.");
         return j;
       });
@@ -1016,7 +956,7 @@
       });
     }
     function valid() {
-      return key === activeKey() && !A.turns[key] && (!stillCurrent || stillCurrent()) && JSON.stringify(context().obj) === snapshot;
+      return key === activeKey() && !A.turns[key] && targetFor(key) === aim && (!stillCurrent || stillCurrent()) && JSON.stringify(context().obj) === snapshot;
     }
     function accept(j, include, skip, held) {
       reviewing = false;
@@ -1031,7 +971,8 @@
       if (!text) { paintChats(); return; }
       if (onSent) onSent();
       var label = excluded.size && j.screen ? j.screen.cards.length + " selected cards" : ctx.label;
-      enqueue(key, text, { obj: j.screen, label: j.screen ? label : "" }, j.preview_id, review);
+      enqueue(key, text, { obj: j.screen, label: [j.screen && label, aim && "About: " + aim.title].filter(Boolean).join(" · "), target: aim && aim.id }, j.preview_id, review);
+      if (aim) dropTarget();
     }
     reviewing = true;
     preview(ctx.obj, omit).then(async function (full) {
@@ -1040,21 +981,22 @@
       if (!force && (onComputer(j.destination) || (scope(j) === lastScope &&
           knownHistory(j.history, prior && prior.scope === lastScope && prior.history)))) {
         accept(j, !!ctx.obj, omit);
-      } else reviewBox(text, ctx, omit, full, preview, accept, function () { reviewing = false; }, excluded);
+      } else reviewBox(text, aim, ctx, omit, full, preview, accept, function () { reviewing = false; }, excluded);
     }).catch(function (e) { reviewing = false; T.toast(errText(e) + " Review sharing and try again.", true); });
   }
   function enqueue(key, text, ctx, previewId, review) {
-    if (isSettled(key)) { A.settled.splice(A.settled.indexOf(key), 1); saveSettled(); }
     if (isDraftKey(key)) A.drafts[key] = true;
     var msgs = msgsFor(key);
     if (!A.chats[key]) A.chats[key] = msgs;                 // an unloaded workspace: cache now that a message is added
-    msgs.push({ role: "user", text: text, context_label: ctx.label || "", tools: [] });
+    var said = { role: "user", text: text, context_label: ctx.label || "", tools: [] };
+    msgs.push(said);
     var msg = { role: "assistant", text: "", tools: [], live: true };
     msgs.push(msg);
     var body = { message: text, preview_id: previewId, omit_history: review.omit, include_held: review.held };
     if (!isDraftKey(key)) body.workspace_id = key;
     if (ctx.obj) body.context = ctx.obj;
-    var entry = { id: null, ctl: null, key: key, review: review, wsId: isDraftKey(key) ? null : key, msg: msg, body: body, started: false, done: false };
+    if (ctx.target) body.target = ctx.target;
+    var entry = { id: null, ctl: null, key: key, review: review, wsId: isDraftKey(key) ? null : key, ask: said, msg: msg, body: body, started: false, done: false };
     A.turns[key] = entry;
     delete A.unread[key];
     if (activeTurnCount() >= maxActive()) { msg.queued = true; A.queue.push(key); }
@@ -1086,15 +1028,22 @@
     entry.key = wsId; entry.wsId = wsId;
     reviews.delete(old); reviews.set(wsId, entry.review);
     delete A.drafts[old];
-    if (A.unsent[old]) { A.unsent[wsId] = A.unsent[old]; delete A.unsent[old]; }
+    if (A.unsent[old]) { keepUnsent(wsId, A.unsent[old]); keepUnsent(old, ""); }
     var qi = A.queue.indexOf(old);
     if (qi >= 0) A.queue[qi] = wsId;
-    if (!A.list.some(function (w) { return w.id === wsId; })) A.list.unshift({ id: wsId, title: "", updated: new Date().toISOString(), items: 0 });
-    if (A._draftKey === old) {
-      A._draftKey = null; A.wsId = wsId; A.ws = A.wsCache[wsId] || null;
+    if (A._draftKey === old) { A._draftKey = null; A.wsId = wsId; }
+    var shown = T.desks.key() === old;
+    (wsOf(wsId) ? Promise.resolve() : T.desks.fetch(wsId)).then(function () {
+      if (shown && T.desks.key() === old) T.desks.become(old, wsId);
       repaintAll(false);
-    } else paintDesks();
-    if (!A.wsCache[wsId]) fetchWs(wsId);
+    }).catch(noop);
+  }
+  /** A draft that became a desk without a question: a card was added to it by hand. */
+  function promoteDraft(old, wsId) {
+    var words = A.unsent[old];
+    delete A.drafts[old]; delete A.chats[old]; keepUnsent(old, ""); if (words) keepUnsent(wsId, words);
+    if (A._draftKey === old) { A._draftKey = null; A.wsId = wsId; }
+    if (T.desks.key() === old) T.desks.become(old, wsId);
   }
   function startTurn(entry) {
     var msg = entry.msg, ctl = new AbortController();
@@ -1105,6 +1054,12 @@
       msg.live = false; msg.queued = false;
       finalizeToolChips(msg);
       if (A.turns[entry.key] === entry) delete A.turns[entry.key];
+      clearTimeout(entry.stopT);
+      if (msg.stopping) { msg.stopping = false; if (!msg.final) msg.cancelled = true; }
+      if (msg.cancelled) msg.error = "";
+      var ws = wsOf(entry.key);
+      if (ws) A.chatSig[entry.key] = chatWord(ws);
+      if (msg.lost) recover(entry.key);
       if (!entry.cancelled && entry.id && !isDraftKey(entry.key) && entry.key !== activeKey()) A.unread[entry.key] = true;
       paintKey(entry.key);
       pumpQueue();
@@ -1136,7 +1091,7 @@
         if (toolMs(d.ms) != null) chip.ms = toolMs(d.ms);
         paintLastKey(entry.key);
       } else if (name === "workspace") {
-        if (d.workspace) upsertWs(d.workspace, { unread: true });
+        if (d.workspace) T.desks.take(d.workspace, true);
       } else if (name === "text") {
         msg.text += String(d.delta || "");
         paintLastKey(entry.key);
@@ -1144,16 +1099,16 @@
         if (d.message) (msg.notices = msg.notices || []).push(String(d.message));
         paintLastKey(entry.key);
       } else if (name === "final") {
-        msg.final = d; msg.text = String(d.text || msg.text);
+        msg.final = d; msg.text = String(d.text || msg.text); msg.changes = d.changes || null;
         if (!d.stopped && msg.text && !entry.review.omit) {
           entry.review.history.push({ role: "user", content: entry.body.message }, { role: "assistant", content: msg.text });
         }
         mergeTrace(msg, d.tools);
         finalizeToolChips(msg);
-        if (d.workspace) upsertWs(d.workspace, { unread: true });
+        if (d.workspace) T.desks.take(d.workspace, true);
         paintLastKey(entry.key, true);
       } else if (name === "error") {
-        msg.error = String(d.message || "The agent could not answer.");
+        msg.error = String(d.message || "The AI could not answer."); msg.changes = d.changes || null;
         finalizeToolChips(msg);
         paintLastKey(entry.key, true);
       } else if (name === "done") {
@@ -1178,27 +1133,35 @@
       })
       .catch(function (e) {
         if (e && e.name === "AbortError") msg.cancelled = true;
+        else if (entry.id && !e.status && !msg.final) msg.lost = true;      // the terminal stops an answer nobody listens to
         else msg.error = errText(e);                       // before "turn" (403, 429, network) a draft stays a draft
       })
       .then(finish);
   }
-  /** Cancel a desk's turn (the desk in view by default), running or queued. */
+  /** The connection broke while an answer was written: show what the desk has, as soon as the terminal answers again. No question is sent again by itself. */
+  function recover(key, tries) {
+    if (isDraftKey(key) || (tries || 0) > 20) return;
+    setTimeout(function () { T.desks.fetch(key).then(function (ws) { if (ws && ws.writing) recover(key, (tries || 0) + 1); }, function () { recover(key, (tries || 0) + 1); }); }, 1500);
+  }
+  /** Stop a desk's answer. Until the terminal says that it has stopped, the panel says that it is stopping. A question still waiting goes back into the box. */
   function cancelTurn(key) {
     key = key || activeKey();
     var t = key ? A.turns[key] : null;
-    if (!t) return;
-    delete A.turns[key];
-    var qi = A.queue.indexOf(key);
-    if (qi >= 0) A.queue.splice(qi, 1);
-    t.cancelled = true; t.done = true;
-    t.msg.cancelled = true; t.msg.live = false; t.msg.queued = false;
-    finalizeToolChips(t.msg);
-    if (t.ctl) { try { t.ctl.abort(); } catch (e) { /* already closed */ } }
-    if (t.id) postJSON("/api/ai/cancel", { turn_id: t.id }).catch(noop);
+    if (!t || t.msg.stopping) return;
+    if (!t.started) {
+      delete A.turns[key];
+      A.queue = A.queue.filter(function (k) { return k !== key; });
+      A.chats[key] = msgsFor(key).filter(function (m) { return m !== t.msg && m !== t.ask; });
+      if (!A.unsent[key]) { keepUnsent(key, t.body.message); A.panels.forEach(function (p) { p.refill(); }); }
+      paintKey(key); paintDesks();
+      return;
+    }
+    t.cancelled = true; t.msg.stopping = true;
+    if (t.id) postJSON("/api/ai/cancel", { turn_id: t.id }).catch(noop); else t.ctl.abort();
+    t.stopT = setTimeout(function () { if (!t.done) t.ctl.abort(); }, 10000);
     paintKey(key);
-    pumpQueue();
   }
-  function cancelAll() { Object.keys(A.turns).forEach(function (k) { cancelTurn(k); }); A.queue = []; }
+  function cancelAll() { Object.keys(A.turns).forEach(function (k) { var t = A.turns[k]; cancelTurn(k); if (t.started) { t.done = true; t.ctl.abort(); delete A.turns[k]; } }); A.queue = []; }
 
   // ---------- chat panel (drawer and workspace rail share it) ----------
   function sourcePills(list) {
@@ -1221,26 +1184,21 @@
       "No figure evidence saved." + (n ? " Old flags: " + n : ""));
   }
   var STARTER_PROMPTS = [
-    "Summarize today's markets & yields",
-    "AAPL financial & valuation tearsheet",
-    "Compare NVDA against peers",
-    "Build a rates & policy workspace"
+    "Is Intel's turnaround real?",
+    "Compare NVIDIA with its closest peers",
+    "What do bond markets expect from the Fed?",
+    "Summarize today's markets"
   ];
-  var DESK_PROMPTS = STARTER_PROMPTS.concat([
-    "Run a DCF on MSFT with sourced inputs",
-    "Credit spreads & high-yield stress check"
-  ]);
-  function starterPanel(subtitle, withCtx, landing) {
+  /** Questions to begin with. A click puts one into the box, where it can still be changed; only Send sends it. */
+  function starterPanel(landing, fillBox) {
     var box = el("div", { class: "ai-starter" + (landing ? " landing" : "") }, [
-      el("div", { class: "ai-starter-title" }, landing ? "What should this desk research?" : "Agent Workspace"),
-      el("div", { class: "ai-starter-sub muted" }, subtitle)
+      el("div", { class: "ai-starter-title" }, landing ? "What do you want to know?" : "Ask about this page or any market"),
+      el("div", { class: "ai-starter-sub muted" }, landing ? "The answer is a page: live cards, charts and a short text, which you can arrange, change and keep as a dashboard."
+        : "Figures in an answer open the source they were read from.")
     ]);
-    var prompts = landing ? DESK_PROMPTS : STARTER_PROMPTS;
-    var list = el("div", { class: "ai-starter-list" });
-    prompts.forEach(function (prompt) {
-      list.appendChild(el("button", { class: "ai-starter-btn", type: "button", onclick: function () { send(prompt, withCtx); } }, prompt));
-    });
-    box.appendChild(list);
+    box.appendChild(el("div", { class: "ai-starter-list" }, STARTER_PROMPTS.map(function (prompt) {
+      return el("button", { class: "ai-starter-btn", type: "button", onclick: function () { fillBox(prompt); } }, prompt);
+    })));
     return box;
   }
   function fmtMs(ms) { return ms == null ? "" : ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + "s"; }
@@ -1248,7 +1206,7 @@
   /** While a turn runs: a pulsing dot and what the agent is doing right now. */
   function liveStatus(m) {
     var active = m.tools.filter(function (t) { return t.status === "running" || t.status === "pending"; }).pop();
-    var label = active ? toolLine(active) : m.text ? "Writing…" : m.tools.length ? "Reading tool answers…" : "Working…";
+    var label = m.stopping ? "Stopping…" : m.elsewhere ? "An answer is still being written" : active ? toolLine(active) : m.text ? "Writing…" : m.tools.length ? "Reading tool answers…" : "Working…";
     return el("div", { class: "ai-live-status" }, [el("i", { class: "ai-stream-dot" }), el("span", { class: "ai-live-label" }, label)]);
   }
   function toolChips(m) {
@@ -1323,12 +1281,15 @@
       if (running) md.classList.add("streaming");
       box.appendChild(md);
     } else if (m.queued) {
-      box.appendChild(el("div", { class: "ai-msg-text muted ai-queued" }, "Queued: starts when a running desk finishes"));
+      box.appendChild(el("div", { class: "ai-msg-text muted ai-queued" }, "Waiting: starts when one of your other answers is finished"));
     }
+    var did = changeLine(m.changes);
+    if (did) box.appendChild(did);
     if (m.error) box.appendChild(el("div", { class: "ai-error", role: "alert" }, m.error +
       (/too long|longer than|ran out of space/i.test(m.error) ? " Shorten your question and send again." :
         /refused/i.test(m.error) ? " Ask about the data already shown." : "")));
-    if (m.cancelled && !m.final) box.appendChild(el("div", { class: "muted small", role: "status" }, "Cancelled. Retry to ask again."));
+    var ended = m.final ? "" : m.lost ? "The connection was interrupted before the answer was finished." : m.cancelled ? "You stopped this answer." : "";
+    if (ended) box.appendChild(el("div", { class: "muted small ai-ended", role: "status" }, ended + (T.desks.on() && !did ? "" : did ? " What it had put on the desk is kept." : "")));
     if (!m.live) {
       var acts = [];
       if (copyText) {
@@ -1336,8 +1297,8 @@
         copyBtn.addEventListener("click", function () { copyToClipboard(answer && answer.evidence ? answer.evidence.cited() : copyText, copyBtn, "Answer"); });
         acts.push(copyBtn);
       }
-      if ((m.error || m.cancelled) && hooks && hooks.onRetry) {
-        acts.push(el("button", { class: "ai-act-btn ai-retry-btn", type: "button", title: "Send the question again", onclick: function () { hooks.onRetry(m); } }, "Retry"));
+      if ((m.error || m.cancelled || m.lost) && hooks && hooks.onRetry) {
+        acts.push(el("button", { class: "ai-act-btn ai-retry-btn", type: "button", title: "Send the question again", onclick: function () { hooks.onRetry(m); } }, "Ask again"));
       }
       if (acts.length) {
         if (!foot) { foot = el("div", { class: "ai-msg-foot" }); box.appendChild(foot); }
@@ -1347,15 +1308,26 @@
     }
     return box;
   }
+  /** What an answer did to the desk, in the words of the page. */
+  function changeLine(c) {
+    if (!c || !c.id) return null;
+    function n(list, word) { return list && list.length ? list.length + " " + word : ""; }
+    var parts = [n(c.added, "added"), n(c.changed, "changed"), n(c.removed, "removed")].filter(Boolean), away = !T.desks.on() || T.desks.key() !== activeKey();
+    if (!parts.length && !(c.moved || []).length) return null;
+    return el("div", { class: "ai-did" }, [el("span", null, "On the desk: " + (parts.join(", ") || "blocks moved")),
+      away && A.wsId ? el("button", { class: "link-btn", type: "button", onclick: function () { T.desks.open(A.wsId); } }, "Open the desk") : null]);
+  }
   var stickSeq = 0;                                       // bumped on every send: each panel then scrolls to the bottom
-  /** The transcript and the prompt box. Registered in A.panels while mounted. */
+  /** The transcript and the question box. Registered in A.panels while mounted. landing: in the middle of an empty desk. */
   function chatPanel(opts) {
+    var landing = !!opts.landing;
     var log = el("div", { class: "ai-log", "aria-live": "polite" });
     var jump = el("button", { class: "ai-jump hidden", type: "button", title: "Scroll to the latest message", icon: "arrow-down" }, "Latest");
-    var input = el("textarea", { class: "ai-input", rows: "3", placeholder: "Ask about a company, a market or the data on screen…  (Enter to send, Shift+Enter for a new line)" });
-    var sendBtn = el("button", { class: "btn primary", type: "button" }, "Send");
-    var cancelBtn = el("button", { class: "btn", type: "button" }, "Cancel");
-    var lastNode = null, paintedKey = null, seenSeq = stickSeq, withCtx = !(opts && opts.rail);
+    var input = el("textarea", { class: "ai-input", rows: "3", "aria-label": "Your question", placeholder: "Ask about a company, a market or the data on screen" });
+    var sendBtn = el("button", { class: "btn primary", type: "button", title: "Send (Enter). Shift+Enter starts a new line" }, "Send");
+    var cancelBtn = el("button", { class: "btn", type: "button" }, "Stop");
+    var aimBox = el("div", { class: "ai-aim hidden" });
+    var lastNode = null, paintedKey = null, seenSeq = stickSeq;
     function nearBottom() { return log.scrollHeight - log.scrollTop - log.clientHeight < 60; }
     function toBottom() { log.scrollTop = log.scrollHeight; jump.classList.add("hidden"); }
     function settle(stick) { if (stick) toBottom(); else jump.classList.toggle("hidden", nearBottom()); }
@@ -1365,18 +1337,19 @@
       input.style.height = "auto";
       input.style.height = Math.max(56, Math.min(180, input.scrollHeight + 2)) + "px";
     }
-    function keep() { var k = activeKey(); if (k && input.value) A.unsent[k] = input.value; else if (k) delete A.unsent[k]; }
+    function keep() { var k = activeKey(); if (k) keepUnsent(k, input.value); }
+    function fillBox(text) { input.value = text; keep(); grow(); input.focus(); input.setSelectionRange(text.length, text.length); }
     function doSend(force) {
       var original = input.value;
-      send(original, withCtx, null, force === true, function () {
+      send(original, !landing, null, force === true, function () {
         if (input.value === original) { input.value = ""; input.style.height = ""; keep(); }
       }, function () { return input.isConnected && input.value === original; });
     }
-    var shareBtn = el("button", { type: "button", class: "btn ai-review", onclick: function () { doSend(true); } }, "Review sharing");
+    var shareBtn = el("button", { type: "button", class: "btn ai-review", title: "What goes to the AI with your question", onclick: function () { doSend(true); } }, "Review sharing");
     var hooks = {
       onRetry: function (m) {
         var msgs = msgsFor(activeKey()), i = msgs.indexOf(m);
-        for (var j = i - 1; j >= 0; j--) { if (msgs[j].role === "user") { send(msgs[j].text, withCtx); return; } }
+        for (var j = i - 1; j >= 0; j--) { if (msgs[j].role === "user") { send(msgs[j].text, !landing); return; } }
       }
     };
     sendBtn.addEventListener("click", doSend);
@@ -1384,51 +1357,58 @@
     input.addEventListener("input", function () { grow(); keep(); });
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
+      else if (e.key === "Escape" && A.target) { e.preventDefault(); e.stopPropagation(); dropTarget(); }
     });
     var connBanner = el("div", { class: "ai-conn-banner hidden" });
-    var node = el("div", { class: "ai-chat" + (opts && opts.rail ? " rail" : "") }, [connBanner, el("div", { class: "ai-log-wrap" }, [log, jump]),
-      el("div", { class: "ai-compose" }, [opts && opts.aboveInput ? opts.aboveInput : null, input,
-        el("div", { class: "ai-compose-bar" }, [opts && opts.extra ? opts.extra : null, shareBtn, el("span", { class: "spacer" }), cancelBtn, sendBtn])])]);
+    var node = el("div", { class: "ai-chat" + (landing ? " landing" : "") }, [connBanner, el("div", { class: "ai-log-wrap" }, [log, jump]),
+      el("div", { class: "ai-compose" }, [aimBox, opts.aboveInput || null, input,
+        el("div", { class: "ai-compose-bar" }, [shareBtn, el("span", { class: "spacer" }), cancelBtn, sendBtn])])]);
     function paintConn() {
       connBanner.textContent = "";
-      if (A.status && !isConnected()) {
-        connBanner.classList.remove("hidden");
-        connBanner.appendChild(el("span", null, "No AI provider connected. Providers never connect automatically."));
-        connBanner.appendChild(el("button", { class: "btn primary", type: "button", onclick: function () { openSettings("ai"); } }, "Connect provider"));
-      } else {
-        connBanner.classList.add("hidden");
-      }
+      var off = !!A.status && !isConnected();
+      connBanner.classList.toggle("hidden", !off);
+      if (off) connBanner.append(el("span", null, "No AI is connected. Nothing is sent before you allow one."),
+        el("button", { class: "btn primary", type: "button", onclick: function () { openSettings("ai"); } }, "Connect an AI"));
+    }
+    function paintAim() {
+      var aim = targetFor(activeKey());
+      aimBox.textContent = "";
+      aimBox.classList.toggle("hidden", !aim);
+      if (aim) aimBox.append(el("span", { class: "ai-ctx-pill on", title: "The answer changes this block, in its place" }, [el("span", { class: "ai-ctx-lbl" }, "Change: " + aim.title),
+        el("button", { class: "ai-ctx-x", type: "button", title: "Ask about the whole desk instead", icon: "close", onclick: dropTarget })]));
+      if (opts.aboveInput) opts.aboveInput.classList.toggle("hidden", T.desks.on());
+      input.placeholder = aim ? "What should be different?" : T.desks.on() && msgsFor(activeKey()).length ? "Ask on, or say what to change on this desk" : T.desks.on() ? "Ask about a company or a market" : "Ask about a company, a market or the data on screen";
     }
     function paintButtons() {
-      var t = A.turn, busy = !!t;
+      var t = A.turn, busy = !!t || isBusy(activeKey());
       shareBtn.disabled = busy;
       var review = reviews.get(activeKey());
       shareBtn.textContent = review && review.omit ? "Sharing · history off" : "Review sharing";
-      sendBtn.disabled = busy; cancelBtn.disabled = !busy;
-      cancelBtn.classList.toggle("hidden", !busy);
-      sendBtn.textContent = t && !t.started ? "Queued" : "Send";
+      sendBtn.disabled = busy;
+      cancelBtn.classList.toggle("hidden", !t);
+      cancelBtn.disabled = !!(t && t.msg.stopping);
+      cancelBtn.textContent = t && !t.started ? "Take back" : "Stop";
+      sendBtn.textContent = t && !t.started ? "Waiting" : "Send";
     }
     var panel = {
-      node: node, input: input, log: log, jump: jump,
+      node: node, input: input, log: log, jump: jump, landing: landing,
+      refill: function () { var k = activeKey(); if (input.value !== (A.unsent[k] || "")) { input.value = A.unsent[k] || ""; grow(); } },
       paintChat: function () {
-        paintConn();
+        paintConn(); paintAim();
         var key = activeKey(), stick = key !== paintedKey || seenSeq !== stickSeq || nearBottom(), keepTop = log.scrollTop;
         log.textContent = "";
         if (key && key !== paintedKey) {                  // another desk, or a drawer opened again: what was typed there
           if (!paintedKey && input.value) keep();         // typed before there was a desk
-          if (input.value !== (A.unsent[key] || "")) { input.value = A.unsent[key] || ""; grow(); }
+          panel.refill();
         }
         var msgs = msgsFor(key);
-        if (!msgs.length) log.appendChild(el("div", { class: "ai-empty" }, starterPanel(opts && opts.landing
-          ? "Each desk is its own research thread: briefs, charts, tables and live terminal cards land on its canvas. Answers cite the terminal's own data; untraced figures are flagged."
-          : "Answers cite the terminal's own data; figures not traced to tool data are flagged.", withCtx, !!(opts && opts.landing))));
+        if (!msgs.length) log.appendChild(el("div", { class: "ai-empty" }, T.desks.on() && !landing && T.desks.get(key) ? el("div", { class: "muted small" }, "No questions on this desk yet.") : starterPanel(landing, fillBox)));
         lastNode = null;
         msgs.forEach(function (m) { lastNode = messageNode(m, hooks); log.appendChild(lastNode); });
         paintedKey = key; seenSeq = stickSeq;
         if (!stick) log.scrollTop = keepTop;
         settle(stick);
         paintButtons();
-        if (opts && opts.onChat) opts.onChat();
       },
       paintLast: function () {
         var msgs = msgsFor(activeKey()), m = msgs[msgs.length - 1];
@@ -1438,29 +1418,48 @@
         settle(near);
         paintButtons();
       },
-      paint: function () { if (opts && opts.onPaint) opts.onPaint(); panel.paintChat(); },
+      paint: function () { if (opts.onPaint) opts.onPaint(); panel.paintChat(); },
       destroy: function () { var i = A.panels.indexOf(panel); if (i >= 0) A.panels.splice(i, 1); node.remove(); }
     };
     A.panels.push(panel);
     return panel;
   }
-  /** The drawer's desk picker: Open desks (and the one in view, even if settled); switching never waits on a turn. */
-  var STATE_MARK = { running: "● ", queued: "◌ ", unread: "• ", idle: "" };
-  function wsSelect(onPick) {
-    var sel = el("select", { class: "ai-ws-select", title: "Desk" });
+  /** The page of a desk with nothing on it: the question box in its middle until the first question, then what is going on. */
+  function landing(box, key) {
+    if (key !== activeKey()) activate(key);
+    var first = !msgsFor(key).length && !A.turns[key], mode = key + (first ? "|ask" : isBusy(key) ? "|build" : "|none");
+    if (A.landing && A.landing.mode === mode && A.landing.node.parentNode === box) return;
+    var asked = A.landing && A.landing.panel && !first;
+    if (A.landing && A.landing.panel) A.landing.panel.destroy();
+    box.textContent = "";
+    if (asked) setTimeout(function () { if (T.desks.on()) openDrawer(true); }, 0);          // the conversation goes on beside the page
+    var node, panel = null;
+    if (first) {
+      if (A.drawer) closeDrawer(true);
+      panel = chatPanel({ landing: true });
+      node = panel.node;
+      panel.paint();
+      if (!A.status) loadStatus();
+      setTimeout(function () { if (node.isConnected && !document.querySelector(".modal-bg")) panel.input.focus({ preventScroll: true }); }, 0);
+    } else if (isBusy(key)) node = el("div", { class: "desk-building", role: "status" }, [el("i", { class: "ai-stream-dot" }), el("h2", null, "The page fills as the answer is written")]);
+    else node = el("div", { class: "desk-building" }, [el("h2", null, "Nothing on this desk yet"), el("div", null, "Ask for a chart, a table or a live card, or add one yourself."),
+      el("div", { class: "empty-acts" }, [el("button", { class: "btn primary", type: "button", onclick: function () { openDrawer(true); setTimeout(function () { A.drawer.panel.input.focus(); }, 0); } }, "Ask"), el("button", { class: "btn", type: "button", onclick: function () { T.openLibrary(); } }, "Add widget")])]);
+    A.landing = { mode: mode, node: node, panel: panel };
+    box.appendChild(node);
+  }
+  /** Which desk the answers go to, on a page that is no desk itself. */
+  function wsSelect() {
+    var sel = el("select", { class: "ai-ws-select", title: "The desk that answers go to" });
     function paint() {
       sel.textContent = "";
-      var cur = activeKey(), keys = openDesks().filter(function (k) { return !isDraftKey(k) || k === cur; });
       if (!A.wsId) sel.appendChild(el("option", { value: "" }, "New desk"));
-      if (A.wsId && keys.indexOf(A.wsId) < 0) keys.push(A.wsId);
-      keys.forEach(function (k) {
-        if (isDraftKey(k)) return;
-        var w = A.list.filter(function (x) { return x.id === k; })[0];
-        sel.appendChild(el("option", { value: k }, STATE_MARK[deskState(k)] + deskTitle(k) + " (" + ((w && w.items) || 0) + ")"));
+      T.desks.list().slice().sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); }).forEach(function (w) {
+        sel.appendChild(el("option", { value: w.id }, ({ running: "● ", queued: "◌ ", unread: "• " }[deskState(w.id)] || "") + deskTitle(w.id)));
       });
       sel.value = A.wsId || "";
+      sel.classList.toggle("hidden", T.desks.on());
     }
-    sel.addEventListener("change", function () { (onPick || selectWorkspace)(sel.value || A._draftKey || null); });
+    sel.addEventListener("change", function () { activate(sel.value || null); });
     return { node: sel, paint: paint };
   }
 
@@ -1568,19 +1567,19 @@
     function paintPreview() {
       paintConnPillNode(connPill);
       preview.textContent = "";
-      var ws = A.ws, n = ws ? (ws.items || []).length : 0;
+      var ws = A.ws, n = ws ? (ws.items || []).length : 0, on = T.desks.on();
       preview.appendChild(connPill);
-      preview.appendChild(el("span", { class: "ai-preview-count" }, ws ? n + " item" + (n === 1 ? "" : "s") + " · " + cardsOf(ws) + " / " + limits().cards + " live cards" : ""));
-      preview.appendChild(el("button", { class: "btn jump", type: "button", title: "Open this desk in the full Agent Workspace", icon: "expand", onclick: function () { openWorkspace(A.wsId); } }, "Agent Workspace"));
+      title.textContent = on ? "Ask" : "AI";
+      again.classList.toggle("hidden", on);
+      if (!on && A.wsId) preview.appendChild(el("button", { class: "btn jump", type: "button", title: "Open the page this conversation builds", icon: "expand", onclick: function () { T.desks.open(A.wsId); } }, "Open the desk" + (n ? " (" + n + ")" : "")));
     }
+    var title = el("span", { class: "ai-title" }, "AI"), again = el("button", { class: "icon-btn", type: "button", icon: "plus", title: "Start a new conversation", onclick: function () { activate(null); } });
     var grip = el("div", { class: "ai-grip-dock", title: "Drag to resize" });
-    var node = el("aside", { id: "ai-drawer", class: "ai-drawer", role: "complementary", "aria-label": "AI Chat" }, [
+    var node = el("aside", { id: "ai-drawer", class: "ai-drawer", role: "complementary", "aria-label": "AI" }, [
       grip,
       el("div", { class: "ai-head" }, [
-        el("span", { class: "ai-title" }, "AI Chat"), sel.node,
-        el("button", { class: "icon-btn", type: "button", icon: "plus", title: "New desk", onclick: function () { newDesk(); } }),
-        el("button", { class: "icon-btn", type: "button", title: "Settings: API keys & AI connection", icon: "settings", onclick: function () { openSettings("ai"); } }),
-        el("button", { class: "icon-btn ai-close", type: "button", icon: "close", title: "Close", onclick: closeDrawer })
+        title, sel.node, el("span", { class: "spacer" }), again,
+        el("button", { class: "icon-btn ai-close", type: "button", icon: "close", title: "Close", onclick: function () { closeDrawer(); } })
       ]),
       preview, panel.node
     ]);
@@ -1615,7 +1614,10 @@
     host.appendChild(node);
     return { node: node, panel: panel, paintCtx: ctxPicker.paint, paintDesks: sel.paint };
   }
-  function openDrawer() {
+  /** quiet: the page asked for it, not the person: the focus stays where it is. */
+  function openDrawer(quiet) {
+    if (!quiet) lsSet(CLOSED_KEY, "0");
+    if (A.landing && A.landing.panel) { A.landing.panel.destroy(); A.landing.panel = null; A.landing.mode = ""; T.desks.paint(); if (A.landing && A.landing.panel) return void A.landing.panel.input.focus(); }
     if (!A.drawer) A.drawer = buildDrawer();
     A.drawer.node.classList.add("open");
     document.body.classList.add("ai-drawer-open");
@@ -1623,14 +1625,15 @@
     A.drawer.panel.paint();
     syncCardClasses();
     if (T.relayout) T.relayout();
-    Promise.all([loadStatus(), loadList()]).then(function () {
-      if (!A.wsId && !A._draftKey) return autoSelect();
+    Promise.all([loadStatus(), T.desks.list().length ? null : T.desks.load()]).then(function () {
+      if (!activeKey()) return autoSelect();
       if (A.drawer) A.drawer.panel.paint();
     });
-    setTimeout(function () { if (A.drawer) A.drawer.panel.input.focus(); }, 0);
+    if (!quiet) setTimeout(function () { if (A.drawer) A.drawer.panel.input.focus(); }, 0);
   }
-  function closeDrawer() {
+  function closeDrawer(quiet) {
     if (!A.drawer) return;
+    if (!quiet && T.desks.on()) lsSet(CLOSED_KEY, "1");        // on a desk it opens by itself until someone closes it
     setPicking(false);
     A.drawer.panel.destroy();
     A.drawer.node.remove();
@@ -1641,604 +1644,6 @@
     if (T.relayout) T.relayout();
   }
   function toggleDrawer() { if (A.drawer) closeDrawer(); else openDrawer(); }
-
-  // ---------- block renderers (workspace and saved dashboards) ----------
-  function fmtCell(v) {
-    if (typeof v === "number" && isFinite(v)) {
-      var a = Math.abs(v);
-      return v.toLocaleString("en-US", { maximumFractionDigits: a >= 1000 ? 0 : a >= 1 ? 2 : 4 });
-    }
-    if (v == null) return "";
-    if (typeof v === "object") return JSON.stringify(v).slice(0, 200);
-    return String(v);
-  }
-  var CUR_SYM = { USD: "$", EUR: "€", GBP: "£", JPY: "¥", CNY: "¥", INR: "₹", KRW: "₩", CAD: "C$", AUD: "A$", HKD: "HK$", SGD: "S$", NZD: "NZ$", MXN: "MX$", BRL: "R$" };
-  function fixed(v, d) { return v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }); }
-  function compact(a) {
-    if (a >= 1e12) return fixed(a / 1e12, 2) + "T";
-    if (a >= 1e9) return fixed(a / 1e9, 1) + "B";
-    if (a >= 1e6) return fixed(a / 1e6, 1) + "M";
-    if (a >= 1e3) return fixed(a / 1e3, 1) + "K";
-    return fixed(a, 2);
-  }
-  function isDeltaFmt(f) { return f === "delta_pct" || f === "delta_fraction_pct" || f === "delta_bp"; }
-  /**
-   * A value in its declared unit. fmt is the server's declared format; units are never guessed from the size of a
-   * number (bn_usd and mn_usd are already in billions / millions, fraction_pct is a fraction, usd_compact is raw dollars).
-   */
-  function fmtValue(v, fmt, currency) {
-    if (v == null || v === "") return "—";
-    if (fmt === "text") return String(v);
-    if (typeof v === "string" && fmt && v.trim() && isFinite(+v)) v = +v;
-    if (typeof v !== "number") return typeof v === "object" ? JSON.stringify(v).slice(0, 200) : String(v);
-    if (!isFinite(v)) return "—";
-    var a = Math.abs(v), sg = v < 0 ? "-" : "", ds = v > 0 ? "+" : v < 0 ? "-" : "";
-    switch (fmt) {
-      case "usd": return sg + "$" + fixed(a, 2);
-      case "currency": {
-        var code = String(currency || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3), sym = CUR_SYM[code];
-        return sym ? sg + sym + fixed(a, 2) : sg + fixed(a, 2) + (code ? " " + code : "");
-      }
-      case "usd_compact": return sg + "$" + compact(a);
-      case "bn_usd": return sg + "$" + fixed(a, 1) + "B";
-      case "mn_usd": return sg + "$" + fixed(a, 0) + "M";
-      case "percent": return sg + fixed(a, 1) + "%";
-      case "fraction_pct": return sg + fixed(a * 100, 1) + "%";
-      case "bp": return sg + fixed(a, 0) + " bp";
-      case "multiple": return sg + fixed(a, 1) + "x";
-      case "delta_pct": return ds + fixed(a, 1) + "%";
-      case "delta_fraction_pct": return ds + fixed(a * 100, 1) + "%";
-      case "delta_bp": return ds + fixed(a, 0) + " bp";
-      case "int": return sg + fixed(Math.round(a), 0);
-      default: return fmtCell(v);
-    }
-  }
-  /** A delta with an explicit sign: its declared delta format, else the value's format, else a plain signed number. */
-  function fmtDelta(d, fmt, currency) {
-    if (typeof d !== "number" || !isFinite(d)) return "";
-    if (isDeltaFmt(fmt)) return fmtValue(d, fmt, currency);
-    return (d > 0 ? "+" : d < 0 ? "-" : "") + fmtValue(Math.abs(d), fmt || "number", currency);
-  }
-  function signClass(v) { return typeof v === "number" && v > 0 ? "pos" : typeof v === "number" && v < 0 ? "neg" : "flat"; }
-  function plain(s) { return String(s == null ? "" : s).replace(/[<>]/g, "").slice(0, 200); }     // Plotly reads tags in labels
-  function dataFoot(it) {
-    var foot = el("div", { class: "ai-foot" });
-    var src = sourcePills(it.sources);
-    foot.appendChild(el("span", { class: "k" }, "Source: "));
-    if (src) foot.appendChild(src); else foot.appendChild(el("span", { class: "muted" }, it.source_tool ? String(it.source_tool) : "tool data"));
-    if (it.as_of) foot.appendChild(el("span", null, " · as of " + String(it.as_of).slice(0, 25)));
-    if (it.currency) foot.appendChild(el("span", null, " · " + String(it.currency).slice(0, 12)));
-    if (it.binding || it.recipe) foot.appendChild(el("span", { class: "muted" },
-      it.refetched ? " · Refetched" : it.refreshFailed ? " · Refresh unavailable · Saved snapshot" : " · Saved snapshot"));
-    if (it.downsampled && typeof it.points === "number") {
-      var shownN = Array.isArray(it.rows) ? it.rows.length : 0;
-      foot.appendChild(el("span", { class: "muted", title: "Plotted a sample of the stored dataset for chart speed; calculations use every point." },
-        " · " + shownN.toLocaleString("en-US") + " of " + it.points.toLocaleString("en-US") + " points"));
-    }
-    return foot;
-  }
-  function blockHead(label, it, extra, onRemove) {
-    return el("div", { class: "ai-block-head" }, [el("span", { class: "ai-block-title", title: label }, label)].concat(extra || [])
-      .concat([el("span", { class: "spacer" }), onRemove ? el("button", { class: "icon-btn", type: "button", icon: "close", title: "Remove from the workspace", onclick: function () { onRemove(it); } }) : null]));
-  }
-  function renderBrief(it, onRemove) {
-    var node = el("div", { class: "ai-block ai-brief" });
-    var md = renderMarkdownSafe(it.markdown, it.verification, it.allowed_urls);
-    node.appendChild(blockHead("Analyst Brief", it, [md.evidence ? null : verifyPill(it.verification)], onRemove));
-    node.appendChild(el("div", { class: "ai-block-body" }, [md, md.evidence && md.evidence.summary]));
-    return { node: node, destroy: noop };
-  }
-  /** A strip of 1-6 KPI tiles: label, value in its declared format, optional signed delta and caption. */
-  function renderKpiStrip(it, onRemove) {
-    var node = el("div", { class: "ai-block ai-kpi" });
-    node.appendChild(blockHead(String(it.title || "Key figures"), it, null, onRemove));
-    var tiles = (Array.isArray(it.tiles) ? it.tiles : []).filter(function (t) { return t && typeof t === "object"; }).slice(0, 6);
-    var strip = el("div", { class: "ai-kpi-strip n" + Math.max(1, tiles.length) });
-    tiles.forEach(function (t) {
-      var na = t.value == null || t.value === "";
-      var tip = [t.note, t.as_of ? "as of " + String(t.as_of).slice(0, 25) : ""].filter(Boolean).join(" · ");
-      var main = el("div", { class: "ai-kpi-main" }, el("span", { class: "ai-kpi-value" + (na ? " na" : "") }, na ? "—" : fmtValue(t.value, t.format, t.currency || it.currency)));
-      if (typeof t.delta === "number" && isFinite(t.delta)) {
-        main.appendChild(el("span", { class: "ai-kpi-delta " + signClass(t.delta) }, fmtDelta(t.delta, t.delta_format || null, t.delta_currency || t.currency || it.currency)));
-      }
-      var tile = el("div", { class: "ai-kpi-tile", title: tip || null }, [el("div", { class: "ai-kpi-label", title: String(t.label || "") }, String(t.label || "")), main]);
-      if (t.sub) tile.appendChild(el("div", { class: "ai-kpi-sub" }, String(t.sub)));
-      else if (na && t.note) tile.appendChild(el("div", { class: "ai-kpi-sub muted" }, String(t.note)));
-      strip.appendChild(tile);
-    });
-    if (!tiles.length) strip.appendChild(el("div", { class: "muted small" }, "No figures."));
-    node.appendChild(el("div", { class: "ai-block-body ai-kpi-body" }, strip));
-    node.appendChild(dataFoot(it));
-    return { node: node, destroy: noop };
-  }
-  var PIN_LABEL = /^peer (median|mean|average|high|low)$/i;
-  function isPinnedRow(r, cols) {
-    return !!(r && (r._pin || cols.some(function (c) { return typeof r[c] === "string" && PIN_LABEL.test(r[c].trim()); })));
-  }
-  /** Rows by one column: numbers, then text, missing values last either way; ties keep their order. */
-  function sortRows(rows, by, desc) {
-    function rank(v) { return typeof v === "number" && isFinite(v) ? 0 : v == null || v === "" ? 2 : 1; }
-    return rows.map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) {
-      var va = a.r[by], vb = b.r[by], ra = rank(va), rb = rank(vb);
-      if (ra !== rb) return ra - rb;
-      var d = ra === 0 ? va - vb : ra === 1 ? String(va).localeCompare(String(vb), undefined, { numeric: true }) : 0;
-      return (desc ? -d : d) || a.i - b.i;
-    }).map(function (x) { return x.r; });
-  }
-  function renderTable(it, onRemove) {
-    var node = el("div", { class: "ai-block ai-table" });
-    node.appendChild(blockHead(String(it.title || "Table"), it, null, onRemove));
-    var rows = (Array.isArray(it.rows) ? it.rows : []).filter(function (r) { return r && typeof r === "object"; }).slice(0, 500);
-    var cols = (Array.isArray(it.columns) && it.columns.length ? it.columns.map(String) : Object.keys(rows[0] || {}))
-      .filter(function (c) { return c.charAt(0) !== "_"; });
-    var labels = it.column_labels && typeof it.column_labels === "object" ? it.column_labels : {};
-    var formats = it.column_formats && typeof it.column_formats === "object" ? it.column_formats : {};
-    var numCol = {};
-    cols.forEach(function (c) { numCol[c] = rows.some(function (r) { return typeof r[c] === "number"; }); });
-    var sort = { by: cols.indexOf(it.sort_by) >= 0 ? it.sort_by : null, dir: it.sort_dir === "desc" ? "desc" : "asc" };
-    function label(c) { return labels[c] ? String(labels[c]) : T.prettyField ? T.prettyField(c) : c; }
-    var table = document.createElement("table"), thead = document.createElement("thead"), htr = document.createElement("tr"), tb = document.createElement("tbody");
-    var ths = cols.map(function (c) {
-      var th = el("th", { class: "sortable" + (numCol[c] ? " num" : ""), title: label(c) + " (" + c + "): click to sort", "aria-sort": "none" },
-        [el("span", { class: "ai-th-label" }, label(c)), el("span", { class: "ai-sort-mark" })]);
-      th.addEventListener("click", function () {
-        if (sort.by === c) sort.dir = sort.dir === "asc" ? "desc" : "asc";
-        else { sort.by = c; sort.dir = numCol[c] ? "desc" : "asc"; }
-        paintBody();
-      });
-      htr.appendChild(th);
-      return th;
-    });
-    thead.appendChild(htr); table.appendChild(thead); table.appendChild(tb);
-    function paintBody() {
-      tb.textContent = "";
-      var body = rows.filter(function (r) { return !isPinnedRow(r, cols); }), pins = rows.filter(function (r) { return isPinnedRow(r, cols); });
-      if (sort.by) body = sortRows(body, sort.by, sort.dir === "desc");
-      body.concat(pins).forEach(function (r) {
-        var tr = el("tr", { class: isPinnedRow(r, cols) ? "pin" : null });
-        cols.forEach(function (c) {
-          var v = r[c], f = formats[c] || null, td = document.createElement("td"), cls = [];
-          td.textContent = v == null || v === "" ? "" : f ? fmtValue(v, f, it.currency) : fmtCell(v);
-          if (typeof v === "number") {
-            cls.push("num");
-            if (isDeltaFmt(f)) { if (v !== 0) cls.push(signClass(v)); }
-            else if (v < 0) cls.push("neg");
-          }
-          if (cls.length) td.className = cls.join(" ");
-          tr.appendChild(td);
-        });
-        tb.appendChild(tr);
-      });
-      ths.forEach(function (th, i) {
-        var on = cols[i] === sort.by;
-        th.classList.toggle("sorted", on);
-        th.lastChild.textContent = on ? (sort.dir === "desc" ? " ▼" : " ▲") : "";
-        th.setAttribute("aria-sort", on ? (sort.dir === "desc" ? "descending" : "ascending") : "none");
-      });
-    }
-    paintBody();
-    node.appendChild(el("div", { class: "ai-block-body scroll" }, table));
-    node.appendChild(dataFoot(it));
-    return { node: node, destroy: noop };
-  }
-  var CHART_TYPES = ["line", "bar", "stacked_bar", "combo", "scatter"];
-  /** Plotly tick settings for a declared format (never inferred). */
-  function axisFmt(fmt, currency) {
-    switch (fmt) {
-      case "usd": return { tickprefix: "$", tickformat: ",.2~f" };
-      case "currency": { var code = String(currency || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3); return CUR_SYM[code] ? { tickprefix: CUR_SYM[code], tickformat: ",.2~f" } : { ticksuffix: code ? " " + code : "", tickformat: ",.2~f" }; }
-      case "usd_compact": return { tickprefix: "$", exponentformat: "B" };
-      case "bn_usd": return { tickprefix: "$", ticksuffix: "B", tickformat: ",~f" };
-      case "mn_usd": return { tickprefix: "$", ticksuffix: "M", tickformat: ",~f" };
-      case "percent": case "delta_pct": return { ticksuffix: "%" };
-      case "fraction_pct": case "delta_fraction_pct": return { tickformat: ".1~%" };
-      case "bp": case "delta_bp": return { ticksuffix: " bp" };
-      case "multiple": return { ticksuffix: "x" };
-      case "int": return { tickformat: ",d" };
-      default: return {};
-    }
-  }
-  function axisTitle(s) { return s ? { text: plain(s), font: { size: 11 } } : undefined; }
-  /** The Plotly traces and layout of a chart block. css: computed style for theme colors (optional). */
-  function chartSpec(it, css) {
-    var rows = (Array.isArray(it.rows) ? it.rows : []).filter(function (r) { return r && typeof r === "object"; });
-    var xf = String(it.x_field || ""), type = CHART_TYPES.indexOf(it.chart_type) >= 0 ? it.chart_type : "line", scatter = type === "scatter";
-    var ys = Array.isArray(it.y_fields) ? it.y_fields.map(String) : [], y2s = Array.isArray(it.y2_fields) ? it.y2_fields.map(String) : [];
-    var extra = (Array.isArray(it.extra_series) ? it.extra_series : []).filter(function (s) { return s && Array.isArray(s.points); });
-    var refs = (Array.isArray(it.ref_lines) ? it.ref_lines : []).filter(function (r) { return r && typeof r.value === "number" && isFinite(r.value); });
-    var palette = T.PALETTE || ["#3987e5", "#d95926", "#199e70", "#c98500"], ci = 0;
-    function v(n, d) { return css ? (css.getPropertyValue(n) || "").trim() || d : d; }
-    function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
-    function xval(x) { return typeof x === "number" ? x : plain(x); }
-    function col(f) { return rows.map(function (r) { return num(r[f]); }); }
-    function name(f) { return plain(T.prettyField ? T.prettyField(f) : f); }
-    var x = rows.map(function (r) { return xval(r[xf]); });
-    function trace(kind, nm, xs, yv, axis) {
-      var c = palette[ci++ % palette.length], t = { name: plain(nm), x: xs, y: yv, hoverinfo: "x+y+name" };
-      if (kind === "bar") { t.type = "bar"; t.marker = { color: c }; }
-      else if (kind === "markers") { t.type = "scatter"; t.mode = "markers"; t.marker = { color: c, size: 9, opacity: 0.85 }; }
-      else { t.type = "scatter"; t.mode = "lines"; t.line = { color: c, width: 1.6 }; t.marker = { color: c }; }
-      if (axis === "y2") t.yaxis = "y2";
-      return t;
-    }
-    var data = [];
-    if (scatter) {
-      var lf = it.label_field ? String(it.label_field) : "", sf = it.size_field ? String(it.size_field) : "";
-      var sizes = null;
-      if (sf) {
-        var sv = col(sf), mx = 0;
-        sv.forEach(function (s) { if (s != null) mx = Math.max(mx, Math.abs(s)); });
-        sizes = sv.map(function (s) { return s == null || !mx ? 6 : Math.round(6 + 28 * Math.sqrt(Math.abs(s) / mx)); });
-      }
-      ys.concat(y2s).forEach(function (f, i) {
-        var t = trace("markers", name(f), x, col(f), i >= ys.length ? "y2" : "y1");
-        if (lf) {
-          t.mode = "markers+text"; t.text = rows.map(function (r) { return plain(r[lf]); });
-          t.textposition = "top center"; t.textfont = { size: 10, color: v("--text-2", "#c3c2b7") }; t.hoverinfo = "text+x+y+name";
-        }
-        if (sizes) { t.marker.size = sizes; t.marker.sizemode = "diameter"; }
-        data.push(t);
-      });
-    } else {
-      var y1kind = type === "line" ? "line" : "bar";
-      ys.forEach(function (f) { data.push(trace(y1kind, name(f), x, col(f), "y1")); });
-      y2s.forEach(function (f) { data.push(trace("line", name(f), x, col(f), "y2")); });
-    }
-    extra.forEach(function (s) {
-      var pts = s.points.filter(function (p) { return Array.isArray(p) && p.length >= 2; });
-      var kind = s.series_type === "bar" ? "bar" : scatter ? "markers" : "line";
-      data.push(trace(kind, s.label || s.y_field || "Series", pts.map(function (p) { return xval(p[0]); }), pts.map(function (p) { return num(p[1]); }), s.axis === "y2" ? "y2" : "y1"));
-    });
-    var hasY2 = data.some(function (t) { return t.yaxis === "y2"; }) || refs.some(function (r) { return r.axis === "y2"; });
-    var shapes = [], annotations = [];
-    refs.forEach(function (r) {
-      var yref = r.axis === "y2" ? "y2" : "y", f = yref === "y2" ? it.y2_format : it.y_format;
-      shapes.push({ type: "line", xref: "paper", x0: 0, x1: 1, yref: yref, y0: r.value, y1: r.value, layer: "above",
-        line: { color: v("--warn", "#c98500"), width: 1, dash: "dash" } });
-      annotations.push({ xref: "paper", x: 1, xanchor: "right", yref: yref, y: r.value, yanchor: "bottom", showarrow: false,
-        text: plain((r.label ? String(r.label) + " · " : "") + fmtValue(r.value, f || "number", it.currency)), font: { size: 10, color: v("--text-2", "#c3c2b7") },
-        bgcolor: "rgba(0,0,0,0)" });
-    });
-    var axisLine = v("--axis", "#383835"), grid = v("--hair", "#2c2c2a");
-    var layout = {
-      paper_bgcolor: v("--surface-1", "#1a1a19"), plot_bgcolor: v("--surface-1", "#1a1a19"),
-      font: { family: v("--font", "system-ui"), size: 11, color: v("--text-2", "#c3c2b7") },
-      margin: { l: 52, r: hasY2 ? 56 : 12, t: data.length > 1 ? 24 : 8, b: 32 }, showlegend: data.length > 1,
-      legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom", bgcolor: "rgba(0,0,0,0)" },
-      hovermode: scatter ? "closest" : "x unified", hoverlabel: { bgcolor: v("--surface-2", "#222220"), font: { color: v("--text", "#f0efec") } },
-      xaxis: Object.assign({ showgrid: scatter, gridcolor: grid, linecolor: axisLine, tickcolor: axisLine, automargin: true, title: axisTitle(it.x_label) }, axisFmt(it.x_format, it.currency)),
-      yaxis: Object.assign({ gridcolor: grid, zerolinecolor: axisLine, automargin: true, title: axisTitle(it.y_label) }, axisFmt(it.y_format, it.currency)),
-      barmode: type === "stacked_bar" ? "stack" : "group",
-      shapes: shapes, annotations: annotations
-    };
-    if (hasY2) {
-      layout.yaxis2 = Object.assign({ overlaying: "y", side: "right", showgrid: false, zeroline: false, linecolor: axisLine, automargin: true,
-        title: axisTitle(it.y2_label) }, axisFmt(it.y2_format, it.currency));
-    }
-    return { data: data, layout: layout };
-  }
-  function renderChart(it, onRemove) {
-    var node = el("div", { class: "ai-block ai-chart" });
-    node.appendChild(blockHead(String(it.title || "Chart"), it, null, onRemove));
-    var plot = el("div", { class: "ai-plot" });
-    node.appendChild(el("div", { class: "ai-block-body" }, plot));
-    node.appendChild(dataFoot(it));
-    var drawn = false;
-    function draw() {
-      if (drawn || !node.isConnected) return;
-      var spec = chartSpec(it, null), any = spec.data.some(function (t) { return t.y.some(function (y) { return y != null; }); });
-      if (!window.Plotly || !any) { plot.textContent = any ? "Chart library not available." : "No data rows."; drawn = true; return; }
-      drawn = true;
-      spec = chartSpec(it, getComputedStyle(document.documentElement));
-      T.followBox(plot);
-      try { window.Plotly.newPlot(plot, spec.data, spec.layout, { displaylogo: false, displayModeBar: false }); }
-      catch (e) { plot.textContent = "The chart could not be drawn."; }
-    }
-    return { node: node, draw: draw, destroy: function () { if (drawn && window.Plotly && plot.data) { try { window.Plotly.purge(plot); } catch (e) { /* gone */ } } } };
-  }
-  /** A live terminal card inside the workspace: the real widget with a context that never edits the layout. */
-  function isolatedCtx(it, def, backend, scroller, onRemove) {
-    var view = {}, cols = null, wItem = { uid: "ai-" + it.id, backend: it.backend, widgetId: it.widgetId, params: Object.assign({}, it.params || {}), title: it.title || undefined, groups: [] };
-    var ctx = {
-      item: wItem, def: def, backend: backend, scroller: scroller,
-      groupOf: function () { return null; }, groupsOf: function () { return []; },
-      setGroup: noop, broadcast: noop, siblings: function () { return []; }, swapChoice: noop, pickSource: noop,
-      backendDown: function (bid) { if (T.backendDown) T.backendDown(bid); },
-      setPref: function (item, k, v) { item[k] = v; if (ctx.card && ctx.card.rerender) ctx.card.rerender(); },
-      alternatives: function () { return []; },
-      overrides: function () { return Object.assign({}, view); },
-      setView: function (item, param, value, also) {             // this card only, in memory
-        if (value == null) delete view[param]; else view[param] = value;
-        Object.keys(also || {}).forEach(function (k) { if (also[k] == null) delete view[k]; else view[k] = also[k]; });
-        var c = ctx.card; if (!c) return;
-        if (param.charAt(0) === "_" && c.rerender) c.rerender(); else { c.redrawParams(); c.refresh(false); }
-      },
-      colsel: function () { return cols; }, setCols: function (item, f) { cols = f && f.length ? f : null; },
-      member: function () { return null; }, hasFreeOnTab: function () { return false; }, conceptTitle: function () { return null; },
-      onChange: noop, onRemove: function () { onRemove(it); }, relayout: noop
-    };
-    return ctx;
-  }
-  function renderCard(it, onRemove, scroller) {
-    var b = T.S && T.S.byId ? T.S.byId[it.backend] : null, def = b && T.resolveDef ? T.resolveDef(it.backend, it.widgetId) : null;
-    var wrap = el("div", { class: "ai-block ai-card" }), card;
-    if (!def || !b) card = T.missingWidget({ title: it.title, widgetId: it.widgetId, backend: it.backend }, function () { onRemove(it); }, b);
-    else {
-      var ctx = isolatedCtx(it, def, b, scroller, onRemove);
-      card = T.widget(ctx);
-      ctx.card = card;
-    }
-    wrap.appendChild(card.node);
-    return { node: wrap, card: card, check: function () { if (card.check) card.check(); }, destroy: function () { try { card.destroy(); } catch (e) { /* gone */ } } };
-  }
-  function renderItem(it, onRemove, scroller) {
-    if (!it || typeof it !== "object") return null;
-    if (it.kind === "brief") return renderBrief(it, onRemove);
-    if (it.kind === "table") return renderTable(it, onRemove);
-    if (it.kind === "chart") return renderChart(it, onRemove);
-    if (it.kind === "kpi") return renderKpiStrip(it, onRemove);
-    if (it.kind === "card") return renderCard(it, onRemove, scroller);
-    return null;
-  }
-  function place(node, it, i) {
-    var w = Math.max(4, Math.min(40, +it.w || 20)), x = Math.max(0, Math.min(40 - w, +it.x || 0)), h = Math.max(4, +it.h || 10);
-    node.style.gridColumn = (x + 1) + " / span " + w;
-    if (it.y != null && isFinite(+it.y)) node.style.gridRow = (+it.y + 1) + " / span " + h;
-    else node.style.gridRow = "auto / span " + h;
-    node.dataset.item = String(it.id || i);
-  }
-  /** Brief, KPI, chart and table blocks of a dashboard saved from a workspace. Returns {destroy}. */
-  function renderSavedBlocks(container, blocks, wsId) {
-    if (!container) return { destroy: noop };
-    if (container._aiView) container._aiView.destroy();
-    container.textContent = "";
-    var parts = [];
-    var head = el("div", { class: "ai-saved-head" }, [el("span", { class: "muted small" }, "From an Agent Workspace · data as captured when saved")]);
-    if (wsId) head.appendChild(el("button", { class: "btn jump", type: "button", onclick: function () { openWorkspace(wsId); } }, "Open source desk"));
-    container.appendChild(head);
-    var grid = el("div", { class: "ai-grid saved" });
-    container.appendChild(grid);
-    (Array.isArray(blocks) ? blocks : []).forEach(function (it, i) {
-      if (!it || it.kind === "card") return;                  // live cards are the tab's own items
-      var r = renderItem(it, null, container);
-      if (!r) return;
-      place(r.node, it, i);
-      grid.appendChild(r.node);
-      parts.push(r);
-    });
-    parts.forEach(function (p) { if (p.draw) p.draw(); });
-    var view = { destroy: function () { parts.forEach(function (p) { p.destroy(); }); parts = []; if (container._aiView === view) container._aiView = null; } };
-    container._aiView = view;
-    return view;
-  }
-
-  // ---------- full workspace: desk sidebar, single-row bar, adaptive main pane ----------
-  function isNarrow() { try { return !!(window.matchMedia && window.matchMedia("(max-width: 1100px)").matches); } catch (e) { return false; } }
-  function buildWorkspace() {
-    var mounted = [], railUser = null, mode = "";
-    var sbOpen = isNarrow() ? false : lsGet(SIDEBAR_KEY) !== "0";
-    var settledOpen = lsGet(SETTLED_OPEN_KEY) === "1";
-
-    // left sidebar: research desks
-    var sbList = el("div", { class: "ai-sb-list" });
-    var sbConn = el("button", { class: "ai-conn-pill", type: "button", title: "AI connection settings", onclick: function () { openSettings("ai"); } });
-    var sidebar = el("aside", { class: "ai-sb", "aria-label": "Research desks" }, [
-      el("div", { class: "ai-sb-head" }, [
-        el("span", { class: "ai-sb-title" }, "Desks"), el("span", { class: "spacer" }),
-        el("button", { class: "btn ai-sb-new", type: "button", title: "New desk (Ctrl+Alt+N)", icon: "plus", onclick: function () { newDesk(); closeOverlay(); } }, "New")
-      ]),
-      sbList,
-      el("div", { class: "ai-sb-foot" }, [sbConn, el("span", { class: "spacer" }),
-        el("button", { class: "icon-btn", type: "button", title: "Settings: API keys & AI connection", icon: "settings", onclick: function () { openSettings("ai"); } })])
-    ]);
-    var scrim = el("div", { class: "ai-sb-scrim", onclick: function () { setSidebar(false); } });
-    var sbToggle = el("button", { class: "icon-btn ai-sb-toggle", type: "button", icon: "panel", onclick: function () { setSidebar(!sbOpen, true); } });
-
-    // top bar: one row, never wraps
-    var title = el("input", { class: "ai-ws-title", type: "text", maxlength: "120", placeholder: "New desk", spellcheck: "false", "aria-label": "Desk title", "data-own-esc": "" });
-    function saveTitle() {
-      var id = A.wsId, v = title.value.trim();
-      if (!id || !v || v === deskTitle(id)) { if (!v) title.value = id ? deskTitle(id) : ""; return; }
-      wsAction("update", { title: v });
-    }
-    title.addEventListener("change", saveTitle);
-    title.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); title.blur(); }
-      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); title.value = A.wsId ? deskTitle(A.wsId) : ""; title.blur(); }
-    });
-    var count = el("span", { class: "ai-count" });
-    var undo = el("button", { class: "btn", type: "button", icon: "undo", "aria-label": "Undo", title: "Undo the last workspace change", onclick: function () { wsAction("undo"); } });
-    var redo = el("button", { class: "btn", type: "button", icon: "redo", title: "Redo", onclick: function () { wsAction("redo"); } });
-    var settle = el("button", { class: "btn ai-settle-btn", type: "button", onclick: function () {
-      var id = A.wsId;
-      if (id) setSettled(id, !isSettled(id));
-    } }, "Settle");
-    var save = el("button", { class: "btn primary", type: "button", title: "Save the live cards, brief, charts and tables as a dashboard of your own", onclick: function () {
-      if (!A.wsId) return;
-      save.disabled = true;
-      postJSON("/api/ai/workspaces/" + encodeURIComponent(A.wsId) + "/to_dashboard", {}).then(function (res) {
-        save.disabled = false;
-        if (!res || !res.id || !res.dashboard || String(res.id).indexOf("user:") !== 0) throw new Error("The workspace could not be exported.");
-        closeWorkspace();
-        if (T.saveExportedDashboard) T.saveExportedDashboard(res.id, res.dashboard);
-        if (T.writer) T.writer.flush();
-      }).catch(function (e) { save.disabled = false; T.toast("Save failed: " + errText(e)); });
-    } }, "Save as Dashboard");
-    var railBtn = el("button", { class: "btn ai-rail-btn", type: "button", icon: "dock", title: "Show or hide the chat" }, "Chat");
-
-    // main pane: canvas + chat; empty landing, chat-only reading column or split canvas
-    var grid = el("div", { class: "ai-grid" });
-    var canvas = el("div", { class: "ai-ws-canvas" }, grid);
-    var panel = chatPanel({ rail: true, landing: true, onPaint: paintCanvas, onChat: paintMode });
-    var main = el("div", { class: "ai-ws-main" }, [canvas, panel.node]);
-    railBtn.addEventListener("click", function () { railUser = !railOpen(); paintMode(); });
-    var node = el("div", { id: "ai-ws", class: "ai-ws", role: "dialog", "aria-label": "Agent Workspace" }, [
-      el("div", { class: "ai-ws-bar" }, [
-        sbToggle,
-        el("div", { class: "ws-switch", role: "tablist", "aria-label": "Workspace mode" }, [
-          el("button", { class: "ws-tab", type: "button", role: "tab", "aria-selected": "false", title: "Back to Human Workspace (Esc)", onclick: closeWorkspace }, "Human Workspace"),
-          el("button", { class: "ws-tab on", type: "button", role: "tab", "aria-selected": "true" }, "Agent Workspace")
-        ]),
-        title, count, el("span", { class: "spacer" }), undo, redo, settle, save, railBtn
-      ]),
-      el("div", { class: "ai-ws-body" }, [sidebar, scrim, main])
-    ]);
-
-    function setSidebar(on, persist) {
-      sbOpen = !!on;
-      node.classList.toggle("sb-closed", !sbOpen);
-      node.classList.toggle("sb-overlay", sbOpen && isNarrow());
-      sbToggle.title = sbOpen ? "Hide desks" : "Show desks";
-      sbToggle.setAttribute("aria-label", sbToggle.title);
-      sbToggle.setAttribute("aria-expanded", sbOpen ? "true" : "false");
-      if (persist && !isNarrow()) lsSet(SIDEBAR_KEY, sbOpen ? "1" : "0");
-    }
-    function closeOverlay() { if (sbOpen && isNarrow()) setSidebar(false); }
-    function deskRow(key, settledSec) {
-      var st = deskState(key), busy = st === "running" || st === "queued", t = deskTitle(key), draft = isDraftKey(key);
-      var w = A.list.filter(function (x) { return x.id === key; })[0], ws = A.wsCache[key] || (A.ws && A.ws.id === key ? A.ws : null);
-      var n = ws ? (ws.items || []).length : (w ? +w.items || 0 : 0), c = ws ? cardsOf(ws) : 0;
-      var meta = [n ? n + " block" + (n === 1 ? "" : "s") : "Chat"];
-      if (c) meta.push(c + " card" + (c === 1 ? "" : "s"));
-      var rel = ago(ws ? ws.updated : w && w.updated);
-      if (rel) meta.push(rel);
-      if (st === "queued") meta.unshift("Queued");
-      else if (st === "running") meta.unshift("Running");
-      var acts = el("span", { class: "ai-desk-acts" });
-      if (!draft) {
-        acts.appendChild(settledSec
-          ? el("button", { class: "ai-desk-act", type: "button", title: "Reopen", "aria-label": "Reopen " + t, icon: "undo", onclick: function (e) { e.stopPropagation(); setSettled(key, false); } })
-          : el("button", { class: "ai-desk-act", type: "button", title: busy ? "Settle (wait for the turn to finish)" : "Settle", "aria-label": "Settle " + t, disabled: busy,
-            icon: "check", onclick: function (e) { e.stopPropagation(); setSettled(key, true); } }));
-      }
-      acts.appendChild(el("button", { class: "ai-desk-act danger", type: "button", title: busy ? "Delete (wait for the turn to finish)" : "Delete", "aria-label": "Delete " + t, disabled: busy,
-        icon: "trash", onclick: function (e) { e.stopPropagation(); deleteDesk(key); } }));
-      var row = el("div", { class: "ai-desk " + st + (key === activeKey() ? " on" : ""), role: "button", tabindex: "0", title: t, "data-key": key }, [
-        el("i", { class: "ai-desk-dot", title: st === "running" ? "Running" : st === "queued" ? "Queued" : st === "unread" ? "Finished in the background" : "Idle" }),
-        el("span", { class: "ai-desk-body" }, [el("span", { class: "ai-desk-title" }, t), el("span", { class: "ai-desk-meta" }, meta.join(" · "))]),
-        acts
-      ]);
-      function pick() { activate(key); closeOverlay(); }
-      row.addEventListener("click", pick);
-      row.addEventListener("keydown", function (e) { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); pick(); } });
-      return row;
-    }
-    function paintDesks() {
-      paintConnPillNode(sbConn);
-      sbList.textContent = "";
-      var open = openDesks(), settled = settledDesks();
-      var openSec = el("div", { class: "ai-sb-sec open" }, el("div", { class: "ai-sb-sec-head" }, [el("span", null, "Open"), el("span", { class: "ai-sb-n" }, String(open.length))]));
-      if (!open.length) openSec.appendChild(el("div", { class: "ai-sb-none muted small" }, "No open desks. Start one with New."));
-      open.forEach(function (k) { openSec.appendChild(deskRow(k, false)); });
-      sbList.appendChild(openSec);
-      if (settled.length) {
-        var head = el("button", { class: "ai-sb-sec-head toggle", type: "button", "aria-expanded": settledOpen ? "true" : "false", icon: settledOpen ? "down" : "right", onclick: function () {
-          settledOpen = !settledOpen; lsSet(SETTLED_OPEN_KEY, settledOpen ? "1" : "0"); paintDesks();
-        } }, [el("span", null, "Settled"), el("span", { class: "ai-sb-n" }, String(settled.length))]);
-        var sec = el("div", { class: "ai-sb-sec settled" }, head);
-        if (settledOpen) settled.forEach(function (k) { sec.appendChild(deskRow(k, true)); });
-        sbList.appendChild(sec);
-      }
-      paintBar();
-    }
-    function railOpen() { return railUser != null ? railUser : !isNarrow(); }
-    function paintMode() {
-      var ws = A.ws && A.ws.id === A.wsId ? A.ws : null, items = ws ? ws.items || [] : [];
-      var msgs = msgsFor(activeKey());
-      mode = items.length ? "split" : msgs.length ? "chat" : "empty";
-      main.className = "ai-ws-main mode-" + mode;
-      canvas.classList.toggle("hidden", mode !== "split");
-      var showRail = mode !== "split" || railOpen();
-      panel.node.classList.toggle("hidden", !showRail);
-      railBtn.classList.toggle("hidden", mode !== "split");
-      railBtn.classList.toggle("on", mode === "split" && railOpen());
-    }
-    function paintBar() {
-      var key = activeKey(), ws = A.ws && A.ws.id === A.wsId ? A.ws : null, items = ws ? ws.items || [] : [];
-      if (document.activeElement !== title) title.value = A.wsId ? deskTitle(A.wsId) : "";
-      title.disabled = !A.wsId;
-      title.title = A.wsId ? deskTitle(A.wsId) + " (click to rename)" : "A new desk is created with its first prompt";
-      count.textContent = items.length + " / " + limits().items + " items · " + cardsOf(ws) + " / " + limits().cards + " live cards";
-      undo.disabled = !(ws && ws.can_undo); redo.disabled = !(ws && ws.can_redo);
-      save.disabled = !ws;
-      var settledNow = isSettled(A.wsId);
-      settle.textContent = settledNow ? "Reopen" : "Settle";
-      settle.title = settledNow ? "Move this desk back to Open" : "Settle this desk: move it to the Settled list (Ctrl+Alt+S)";
-      settle.disabled = !A.wsId || (!settledNow && isBusy(key));
-    }
-    function unmount() { mounted.forEach(function (m) { m.destroy(); }); mounted = []; grid.textContent = ""; }
-    var lastSig = null;
-    function paintCanvas() {
-      paintBar();
-      paintMode();
-      var ws = A.ws && A.ws.id === A.wsId ? A.ws : null, items = ws ? ws.items || [] : [];
-      var sig = ws ? ws.id + "|" + (ws.v || "") + "|" + JSON.stringify(items) : "";
-      if (sig === lastSig) return;
-      lastSig = sig;
-      unmount();
-      items.forEach(function (it, i) {
-        var r = renderItem(it, function (x) { removeItem(x.id); }, canvas);
-        if (!r) return;
-        place(r.node, it, i);
-        grid.appendChild(r.node);
-        mounted.push(r);
-      });
-      mounted.forEach(function (m) { if (m.draw) m.draw(); if (m.check) m.check(); });
-    }
-    var lazy = T.debounce(function () { mounted.forEach(function (m) { if (m.check) m.check(); }); }, 80);
-    canvas.addEventListener("scroll", lazy, { passive: true });
-    function cycle(dir) {
-      var keys = openDesks(), cur = activeKey(), i = keys.indexOf(cur);
-      if (!keys.length) return;
-      var next = keys[i < 0 ? 0 : (i + dir + keys.length) % keys.length];
-      if (next !== cur) activate(next);
-    }
-    function key(e) {
-      if (document.querySelector(".modal-bg")) return;
-      var typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
-      if (e.key === "Escape" && !typing) {
-        e.preventDefault();
-        if (sbOpen && isNarrow()) setSidebar(false); else closeWorkspace();
-        return;
-      }
-      if (typing || !e.ctrlKey || !e.altKey || e.metaKey) return;
-      var k = String(e.key || "").toLowerCase();
-      if (k === "n") { e.preventDefault(); newDesk(); }
-      else if (k === "arrowup" || k === "arrowdown") { e.preventDefault(); cycle(k === "arrowup" ? -1 : 1); }
-      else if (k === "s") { e.preventDefault(); if (A.wsId && !isBusy(A.wsId)) setSettled(A.wsId, true); }
-    }
-    document.addEventListener("keydown", key);
-    setSidebar(sbOpen, false);
-    document.body.appendChild(node);
-    var release = T.trapFocus(node, "Agent Workspace");
-    return {
-      node: node, panel: panel, paint: function () { panel.paint(); paintDesks(); }, paintDesks: paintDesks,
-      mounted: function () { return mounted.slice(); },
-      mode: function () { return mode; },
-      destroy: function () { document.removeEventListener("keydown", key); unmount(); panel.destroy(); node.remove(); release(); }
-    };
-  }
-  function openWorkspace(wsId) {
-    if (!A.view) A.view = buildWorkspace();
-    if (T.uncovered) T.uncovered();
-    syncWsSwitch(true);
-    A.view.paint();
-    var p = Promise.all([loadStatus(), loadList()]);
-    return p.then(function () {
-      if (wsId && wsId !== A.wsId) return activate(wsId);
-      if (!A.wsId && !A._draftKey) return autoSelect();
-      if (A.view) A.view.paint();
-    }).then(function () { return A.view; });
-  }
-  /** Closing the overlay never cancels a turn: desks keep running in the background. */
-  function closeWorkspace() {
-    syncWsSwitch(false);
-    if (!A.view) return;
-    var v = A.view;
-    A.view = null;
-    v.destroy();
-    if (T.uncovered) T.uncovered();
-  }
 
   // ---------- settings ----------
   function badge(on, last4, offText) {
@@ -2576,25 +1981,27 @@
   }
   function openSettings(pane) { return T.settings.open(pane); }
 
+  T.aiKit = { markdown: renderMarkdownSafe, sourcePills: sourcePills, verifyPill: verifyPill };
   T.ai = {
     openDrawer: openDrawer, closeDrawer: closeDrawer, toggleDrawer: toggleDrawer,
-    openWorkspace: openWorkspace, closeWorkspace: closeWorkspace,
-    connection: aiTab, renderSavedBlocks: renderSavedBlocks, renderMarkdownSafe: renderMarkdownSafe,
+    connection: aiTab, renderMarkdownSafe: renderMarkdownSafe, landing: landing, took: took, forget: forgetDesk, promote: promoteDraft,
+    newDraft: function () { return emptyDraft() || newDraftKey(); }, drafts: openDrafts, draftTitle: deskTitle, deskState: deskState, busy: isBusy,
+    canChange: canChange, change: change, changeButton: changeButton,
     toggleCardContext: toggleCardContext, isCardTagged: isCardTagged, setPicking: setPicking, onScreenChange: onScreenChange,
     _test: {
-      safeUrl: safeUrl, sseParser: sseParser, isolatedCtx: isolatedCtx, renderItem: renderItem,
-      normToolStatus: normToolStatus, cleanToolName: cleanToolName, fmtValue: fmtValue, chartSpec: chartSpec,
+      safeUrl: safeUrl, sseParser: sseParser, normToolStatus: normToolStatus, cleanToolName: cleanToolName,
       askTools: function () { return settingsAsk && settingsAsk(false); },
       messageNode: messageNode, paintLast: paintLastKey, msgsFor: msgsFor,
       state: function () { return A; }, send: send, cancel: cancelTurn,
-      view: function () { return A.view; },
       reset: function () {
-        cancelAll(); closeWorkspace(); closeDrawer();
+        cancelAll(); closeDrawer(true);
+        if (A.landing && A.landing.panel) A.landing.panel.destroy();
+        A.landing = null; A.target = null; clearTimeout(look);
         reviews.clear(); lastScope = null; reviewing = false;
-        A.ws = null; A.wsId = null; A._draftKey = null; A.list = []; A.wsCache = {};
+        A.wsId = null; A._draftKey = null;
         Object.keys(lastTimers).forEach(dropLast);
         A.chats = {}; A.turns = {}; A.queue = []; A.unread = {}; A.drafts = {}; A.unsent = {};
-        A.settled = []; saveSettled(); A.status = null;
+        A.chatSig = {}; A.status = null;
         A.ctxMode = "none"; A.ctxCards = []; A.ctxDash = null; A.ctxTab = null;
         setPicking(false); clearCardClasses(); paintLiveDot();
       }

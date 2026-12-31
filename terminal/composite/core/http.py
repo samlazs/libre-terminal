@@ -159,7 +159,9 @@ DEFAULT_UA = "Mozilla/5.0 (compatible; terminal-ui)"
 PYTHON_UA = f"Python-urllib/{sys.version_info[0]}.{sys.version_info[1]} LibreTerminal/{VERSION}"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 COOLDOWN_CAP = 600.0                # seconds: a Retry-After longer than this is not believed
-COOLDOWN_MIN = {"google_news": 600.0}       # nor a shorter one, from a provider that refuses again at once
+# nor a shorter one from these: the wait after the first refusal, the second in a row, the third and every later one. Google
+# answers again within a minute or two of a passing burst (31 Dec 2026), and ten minutes without news were the price of one 429
+COOLDOWN_STEPS = {"google_news": (60.0, 180.0, 600.0)}
 _NET = "net"                        # in retry_on: connection errors and timeouts
 # an answer the source cut off or garbled while it was read (RemoteDisconnected is a BadStatusLine): network failures.
 # Other HTTPExceptions (InvalidURL, CannotSendRequest) are the client's own errors, never a provider outage.
@@ -195,8 +197,8 @@ PROVIDERS = {
                         cooldown_on_429=300, down_for=120,
                         ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
     # Google News answers 429 to a burst (probed: the 4th query within a few seconds): one at a time, 2.5 s apart, and after a
-    # 429 no card asks it anything for 10 minutes
-    "google_news": dict(timeout=15, attempts=1, retry_on=(), max_concurrency=1, min_interval=2.5, cooldown_on_429=600,
+    # 429 no card asks it anything for 1 minute, then 3, then 10 while it goes on refusing (COOLDOWN_STEPS)
+    "google_news": dict(timeout=15, attempts=1, retry_on=(), max_concurrency=1, min_interval=2.5, cooldown_on_429=60,
                         down_for=0, ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"),
     # www.eia.gov and api.eia.gov let the plain Python agent in, as FRED does, and answer 403 to a browser's or an unknown program's name (30 Dec 2026)
     "eia":         dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
@@ -322,6 +324,7 @@ PROVIDERS = {
 
 _state_lock = threading.Lock()
 _cool: dict = {}                    # cooldown key -> monotonic time the provider may be asked again
+_refusals: dict = {}                # cooldown key -> refusals (429) in a row
 _down: dict = {}                    # provider -> (monotonic time it may be asked again, message, when that was noted in ns)
 _sems: dict = {}                    # provider -> BoundedSemaphore
 _pace: dict = {}                    # provider -> monotonic time the next request may start
@@ -459,9 +462,15 @@ def reset_outbound(provider: str | None = None) -> None:
     with _state_lock:
         if provider in (None, "backend"):
             _refused.clear()
-        for d in (_cool, _down, _pace):
+        for d in (_cool, _refusals, _down, _pace):
             for k in [k for k in d if provider is None or k == provider or str(k).startswith(provider + ":")]:
                 d.pop(k, None)
+
+
+def cooling(provider: str) -> float:
+    """Seconds until this provider may be asked again after it refused; 0 when it may be asked now."""
+    with _state_lock:
+        return max(0.0, _cool.get(provider, 0.0) - time.monotonic())
 
 
 def _sem(provider: str, cap):
@@ -813,7 +822,10 @@ def _ask(url, pname, parse, timeout, data, ua, headers, headers_out, max_bytes, 
             limited_there = is_local and e.code >= 500 and bool(_contract._RATE_RE.search(str(detail or "")))
             if e.code == 429 or limited_there:
                 ra = _retry_after(e.headers)
-                cool = max(min(COOLDOWN_CAP, ra if ra is not None else float(pol["cooldown_on_429"] or 0)), COOLDOWN_MIN.get(pname, 0.0))
+                steps = COOLDOWN_STEPS.get(pname, (0.0,))
+                with _state_lock:
+                    turn = _refusals[ckey] = _refusals.get(ckey, 0) + 1
+                cool = max(min(COOLDOWN_CAP, ra if ra is not None else float(pol["cooldown_on_429"] or 0)), steps[min(turn, len(steps)) - 1])
                 if cool > 0:
                     with _state_lock:
                         _cool[ckey] = max(_cool.get(ckey, 0.0), time.monotonic() + cool)
@@ -854,6 +866,8 @@ def _ask(url, pname, parse, timeout, data, ua, headers, headers_out, max_bytes, 
             check_caller()
             raise _fail(f"{urllib.parse.urlsplit(url).hostname} could not be read ({type(e).__name__}).", kind="internal") from None
         else:
+            with _state_lock:
+                _refusals.pop(ckey, None)
             if parse == "json":
                 return {"results": []} if not body.strip() else _parse_json(body, url)
             if parse == "text":

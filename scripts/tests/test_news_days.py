@@ -73,6 +73,10 @@ with patch.object(C, "_ohlc", return_value=bars), patch.object(C, "history", ret
     q = collect.call_args[0][0].queries[0][0]
     check(collect.call_args[0][1] == [] and "when:" not in q and f"after:{(dt.date.fromisoformat(bars[-41][0]) - dt.timedelta(days=1))}" in q and "before:" in q, f"an older day is one search for its dates: {q}")
     check(empty["results"] == [] and "between these two closes" in empty["empty"], "nothing found is said")
+    for wait, says in ((61.0, "This day could not be searched: Google News is limiting requests. Reload the card in 2 min."), (0.0, "This day could not be searched: Google News did not answer.")):
+        with patch.object(news, "unanswered", return_value=True), patch.object(C, "cooling", return_value=wait):
+            failed = D.day_news("ZETA", old)["empty"]
+        check(says in failed and "No news" not in failed, f"a search that failed is not called a day without news: {failed}")
     # AAPL reported after the close of 2026-11-02; Google gives such stories a date and no time
     late = dict(story, title="Zeta Works beats estimates after hours", date=dt.datetime.fromisoformat(prior + "T12:00:00+00:00"), time_known=False)
     collect.return_value = ([story, late], {"gnews"})

@@ -108,14 +108,14 @@
 [data-style=glass] .tab { height: 28px; border: 0; border-radius: var(--c-r); }
 [data-style=glass] .tab:hover { background: var(--c-press); } [data-style=glass] .tab.active { background: var(--c-seg); }
 [data-style=glass] .tab-arrow { height: 28px; background: var(--tab-fade); box-shadow: none; }
-/* cards slide under the bars. At rest the bars are clear; scrolled, they repaint the same sky at the same place */
+/* cards slide under the bars. At rest the bars are clear; scrolled, they are frosted: the cards show through, under a veil of the same sky */
 [data-style=glass] #canvas-wrap { margin-top: calc(-1 * var(--stack, 0px)); padding-top: var(--stack, 0px); }
 [data-style=glass] #canvas-wrap::-webkit-scrollbar-track { margin-top: var(--stack, 0px); }
 [data-style=glass] #empty { padding-top: calc(var(--stack, 0px) + 20px); }
 [data-style=glass] #command-stack::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0; pointer-events: none;
   background: var(--sky) calc(-1 * var(--sb)) 0 / 100vw 100vh no-repeat; border-bottom: 1px solid var(--divider); }
-[data-style=glass] #command-stack.scrolled { -webkit-backdrop-filter: blur(10px); backdrop-filter: var(--lens, blur(2px)) blur(10px); }
-[data-style=glass] #command-stack.scrolled::before { opacity: .92; }
+[data-style=glass] #command-stack.scrolled { -webkit-backdrop-filter: var(--frost) var(--dim); backdrop-filter: var(--frost) var(--lens, var(--dim)); }
+[data-style=glass] #command-stack.scrolled::before { opacity: var(--bar-veil); }
 /* a scrollbar at the edge of a card must not read as a rule either: quiet until the pointer is on its card */
 [data-style=glass] :is(.w, #sidebar) ::-webkit-scrollbar-thumb { background-color: var(--tint-2); }
 [data-style=glass] :is(.w, #sidebar):hover ::-webkit-scrollbar-thumb { background-color: var(--c-line); }
@@ -158,9 +158,11 @@
 [data-style=glass] .ai-msg.bot { background: none; border: 0; border-left: 2px solid var(--divider); border-radius: 0; }
 /* the docked AI drawer is one more region of the pane, a shade deeper */
 [data-style=glass] #ai-drawer { background: linear-gradient(90deg, transparent, var(--drawer-fill) 28px) border-box; border-left-color: transparent; }
-/* overlays: thicker glass */
+/* overlays: frosted glass. The page shows through them, and what is nested in one is a tint of it */
+[data-style=glass] :is(.modal, .pop, #chat-drawer) { --surface-1: transparent; --head: var(--tint-0); --surface-2: var(--tint-2); --surface-3: var(--tint-3); --selected: var(--tint-on);
+  --muted: var(--muted-hi); --empty: var(--empty-hi); --link: var(--accent); --down: var(--down-hi); --up: var(--up-hi); }
 [data-style=glass] :is(.modal, .pop, #chat-drawer) { background: var(--shine), var(--sheet-fill); border: 1px solid var(--c-line); border-top-color: var(--sheet-top); box-shadow: var(--rim), var(--sheet); }
-[data-style=glass] :is(.modal, .pop, #chat-drawer) { -webkit-backdrop-filter: blur(14px); backdrop-filter: var(--lens, blur(8px)) blur(6px); }
+[data-style=glass] :is(.modal, .pop, #chat-drawer) { -webkit-backdrop-filter: var(--frost) var(--dim); backdrop-filter: var(--frost) var(--lens, var(--dim)); }
 @media (max-width: 680px) { [data-style=glass] #ai-drawer { background: var(--solid); } }
 [data-style=glass] #ai-ws.sb-overlay .ai-sb { position: absolute; background: var(--shine), var(--sheet-fill); }
 

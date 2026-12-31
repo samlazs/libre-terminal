@@ -611,11 +611,11 @@
       if (def.params.some(function (p) { return p.show !== false && p.paramName && !ctx.groupOf(item, p.paramName) && stripParams().indexOf(p.paramName) < 0; })) {
         more.push({ label: item.compact ? "Show settings" : "Hide settings", onClick: function () { pref("compact", !item.compact); drawParams(); drawTools(); } });
       }
-      if (item.uid && String(item.uid).indexOf("ai-") !== 0) {
+      if (item.uid) {
         var tagOn = !!(T.ai && T.ai.isCardTagged && T.ai.isCardTagged(item.uid));
         var aiTag = el("button", { class: "icon-btn w-ai-tag" + (tagOn ? " on" : ""), type: "button",
-          title: tagOn ? "Remove card from AI chat context" : "Add card to AI chat context",
-          "aria-label": "AI chat context", icon: "spark",
+          title: T.desks && T.desks.on() ? tagOn ? "The next question is about this card" : "Ask to change this card" : tagOn ? "Remove card from AI chat context" : "Add card to AI chat context",
+          "aria-label": T.desks && T.desks.on() ? "Ask to change this card" : "AI chat context", icon: "spark",
           "aria-pressed": tagOn ? "true" : "false" });
         aiTag.addEventListener("mousedown", function (e) { e.stopPropagation(); });
         aiTag.addEventListener("click", function (e) {

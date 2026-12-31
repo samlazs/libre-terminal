@@ -103,7 +103,7 @@
     }
     function hideGhost() { if (ghost) { ghost.remove(); ghost = null; } }
     function all() { return items.map(function (e) { return e.item; }); }
-    function commit(moved) { compact(all(), moved); place(); if (opts.onChange) opts.onChange(); }
+    function commit(moved) { compact(all(), moved); place(); if (opts.onChange) opts.onChange(moved); }
 
     function bindDrag(entry, handle) {
       handle.addEventListener("pointerdown", function (ev) {
@@ -159,6 +159,7 @@
       handle.addEventListener("pointerdown", function (ev) {
         if (ev.button !== 0 || folded || flowCols()) return;
         ev.preventDefault(); ev.stopPropagation();
+        if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();      // as a press anywhere else does: Ctrl+Z is for the page again
         var sx = ev.clientX, sy = ev.clientY, o = rect(entry.item), target = null, done = false;
         entry.node.classList.add("dragging");
         document.body.classList.add("grid-dragging");

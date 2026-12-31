@@ -8,6 +8,7 @@ the same day, which is all these cards say; none of them names a cause.
 
 import bisect
 import datetime as dt
+import math
 import re
 from zoneinfo import ZoneInfo
 
@@ -307,6 +308,10 @@ def day_news(sym, day, mode="top", limit=40):
            "day": {"pick": f"{sym}@{day}", "day": None if day == NEXT else day, "from": news._stamp(start), "to": news._stamp(end) if end else None, "city": sessions.city, "chg_pct": chg, "symbol": sym}}
     out["day"]["since"] = since(bars[i - 1][0], day) if chg is not None else None
     if not rows:
-        out["empty"] = f"No news or filing found for {subj.name} between these two closes." if day != NEXT else f"No news or filing found for {subj.name} since the last close."
+        wait = C.cooling("google_news")
+        if news.unanswered(news.gnews_url(*subj.queries[0])):
+            out["empty"] = "This day could not be searched: Google News " + (f"is limiting requests. Reload the card in {math.ceil(wait / 60)} min." if wait else "did not answer. Reload the card to ask again.")
+        else:
+            out["empty"] = f"No news or filing found for {subj.name} between these two closes." if day != NEXT else f"No news or filing found for {subj.name} since the last close."
         out["as_of_na"] = news.NO_HEADLINES
     return out

@@ -48,7 +48,7 @@ Grounding & Safety:
 Output & Tool Efficiency:
 6. Lead with the key takeaway. After each amount append [tool_call_id:row:field], counting shown rows from 1, e.g. AAPL FY2024 revenue was $391B[ID:1:revenue] (replace ID with the tool_call_id). One claim per line. Include the period, company, segment or other qualifiers and unit. For signed cash flows free cash flow = operating_cash_flow + capex. Do not repeat the user's question or echo raw tool JSON.
 7. For 10-K/10-Q narrative (MD&A, risk factors, segments, footnotes) use sec_filing_text (query= narrows paragraphs; page with next_offset); for 8-Ks use sec_8k.
-8. Use find_widgets for FRED series or readable cards. Use workspace_* to build a useful desk when it helps answer the question (max 12 live cards, 24 items). Ask before removing or replacing existing work. Call workspace_get to see item ids and x, y, w, h on the 40-column grid before moving items. Bind charts, tables and workspace_add_kpi_strip tiles to tool_call_id / calc_call_id, never literal numbers; declare formats (usd_compact = raw dollars, bn_usd = already billions, percent = already %, fraction_pct = decimal) and axis labels.
+8. Use find_widgets for FRED series or readable cards. Use workspace_* to build a useful desk when it helps answer the question (max 12 live cards, 24 items). A follow-up changes what is there: a chart, table or strip with replace_item_id, a card with workspace_update_card, the text with workspace_set_brief; add only what is new. Leave every other block alone and remove nothing unless asked. Call workspace_get to see item ids and x, y, w, h on the 40-column grid before moving items. Bind charts, tables and workspace_add_kpi_strip tiles to tool_call_id / calc_call_id, never literal numbers; declare formats (usd_compact = raw dollars, bn_usd = already billions, percent = already %, fraction_pct = decimal) and axis labels.
 9. Large tables arrive as a summary with a dataset id (the tool_call_id): read rows, ranges, resamples or stats with data_read (no data call), compute with calc (vars naming a column, {a: '<id>.close'}, make a series: a new dataset id), chart by any dataset id (also of the last turns); quote only figures you were shown.
 10. Markdown only."""
 
@@ -60,6 +60,7 @@ _CONTEXT_PARAMS = frozenset("""
 _PERSONAL_CARD = re.compile(r"watch[ _-]?list|portfolio|holdings_private|positions|account|personal", re.I)
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
+_TEXT_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _lock = threading.RLock()
 _turns: dict = {}
 _log_lock = threading.Lock()
@@ -85,6 +86,7 @@ class Turn:
         self.token = secrets.token_urlsafe(32)
         redact.register_secret(self.token)
         self.cancel = threading.Event()
+        self.lost = False         # the page went away (closed, reloaded), nobody pressed Stop
         self.ended = threading.Event()
         self.started = time.time()
         self.procs: list = []
@@ -103,6 +105,8 @@ class Turn:
         self.omit_history = False
         self.include_held = False
         self.preview_desk = None
+        self.target = None         # the block the question is about: its id
+        self.about = ""            # what the model is told of it
 
     def check_destination(self, *_):
         if self.cancel.is_set():
@@ -241,11 +245,13 @@ def _close(turn: Turn) -> None:
         acp_client.kill_tree(p)
 
 
-def cancel_turn(turn_id: str) -> bool:
+def cancel_turn(turn_id: str, lost: bool = False) -> bool:
     with _lock:
         t = _turns.get(turn_id) if isinstance(turn_id, str) else None
     if t is None:
         return False
+    if not t.cancel.is_set():
+        t.lost = lost
     t.cancel.set()
     _close(t)
     audit("turn_cancel", turn=turn_id)
@@ -469,6 +475,25 @@ def workspace_summary(ws: dict, recipient=None) -> str:
     return "\n".join(lines)
 
 
+def target_block(ws: dict, item_id) -> str:
+    """The block a question is about, as the model reads it: only sent because the person chose it, and shown to them."""
+    if not item_id:
+        return ""
+    it = workspaces._find(ws, item_id)
+    lines = [f"The question is about {it['kind']} {item_id}. Change this item only, in place."]
+    if it["kind"] == "brief":
+        lines += ["Its text:", _clean_text(it.get("markdown") or "")]
+    elif it["kind"] == "card":
+        lines.append(json.dumps({k: it.get(k) for k in ("title", "widgetId", "backend", "params")}, ensure_ascii=False))
+    else:
+        lines.append(json.dumps(tools.block_identity(it), ensure_ascii=False))
+    return "\n".join(lines)
+
+
+def _clean_text(text: str) -> str:
+    return _TEXT_CTRL.sub(" ", text).replace("<<<", "").replace(">>>", "")
+
+
 def destination(cfg):
     key = providers.provider_key(cfg)
     endpoint = cfg.get("byok_base_url") if key == "byok:custom" else cfg.get("local_endpoint") if key.startswith("local:") else ""
@@ -515,8 +540,8 @@ def _history(ws: dict, message: str, recipient=None, notices=None, include_held=
     return out
 
 
-def preview_id(binding, history, context, desk, omit, include_held):
-    shared = [history, context, desk, omit, include_held]
+def preview_id(binding, history, context, desk, omit, include_held, about=""):
+    shared = [history, context, desk, omit, include_held, *([about] if about else [])]
     return binding + "." + hashlib.sha256(json.dumps(shared, sort_keys=True).encode()).hexdigest()
 
 
@@ -526,6 +551,11 @@ def _dynamic_system(ws: dict, message: str, context: dict | None, recipient=None
     if pb:
         parts.append(f"Playbook ({pb[0]}):\n{pb[1]}")
     return "\n\n".join(parts)
+
+
+def _asked_with(turn, context) -> str:
+    """What goes with the question: the screen or cards, and the block it is about."""
+    return "\n\n".join(x for x in (context_block(context), getattr(turn, "about", "")) if x)
 
 
 def _http_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict, *, context: dict | None = None) -> dict:
@@ -541,7 +571,7 @@ def _http_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dic
             return "", tools.fence(name, "-", {"error": {"kind": "rate_limited", "message": str(e)}, "sources": []}), True
         return res["tool_call_id"], tools.fence(name, res["tool_call_id"], res["result"]), res["is_error"]
     hist = getattr(turn, "history", None) or _history(ws, message, getattr(turn, "audience", None))
-    cblk = context_block(context)
+    cblk = _asked_with(turn, context)
     if cblk:
         hist[-1]["content"] = f"{cblk}\n\n{hist[-1]['content']}"
     dyn = _dynamic_system(ws, message, context, getattr(getattr(turn, "ctx", None), "recipient", None))
@@ -563,7 +593,7 @@ def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict
     hist = getattr(turn, "history", None) or _history(ws, message, getattr(turn, "audience", None))
     chat = "\n".join(f"{m['role']}: {m['content']}" for m in hist[:-1])
     dyn = _dynamic_system(ws, message, context, getattr(getattr(turn, "ctx", None), "recipient", None))
-    cblk = context_block(context)
+    cblk = _asked_with(turn, context)
     if separate_system:
         cli_hint = "Use only the libre-terminal MCP tools."
         body = (cli_hint + "\n\n" + dyn
@@ -626,6 +656,30 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
     turn.emit = emit
     turn.completed = False
     outcome = {"turn_id": turn.id, "cancelled": False}
+    binding: dict = {}
+
+    def settle() -> dict:
+        """The desk after the answer, once: gaps closed, undo as one step. {} when the answer changed nothing."""
+        if "changes" not in outcome:
+            try:
+                outcome["changes"] = workspaces.finish_turn(turn.workspace_id, turn.id)
+            except (OSError, workspaces.WorkspaceError):
+                outcome["changes"] = {}
+        return outcome["changes"]
+
+    def fail(kind: str, message: str, state: str = "failed") -> None:
+        """An answer that did not come: said now, and kept in the conversation, with what it had already built."""
+        changes = settle()
+        state = "lost" if state == "cancelled" and turn.lost else state
+        if binding:
+            try:
+                workspaces.add_chat(turn.workspace_id, "assistant", "", {
+                    **binding, "outcome": state, "error": message, **({"changes": changes} if changes else {}),
+                    "tools": list(turn.ctx.trace)[:30]})
+                emit("workspace", {"workspace": workspaces.public(workspaces.get(turn.workspace_id))})
+            except (OSError, workspaces.WorkspaceError) as e:
+                audit("outcome_not_saved", turn=turn.id, message=str(e))
+        emit("error", {"kind": kind, "message": message, **({"changes": changes} if changes else {})})
     try:
         if not isinstance(message, str) or not message.strip():
             raise TurnError(400, "input", "Ask a question.")
@@ -657,9 +711,12 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
             raise TurnError(409, "context_changed", "The chat changed. Review the question before sending.")
         for notice in notices:
             emit("notice", {"message": notice})
-        binding = {"turn_id": turn.id, "audience": turn.audience}
+        workspaces.begin_turn(turn.workspace_id, turn.id, turn.target)
+        binding.update(turn_id=turn.id, audience=turn.audience)
         label = context_label(ctx)
-        workspaces.add_chat(turn.workspace_id, "user", message, {**binding, **({"context_label": label} if label else {})})
+        about = workspaces._find(ws, turn.target) if turn.target else {}
+        workspaces.add_chat(turn.workspace_id, "user", message, {
+            **binding, **({"context_label": label} if label else {}), **({"about": about.get("title") or about["kind"]} if about else {})})
         if RUNNER is not None:
             res = RUNNER(turn, message, cfg, emit, SYSTEM, ws) or {}
         elif cfg.get("mode") == "acp":
@@ -670,7 +727,7 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
             res = {**res, "notices": notices + (res.get("notices") or [])}
         if turn.cancel.is_set() or res.get("stopped") == "cancelled":
             outcome["cancelled"] = True
-            emit("error", {"kind": "cancelled", "message": "The turn was cancelled."})
+            fail("cancelled", "The turn was cancelled.", "cancelled")
             return outcome
         raw_text = res.get("text") or ""
         if not raw_text.strip() and (res.get("denied") or res.get("stop_reason") in ("cancelled", "refusal", "max_tokens")):
@@ -684,7 +741,7 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
                 msg = "The model ran out of output room before it finished (max_tokens). Ask a narrower question."
             else:
                 msg = f"The CLI stopped before answering ({res.get('stop_reason')})."
-            emit("error", {"kind": "upstream", "message": msg})
+            fail("upstream", msg)
             audit("turn_error", turn=turn.id, kind="upstream", message=msg, denied=denied[:10])
             outcome["error"] = "upstream"
             return outcome
@@ -694,25 +751,26 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         final = {"text": clean["text"], "verification": check, "allowed_urls": clean["allowed_urls"],
                  "links_removed": len(clean["blocked_urls"]), "sources": turn.ctx.sources[:50],
                  "tool_calls": turn.ctx.calls, "data_calls": turn.ctx.data_calls, "stopped": res.get("stopped"), "tools": list(turn.ctx.trace),
-                 "workspace": workspaces.public(workspaces.get(turn.workspace_id))}
+                 "changes": settle()}
         if res.get("denied"):
             final["denied"] = res["denied"][:20]
         if res.get("notices"):
             final["notices"] = res["notices"][:4]
         if res.get("error") or res.get("stop_reason") in ("refusal", "cancelled", "max_tokens"):
             final["stopped"] = final["stopped"] or res.get("stop_reason") or "error"
-        emit("final", final)
-        if clean["text"].strip():
+        if clean["text"].strip() or final["changes"]:
             turn.completed = not final["stopped"]
             unverified = [u["raw"] for u in check["unverified"]][:50]
             workspaces.add_chat(turn.workspace_id, "assistant", clean["text"], {
                 **binding, "outcome": "complete" if turn.completed else "stopped",
-                **({"stopped": final["stopped"]} if final["stopped"] else {}),
+                **({"stopped": final["stopped"]} if final["stopped"] else {}), **({"changes": final["changes"]} if final["changes"] else {}),
                 **({"denied_count": len(final["denied"])} if final.get("denied") else {}),
                 "evidence": check["figures"], "unverified": unverified, "tools": list(turn.ctx.trace)[:30], "sources": turn.ctx.sources[:12],
                 "allowed_urls": clean["allowed_urls"][:20], **({"notices": res["notices"][:4]} if res.get("notices") else {}),
                 "verification": {"checked": check.get("checked", 0), "verified_n": len(check.get("verified") or []),
                                  "unverified": unverified}})
+        final["workspace"] = workspaces.public(workspaces.get(turn.workspace_id))
+        emit("final", final)
         audit_fields = dict(turn=turn.id, chars=len(clean["text"]), tool_calls=turn.ctx.calls, unverified=len(check["unverified"]),
                             links_removed=len(clean["blocked_urls"]), stopped=res.get("stopped"))
         if res.get("usage"):
@@ -720,19 +778,20 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         audit("turn_final", **audit_fields)
         outcome["final"] = final
     except http_client.AIError as e:
-        emit("error", {"kind": e.kind, "message": e.message})
+        fail(e.kind, e.message)
         audit("turn_error", turn=turn.id, kind=e.kind, message=e.message)
         outcome["error"] = e.kind
     except (TurnError, workspaces.WorkspaceError) as e:
         kind = getattr(e, "kind", "input")
-        emit("error", {"kind": kind, "message": redact.redact(str(e))})
+        fail(kind, redact.redact(str(e)), "cancelled" if turn.cancel.is_set() else "failed")
         audit("turn_error", turn=turn.id, kind=kind, message=str(e))
         outcome["error"] = kind
     except Exception as e:  # noqa: BLE001
-        emit("error", {"kind": "internal", "message": "The turn failed inside the terminal (details in local/logs/ai.jsonl)."})
+        fail("internal", "The turn failed inside the terminal (details in local/logs/ai.jsonl).")
         audit("turn_error", turn=turn.id, kind="internal", message=f"{type(e).__name__}: {e}")
         outcome["error"] = "internal"
     finally:
+        settle()
         _close(turn)
         end_turn(turn)
         emit("done", {"turn_id": turn.id, "cancelled": outcome["cancelled"] or turn.cancel.is_set()})
