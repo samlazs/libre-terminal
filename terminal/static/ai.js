@@ -563,7 +563,7 @@
           var bot = m.role === "assistant";
           return { role: m.role, text: String(m.text), context_label: m.context_label ? String(m.context_label) : "",
             tools: bot ? traceChips(m.tools) : [],
-            final: bot ? { text: String(m.text), stopped: m.outcome === "stopped", verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
+            final: bot ? { text: String(m.text), stopped: m.stopped || m.outcome === "stopped", denied_count: m.denied_count, verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
               sources: Array.isArray(m.sources) ? m.sources : [] } : null,
             notices: bot && Array.isArray(m.notices) ? m.notices.map(String) : [] };
         });
@@ -883,32 +883,130 @@
   }
 
   // ---------- turns: one per desk, several desks at once, a client queue past the server's limit ----------
-  /**
-   * Send a prompt on a desk (the one in view unless key is given). Each desk runs its own turn; once maxActive() turns
-   * are running the prompt waits in A.queue and starts when a slot frees. Returns true when the prompt was accepted.
-   */
-  function send(text, withCtx, keyArg) {
+  // Keep consent in this window only. A fresh server preview is required even when
+  // the last choice is reusable. Only already seen history (possibly clipped) can pass.
+  var reviews = new Map(), lastScope = null, reviewing = false;
+  function knownHistory(history, prior) {
+    if (!history.length) return true;
+    if (!prior || history.length > prior.length) return false;
+    var offset = prior.length - history.length;
+    return history.every(function (m, i) {
+      var seen = prior[offset + i];
+      return m.role === seen.role && (m.content === seen.content ||
+        (m.content.endsWith("…") && seen.content.startsWith(m.content.slice(0, -1))));
+    });
+  }
+  function reviewBox(text, ctx, omit, current, preview, accept, dismiss) {
+    var modal, seq = 0, body = el("div", { class: "ai-proof-body" });
+    var screen = el("input", { type: "checkbox", class: "ai-share-screen" });
+    var history = el("input", { type: "checkbox", class: "ai-share-history" });
+    var submit = el("button", { type: "button", class: "btn primary" }, text ? "Send question" : "Use choices");
+    var details = el("div", { "aria-live": "polite" });
+    screen.checked = !!ctx.obj;
+    history.checked = !omit;
+    function close() { modal.close(); }
+    function fill(j) {
+      current = j;
+      var dest = j.destination;
+      details.replaceChildren(el("b", null, joinedTarget(dest)),
+        el("p", null, "Your question and the items below go to this AI. It can request more data through terminal tools."));
+      if (text) details.appendChild(el("div", { class: "ai-share-text" }, text));
+      if (screen.checked) details.appendChild(el("div", { class: "ai-share-text" }, j.evidence || "No screen details to share."));
+      if (history.checked) {
+        var past = el("details", null, el("summary", null, "Earlier messages (" + j.history.length + ")"));
+        j.history.forEach(function (m) {
+          past.appendChild(el("div", { class: "ai-share-text" }, [el("b", null, m.role === "user" ? "You" : "AI"), "\n" + m.content]));
+        });
+        details.appendChild(past);
+      }
+      details.appendChild(el("details", null, [el("summary", null, "Desk ID and layout"), el("div", { class: "ai-share-text" }, j.desk)]));
+      submit.disabled = false;
+    }
+    function refresh() {
+      var token = ++seq;
+      submit.disabled = true;
+      details.textContent = "Updating preview…";
+      preview(screen.checked, !history.checked).then(function (j) {
+        if (token === seq) fill(j);
+      }, function (e) {
+        if (token === seq) details.textContent = errText(e) + " Close and review again.";
+      });
+    }
+    screen.onchange = history.onchange = refresh;
+    body.append(el("div", { class: "ai-share-options" }, [
+      ctx.obj ? el("label", null, [screen, " Screen details"]) : null, el("label", null, [history, " Earlier messages on this desk"])
+    ]), details);
+    var box = el("div", { class: "modal ai-share" }, [
+      T.modalTitle("Review sharing", close), body, el("div", { class: "modal-acts" }, [
+        el("button", { type: "button", class: "btn", onclick: close }, "Back"), submit])
+    ]);
+    submit.onclick = function () {
+      close();
+      accept(current, screen.checked, !history.checked);
+    };
+    fill(current);
+    modal = T.modal(box, dismiss, "Review sharing");
+  }
+  function joinedTarget(dest) {
+    return [dest.provider.replace(":", " · "), dest.model || "Default model", dest.endpoint].filter(Boolean).join(" · ");
+  }
+  function send(text, withCtx, keyArg, force, onSent) {
     text = String(text || "").trim();
-    if (!text) return false;
+    if ((!text && !force) || reviewing) return;
     var key = keyArg || ensureKey();
-    if (A.turns[key]) return false;
+    if (A.turns[key]) return;
     if (A.status && !isConnected()) {
       T.toast("Allow an AI provider in Settings → AI Connection first");
       openSettings("ai");
-      return false;
+      return;
     }
+    function context() { return withCtx !== false ? buildContext() : { obj: null, label: "" }; }
+    var ctx = context(), snapshot = JSON.stringify(ctx.obj), prior = reviews.get(key), omit = !!(prior && prior.omit);
+    function preview(include, skip) {
+      return postJSON("/api/ai/context-preview", { workspace_id: isDraftKey(key) ? null : key,
+        context: include ? ctx.obj : null, omit_history: skip }).then(function (j) {
+        if (!j.preview_id || !j.destination || !j.destination.provider || !Array.isArray(j.history)) throw new Error("Sharing preview unavailable.");
+        return j;
+      });
+    }
+    function scope(j) { return JSON.stringify([j.destination, j.evidence]); }
+    function valid() {
+      return key === activeKey() && !A.turns[key] && JSON.stringify(context().obj) === snapshot;
+    }
+    function accept(j, include, skip) {
+      reviewing = false;
+      if (!valid()) { T.toast("Selection changed. Review sharing again.", true); return; }
+      if (ctx.obj && !include) {
+        A.ctxMode = "none"; A.ctxCards = []; syncCardClasses();
+        if (A.drawer) A.drawer.paintCtx();
+      }
+      lastScope = scope(j);
+      var review = { scope: lastScope, history: j.history, omit: skip };
+      reviews.set(key, review);
+      if (!text) { paintChats(); return; }
+      if (onSent) onSent();
+      enqueue(key, text, include ? ctx : { obj: null, label: "" }, j.preview_id, review);
+    }
+    reviewing = true;
+    preview(!!ctx.obj, omit).then(function (j) {
+      if (!valid()) { reviewing = false; T.toast("Selection changed. Review sharing again.", true); return; }
+      if (!force && scope(j) === lastScope && knownHistory(j.history, prior && prior.scope === lastScope && prior.history)) {
+        accept(j, !!ctx.obj, omit);
+      } else reviewBox(text, ctx, omit, j, preview, accept, function () { reviewing = false; });
+    }).catch(function (e) { reviewing = false; T.toast(errText(e) + " Review sharing and try again.", true); });
+  }
+  function enqueue(key, text, ctx, previewId, review) {
     if (isSettled(key)) { A.settled.splice(A.settled.indexOf(key), 1); saveSettled(); }
     if (isDraftKey(key)) A.drafts[key] = true;
-    var ctx = withCtx !== false ? buildContext() : { obj: null, label: "" };
     var msgs = msgsFor(key);
     if (!A.chats[key]) A.chats[key] = msgs;                 // an unloaded workspace: cache now that a message is added
     msgs.push({ role: "user", text: text, context_label: ctx.label || "", tools: [] });
     var msg = { role: "assistant", text: "", tools: [], live: true };
     msgs.push(msg);
-    var body = { message: text };
+    var body = { message: text, preview_id: previewId, omit_history: review.omit };
     if (!isDraftKey(key)) body.workspace_id = key;
     if (ctx.obj) body.context = ctx.obj;
-    var entry = { id: null, ctl: null, key: key, wsId: isDraftKey(key) ? null : key, msg: msg, body: body, started: false, done: false };
+    var entry = { id: null, ctl: null, key: key, review: review, wsId: isDraftKey(key) ? null : key, msg: msg, body: body, started: false, done: false };
     A.turns[key] = entry;
     delete A.unread[key];
     if (activeTurnCount() >= maxActive()) { msg.queued = true; A.queue.push(key); }
@@ -938,6 +1036,7 @@
     if (A.turns[old] === entry) delete A.turns[old];
     A.turns[wsId] = entry;
     entry.key = wsId; entry.wsId = wsId;
+    reviews.delete(old); reviews.set(wsId, entry.review);
     delete A.drafts[old];
     if (A.unsent[old]) { A.unsent[wsId] = A.unsent[old]; delete A.unsent[old]; }
     var qi = A.queue.indexOf(old);
@@ -998,6 +1097,9 @@
         paintLastKey(entry.key);
       } else if (name === "final") {
         msg.final = d; msg.text = String(d.text || msg.text);
+        if (!d.stopped && msg.text && !entry.review.omit) {
+          entry.review.history.push({ role: "user", content: entry.body.message }, { role: "assistant", content: msg.text });
+        }
         mergeTrace(msg, d.tools);
         finalizeToolChips(msg);
         if (d.workspace) upsertWs(d.workspace, { unread: true });
@@ -1148,7 +1250,15 @@
       box.appendChild(liveStatus(m));
       if (tools.length) box.appendChild(toolChips(m));
     } else if (tools.length) box.appendChild(toolTrace(m));
-    (m.notices || []).forEach(function (t) { box.appendChild(el("div", { class: "ai-model-note", role: "status" }, t)); });
+    var notices = new Set((m.notices || []).concat(m.final && m.final.notices || []));
+    var denied = m.final && (m.final.denied_count || (m.final.denied || []).length);
+    if (denied) notices.add(denied + " tool call" + (denied === 1 ? " was" : "s were") + " refused. Ask about the data already shown.");
+    if (m.final && m.final.stopped) notices.add(m.final.stopped === "refusal" ? "The AI refused this request. Try rephrasing it."
+      : "The answer stopped early. Ask a narrower question.");
+    notices.forEach(function (t) {
+      if (/shortened/i.test(t)) t += " Repeat any essential details in your next question.";
+      box.appendChild(el("div", { class: "ai-model-note", role: "status" }, t));
+    });
     if (m.final) {
       var answerText = m.final.text != null ? m.final.text : m.text;
       copyText = String(answerText || "");
@@ -1158,8 +1268,6 @@
       var src = sourcePills(m.final.sources);
       if (src) foot.appendChild(src);
       if (m.final.links_removed) foot.appendChild(el("span", { class: "muted small" }, m.final.links_removed + " link" + (m.final.links_removed === 1 ? "" : "s") + " removed"));
-      if (Array.isArray(m.final.denied) && m.final.denied.length) foot.appendChild(el("span", { class: "muted small" }, m.final.denied.length + " tool call" + (m.final.denied.length === 1 ? "" : "s") + " refused"));
-      if (m.final.stopped) foot.appendChild(el("span", { class: "muted small" }, "stopped: " + String(m.final.stopped)));
       box.appendChild(foot);
     } else if (m.text) {
       copyText = String(m.text);
@@ -1169,8 +1277,10 @@
     } else if (m.queued) {
       box.appendChild(el("div", { class: "ai-msg-text muted ai-queued" }, "Queued: starts when a running desk finishes"));
     }
-    if (m.error) box.appendChild(el("div", { class: "ai-error" }, m.error));
-    if (m.cancelled && !m.final) box.appendChild(el("div", { class: "muted small" }, "Cancelled"));
+    if (m.error) box.appendChild(el("div", { class: "ai-error", role: "alert" }, m.error +
+      (/too long|longer than|ran out of space/i.test(m.error) ? " Shorten your question and send again." :
+        /refused/i.test(m.error) ? " Ask about the data already shown." : "")));
+    if (m.cancelled && !m.final) box.appendChild(el("div", { class: "muted small", role: "status" }, "Cancelled. Retry to ask again."));
     if (!m.live) {
       var acts = [];
       if (copyText) {
@@ -1208,7 +1318,13 @@
       input.style.height = Math.max(56, Math.min(180, input.scrollHeight + 2)) + "px";
     }
     function keep() { var k = activeKey(); if (k && input.value) A.unsent[k] = input.value; else if (k) delete A.unsent[k]; }
-    function doSend() { if (send(input.value, withCtx)) { input.value = ""; input.style.height = ""; keep(); } }
+    function doSend(force) {
+      var original = input.value;
+      send(original, withCtx, null, force === true, function () {
+        if (input.value === original) { input.value = ""; input.style.height = ""; keep(); }
+      });
+    }
+    var shareBtn = el("button", { type: "button", class: "ai-review", onclick: function () { doSend(true); } }, "Review sharing");
     var hooks = {
       onRetry: function (m) {
         var msgs = msgsFor(activeKey()), i = msgs.indexOf(m);
@@ -1224,7 +1340,7 @@
     var connBanner = el("div", { class: "ai-conn-banner hidden" });
     var node = el("div", { class: "ai-chat" + (opts && opts.rail ? " rail" : "") }, [connBanner, el("div", { class: "ai-log-wrap" }, [log, jump]),
       el("div", { class: "ai-compose" }, [opts && opts.aboveInput ? opts.aboveInput : null, input,
-        el("div", { class: "ai-compose-bar" }, [opts && opts.extra ? opts.extra : null, el("span", { class: "spacer" }), cancelBtn, sendBtn])])]);
+        el("div", { class: "ai-compose-bar" }, [opts && opts.extra ? opts.extra : null, shareBtn, el("span", { class: "spacer" }), cancelBtn, sendBtn])])]);
     function paintConn() {
       connBanner.textContent = "";
       if (A.status && !isConnected()) {
@@ -1237,6 +1353,9 @@
     }
     function paintButtons() {
       var t = A.turn, busy = !!t;
+      shareBtn.disabled = busy;
+      var review = reviews.get(activeKey());
+      shareBtn.textContent = review && review.omit ? "Sharing · history off" : "Review sharing";
       sendBtn.disabled = busy; cancelBtn.disabled = !busy;
       cancelBtn.classList.toggle("hidden", !busy);
       sendBtn.textContent = t && !t.started ? "Queued" : "Send";
@@ -1374,22 +1493,6 @@
         });
       } else if (A.ctxMode === "none" && !A.picking) {
         chips.appendChild(el("span", { class: "muted small" }, "No screen context"));
-      }
-      if (A.ctxMode !== "none") {
-        chips.appendChild(el("button", { type: "button", class: "ai-ctx-pill", title: "See exactly which screen details the next question includes",
-          onclick: function () {
-            var ctx = buildContext();
-            postJSON("/api/ai/context-preview", { context: ctx.obj }).then(function (j) {
-              var box = el("div", { class: "modal ctx-box" }), modal;
-              box.appendChild(el("h3", null, "Screen context for this question"));
-              box.appendChild(el("p", null, "Selections and card references only. Tool calls may fetch data after you send."));
-              var pre = el("pre", null, j.evidence || "No screen context");
-              pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto";
-              box.appendChild(pre);
-              box.appendChild(el("button", { type: "button", class: "btn", onclick: function () { modal.close(); } }, "Close"));
-              modal = T.modal(box, null, "Screen context for this question");
-            }, function (e) { T.toast(errText(e)); });
-          } }, "Preview context"));
       }
       hint.classList.toggle("hidden", !A.picking);
       if (popOpen) paintPop();
@@ -2439,6 +2542,7 @@
       view: function () { return A.view; },
       reset: function () {
         cancelAll(); closeWorkspace(); closeDrawer();
+        reviews.clear(); lastScope = null; reviewing = false;
         A.ws = null; A.wsId = null; A._draftKey = null; A.list = []; A.wsCache = {};
         Object.keys(lastTimers).forEach(dropLast);
         A.chats = {}; A.turns = {}; A.queue = []; A.unread = {}; A.drafts = {}; A.unsent = {};

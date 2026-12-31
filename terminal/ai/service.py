@@ -100,6 +100,7 @@ class Turn:
         self.audience = None
         self.context = None
         self.preview_history = None
+        self.omit_history = False
 
     def check_destination(self, *_):
         if self.cancel.is_set():
@@ -461,11 +462,17 @@ def workspace_summary(ws: dict) -> str:
     return "\n".join(lines)
 
 
-def audience(cfg, workspace_id, context):
-    """Opaque binding. Changing a model, server, desk or selected query changes the recipient of history and handles."""
+def destination(cfg):
     key = providers.provider_key(cfg)
     endpoint = cfg.get("byok_base_url") if key == "byok:custom" else cfg.get("local_endpoint") if key.startswith("local:") else ""
-    fields = [key, endpoint, cfg.get(providers._model_fields(key)[0]), workspace_id, context,
+    return {"provider": key, "endpoint": endpoint, "model": cfg.get(providers._model_fields(key)[0])}
+
+
+def audience(cfg, workspace_id, context):
+    """Opaque binding. Changing a model, server, desk or selected query changes the recipient of history and handles."""
+    target = destination(cfg)
+    key = target["provider"]
+    fields = [key, target["endpoint"], target["model"], workspace_id, context,
               cfg.get("cloud_notice_accepted") if key.startswith("byok:") else cfg.get("private_only")]
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
@@ -625,7 +632,7 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         turn.context = ctx
         turn.ctx.store.restrict(turn.audience)
         notices = []
-        turn.history = _history(ws, message, turn.audience, notices)
+        turn.history = _history({} if turn.omit_history else ws, message, turn.audience, notices)
         if turn.preview_history is not None and turn.history[:-1] != turn.preview_history:
             raise TurnError(409, "context_changed", "The chat changed. Review the question before sending.")
         for notice in notices:
@@ -671,12 +678,16 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
             final["denied"] = res["denied"][:20]
         if res.get("notices"):
             final["notices"] = res["notices"][:4]
+        if res.get("error") or res.get("stop_reason") in ("refusal", "cancelled", "max_tokens"):
+            final["stopped"] = final["stopped"] or res.get("stop_reason") or "error"
         emit("final", final)
         if clean["text"].strip():
-            turn.completed = not (res.get("stopped") or res.get("error") or res.get("stop_reason") in ("refusal", "cancelled", "max_tokens"))
+            turn.completed = not final["stopped"]
             unverified = [u["raw"] for u in check["unverified"]][:50]
             workspaces.add_chat(turn.workspace_id, "assistant", clean["text"], {
                 **binding, "outcome": "complete" if turn.completed else "stopped",
+                **({"stopped": final["stopped"]} if final["stopped"] else {}),
+                **({"denied_count": len(final["denied"])} if final.get("denied") else {}),
                 "evidence": check["figures"], "unverified": unverified, "tools": list(turn.ctx.trace)[:30], "sources": turn.ctx.sources[:12],
                 "allowed_urls": clean["allowed_urls"][:20], **({"notices": res["notices"][:4]} if res.get("notices") else {}),
                 "verification": {"checked": check.get("checked", 0), "verified_n": len(check.get("verified") or []),

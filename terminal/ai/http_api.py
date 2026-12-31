@@ -113,6 +113,13 @@ def _json_body(body: bytes, headers):
     return obj
 
 
+def _preview(req, ws_id, binding):
+    ws = workspaces.get(ws_id) if ws_id else {}
+    history = [] if req.get("omit_history") is True else service._history(ws, "", binding)[:-1]
+    return {"history": history, "preview_id": service.preview_id(binding, history),
+            "desk": service.workspace_summary(ws) if ws_id else "New, empty desk"}
+
+
 def _status() -> dict:
     cfg = providers.load_config()
     out = {"config": cfg, "connected": providers.is_allowed(cfg), "active_provider": providers.provider_key(cfg),
@@ -150,8 +157,8 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             cfg = providers.load_config()
             ws_id = req.get("workspace_id")
             binding = service.audience(cfg, ws_id, ctx)
-            history = service._history(workspaces.get(ws_id), "", binding)[:-1] if ws_id else []
-            return _ok({"evidence": service.context_block(ctx), "preview_id": service.preview_id(binding, history), "history": history})
+            return _ok({**_preview(req, ws_id, binding), "destination": service.destination(cfg),
+                        "evidence": service.context_block(ctx)})
         if path == "/api/ai/status" and method == "GET":
             return _ok(_status())
         if path == "/api/ai/config":
@@ -238,13 +245,15 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                 stale = _fail(409, "context_changed", "The chat, desk, selection or AI connection changed. Review the question before sending.")
                 if not str(req["preview_id"]).startswith(binding + "."):
                     return stale
-                history = service._history(workspaces.get(ws_id), "", binding)[:-1] if ws_id else []
-                if req["preview_id"] != service.preview_id(binding, history):
+                preview = _preview(req, ws_id, binding)
+                history = preview["history"]
+                if req["preview_id"] != preview["preview_id"]:
                     return stale
             if not isinstance(ws_id, str) or not ws_id:
                 ws_id = workspaces.create(message[:60])["id"]
             turn = service.new_turn(workspaces.check_id(ws_id), port)
             turn.preview_history = history
+            turn.omit_history = req.get("omit_history") is True
             stream = ChatStream(turn)
             stream.start(message, cfg, context=ctx)
             return 200, stream, {}

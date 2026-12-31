@@ -5589,6 +5589,8 @@ window.__fcPromise = (async function (T) {
         groups: [], aiBlocks: [brief, chart, table], aiWorkspace: "ws1" } });
       if (su === "/api/ai/workspaces/ws-dcf1") return json({ workspace: { id: "ws-dcf1", v: 1, title: "AAPL DCF", created: 3, updated: 4, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
       if (su === "/api/ai/workspaces/ws-dcf2") return json({ workspace: { id: "ws-dcf2", v: 1, title: "MSFT DCF", created: 5, updated: 6, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
+      if (su === "/api/ai/context-preview") return json({ preview_id: "projected", destination: { provider: "local:ollama" },
+        history: [], evidence: JSON.parse(body).context ? "Card selection" : "", desk: "Current desk" });
       if (su === "/api/ai/chat") {
         var reqBody = {};
         try { reqBody = JSON.parse(body || "{}"); } catch (e) {}
@@ -5854,9 +5856,11 @@ window.__fcPromise = (async function (T) {
       ok(!document.body.classList.contains("ai-picking"), "Escape exits pick mode cleanly");
       drawer.querySelector(".ai-input").value = "How is Apple doing?";
       drawer.querySelector(".ai-compose .btn.primary").click();
+      ok(await until(function () { return document.querySelector(".ai-share .primary"); }) && !posts["/api/ai/chat"], "first send waits for review");
+      document.querySelector(".ai-share .primary").click();
       ok(await until(function () { return !T.ai._test.state().turn && /5 items/.test(drawer.querySelector(".ai-preview").textContent); }, 4000), "chat: the turn completes and the workspace update arrives live");
       var sent = JSON.parse(posts["/api/ai/chat"] || "{}");
-      ok(sent.workspace_id === "ws1" && sent.message === "How is Apple doing?" && sent.context && sent.context.mode === "cards" && sent.context.cards.length === 1 && sent.context.cards[0].uid === firstCard.uid,
+      ok(sent.preview_id === "projected" && sent.workspace_id === "ws1" && sent.message === "How is Apple doing?" && sent.context && sent.context.mode === "cards" && sent.context.cards.length === 1 && sent.context.cards[0].uid === firstCard.uid,
         "chat: sends clean message and structured card context separately");
       var bot = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
       var doneChips = bot ? bot.querySelectorAll(".ai-tool-chip.done") : [];
@@ -5911,6 +5915,8 @@ window.__fcPromise = (async function (T) {
       // Concurrent drafts + background SSE isolation + 429 draft retention
       wsNode.querySelector(".ai-sb-new").click();
       T.ai._test.send("dcf-1", false);
+      ok(await until(function () { return document.querySelector(".ai-share .primary"); }), "changed selection gets a new review");
+      document.querySelector(".ai-share .primary").click();
       ok(await until(function () { return T.ai._test.state().wsId === "ws-dcf1" && !!wsNode.querySelector(".ai-ws-main.mode-chat"); }), "Agent Workspace: first draft promotes to ws-dcf1 in centered chat-only mode");
       wsNode.querySelector(".ai-sb-new").click();
       T.ai._test.send("dcf-2", false);

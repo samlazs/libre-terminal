@@ -29,6 +29,7 @@ for kind in ("acp", "byok"):
     with patch.object(providers, "load_config", return_value=active):
         body = dict(workspace_id=ws["id"], context=ctx)
         preview = post("context-preview", body)[1]
+        check(preview["destination"]["provider"] == providers.provider_key(active), "preview identifies the actual recipient")
         check("PRIVATE" not in preview["evidence"] and "INTC" in preview["evidence"], "projected preview")
         for change in (dict(workspace_id="other"), dict(context={**ctx, "cards": [{"widgetId": "x_financials", "params": {"symbol": "AMD"}}]})):
             check(post("chat", {**body, **change, "message": "x", "preview_id": preview["preview_id"]})[0] == 409, "stale preview")
@@ -58,6 +59,10 @@ with patch.object(providers, "load_config", return_value=cfg):
         service.run_turn(service.new_turn(ws["id"]), "STEP_PRIVATE", lambda *_: None, context=ctx)
     before = post("context-preview", {"workspace_id": ws["id"], "context": ctx})[1]
     check("STEP_PRIVATE" not in str(before) and "CURRENT" in str(before), "stopped answer excluded")
+    without = post("context-preview", dict(workspace_id=ws["id"], context=ctx, omit_history=True))[1]
+    check(without["history"] == [] and without["preview_id"] != before["preview_id"], "omit earlier messages")
+    check(post("chat", dict(workspace_id=ws["id"], context=ctx, message="test", preview_id=without["preview_id"]))[0] == 409,
+          "history cannot be added after review")
     with patch.object(providers, "load_config", return_value={**cfg, "byok_model": "new"}):
         check(post("chat", dict(workspace_id=ws["id"], context=ctx, message="test", preview_id=before["preview_id"]))[0] == 409,
               "another model requires a new choice")
