@@ -498,7 +498,7 @@ _, r, err = run("workspace_add_kpi_strip", title="AAPL", tiles=[
 k = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
 case("KPI tiles bound by row index, match and batch calc label", not err and [t["value"] for t in k["tiles"]] == [395760.0, 391035.0, 383285.0,
      b["by_label"]["gm"]] and k["tiles"][2]["delta"] == b["by_label"]["cagr5"] and k["tiles"][2]["source"]["match"]["equals"] == "FY2023"
-     and k["tiles"][1]["sub"] == "SEC, USD millions" and (k["w"], k["h"]) == (40, 4), r.get("error"))
+     and k["tiles"][1]["sub"] == "SEC, USD millions" and (k["w"], k["h"]) == (40, 6), r.get("error"))
 for tile, what in (({"label": "x", "value": 5}, "a literal value"), ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "delta": 1}, "a literal delta"),
                    ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "row_index": 9}, "a row outside the answer"),
                    ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "match": {"column": "period", "equals": "FY1999"}}, "a match of no row"),
@@ -521,7 +521,8 @@ _, gw, err = run("workspace_get")
 pos = {i["id"]: (i["kind"], i["x"], i["y"], i["w"], i["h"]) for i in gw["items"]}
 case("workspace_get: kinds, ids and exact positions", not err and gw["grid_cols"] == 40 and gw["items_count"] == len(gw["items"])
      and gw["items_left"] == 24 - len(gw["items"]) and gw["cards_left"] == 12 and pos[g["id"]] == ("chart", 0, 0, 20, 10)
-     and pos[tj["id"]] == ("table", 20, 0, 20, 10) and pos[k["id"]][0] == "kpi" and pos[k["id"]][3:] == (40, 4), pos)
+     and pos[tj["id"]][0] == "table" and pos[tj["id"]][3:] == (20, 10) and pos[k["id"]][0] == "kpi" and pos[k["id"]][3:] == (40, 6)
+     and not workspaces.overlaps(workspaces.get(WS2["id"])["items"]), pos)
 _, r, err = run("workspace_update_card", card_id=tj["id"], x=0, y=40, w=24, h=8, title="Joined peers")
 _, gw, _ = run("workspace_get")
 tj2 = next(i for i in gw["items"] if i["id"] == tj["id"])
@@ -529,8 +530,8 @@ case("a table moved and resized exactly", not err and (tj2["x"], tj2["y"], tj2["
      and r["position"] == {"x": 0, "y": 40, "w": 24, "h": 8})
 _, r, err = run("workspace_update_card", card_id=k["id"], x=0, y=0)
 items2 = workspaces.get(WS2["id"])["items"]
-case("a KPI strip moved onto the chart's slot is packed without overlap", not err and not workspaces.overlaps(items2)
-     and next(i for i in items2 if i["id"] == g["id"])[ "y"] == 0)
+case("a KPI strip moved onto the chart's slot gets it, the chart goes below", not err and not workspaces.overlaps(items2)
+     and [next(i for i in items2 if i["id"] == n)["y"] for n in (k["id"], g["id"])] == [0, 6])
 _, r, err = run("workspace_update_card", card_id=g["id"], x=10, y=60, h=12)
 g2 = next(i for i in workspaces.get(WS2["id"])["items"] if i["id"] == g["id"])
 case("a chart moved (y only and x) and resized", not err and (g2["x"], g2["y"], g2["w"], g2["h"]) == (10, 60, 20, 12))

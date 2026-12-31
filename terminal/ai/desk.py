@@ -61,6 +61,20 @@ def place_new(items: list, ids) -> None:
         placed.append(it)
 
 
+def push_aside(items: list, item_id: str, fixed=()) -> None:
+    """Give one block the place it asks for: the blocks in its way go down below it. A block in `fixed` stays, and then
+    the asking one takes the first free place instead."""
+    it = next(i for i in items if i["id"] == item_id)
+    others = [p for p in items if p is not it]
+    if any(_hit(p, it) for p in others if p["id"] in fixed):
+        return place_new(items, [item_id])
+    placed = [it, *(p for p in others if p["id"] in fixed)]
+    for p in sorted((p for p in others if p["id"] not in fixed), key=lambda i: (i["y"], i["x"])):
+        while any(_hit(q, p) for q in placed):
+            p["y"] += 1
+        placed.append(p)
+
+
 def arrange(items: list) -> None:
     """A desk made in one go without places of its own: the figures on top, the text first below them, then the rest."""
     rank = {"kpi": 0, "brief": 1}

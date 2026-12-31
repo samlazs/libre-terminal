@@ -293,8 +293,8 @@ def delete(ws_id: str) -> bool:
 def _mutate(ws_id: str, fn, *, turn: str | None = None, hand: bool = False, same: tuple = (), first=None):
     """Load, apply fn(ws) -> result, find places, remember the step, write. Returns (ws, result).
 
-    An answer's new and moved blocks go to free places, and nothing else moves. The person's own change packs the grid as
-    every dashboard does; `first` is the block they dragged. `same`: blocks whose content they edited; the edit is not
+    An answer's new blocks go to free places and move nothing; one it moves pushes others aside, but none the person has
+    touched meanwhile. The person's own change packs the grid as every dashboard does; `first` is the block they dragged. `same`: blocks whose content they edited; the edit is not
     repeated below the answer's step when the answer had already changed that content."""
     def change(ws, before):
         result = fn(ws)
@@ -307,7 +307,10 @@ def _mutate(ws_id: str, fn, *, turn: str | None = None, hand: bool = False, same
         if turn and _made_at_once(ws, before, turn):
             desk.arrange(ws["items"])
         else:
-            desk.place_new(ws["items"], [i for i in moved if not hand or i not in was])
+            desk.place_new(ws["items"], [i for i in moved if i not in was])
+            for i in moved if not hand else ():
+                if i in was:
+                    desk.push_aside(ws["items"], i, (ws.get("_open") or {}).get("touched") or ())
         if hand:
             desk.compact(ws["items"], first)
         return result, moved
