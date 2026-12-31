@@ -61,7 +61,7 @@
    * where it is while another one is saved or the data service restarts.
    */
   K.pane = function (into, opts) {
-    var rows = {}, open = null, card = opts.card || null, wants = opts.key || null, restart = null, built = null;
+    var rows = {}, open = null, card = opts.card || null, wants = opts.key || null, restart = null, built = null, told = null;
     var bar = el("div", { class: "key-wait", role: "status" }), body = el("div", null, el("div", { class: "muted" }, "Reading which keys are saved…"));
     into.append(bar, body);
     function here() { return into.isConnected; }
@@ -224,6 +224,9 @@
       if (known !== built) { built = known; open = null; rows = {}; build(); }        // the same keys: the rows stay, with what is typed
       Object.keys(rows).forEach(function (n) { rows[n].paint(); });
       var waits = K.waits(), svc = (waits[0] && waits[0].services || []).map(function (s) { return (list.service_names || {})[s] || s; }).join(" and ").toLowerCase() || "data service";
+      var tells = JSON.stringify([restart, !!T.S.restarting, names(waits), svc, card && K.state(card.id)]);
+      if (tells === told) return;                              // the same words: a button someone is pressing is not replaced under the pointer
+      told = tells;
       bar.textContent = ""; bar.classList.toggle("hidden", !waits.length && !restart);
       if (restart === "on" || T.S.restarting) bar.append(el("div", { class: "spin" }), el("span", null, "The data service is restarting, usually about a minute." + (card && !K.lacks(card.id) || card && K.state(card.id) === "saved" ? " You go back to the card when it is there." : "")));
       else if (restart === "failed") bar.append(el("span", null, "The key is saved, but the data service did not come back. Details are in local/logs."), el("button", { class: "btn", type: "button", onclick: again }, "Try again"));
