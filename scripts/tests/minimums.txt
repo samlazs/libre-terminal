@@ -167,7 +167,7 @@ test_news_companies 139 139 139
 test_news_days 48 48 48
 test_news_entities 166 166 166
 test_news_lists 130 130 130
-test_news_rank 99 99 99
+test_news_rank 125 125 125
 test_news_story 46 46 46
 test_news_topics 150 150 150
 test_nordic_swiss 32 32 32

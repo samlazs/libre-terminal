@@ -185,7 +185,7 @@ check(set(calls["feeds"]) == {news.FEEDS[f][1] for f in news.WIRES + news.SECTIO
 # ---- Google: one company an answer, only for a listing abroad nobody covered, in turn; a 429 leaves the rest standing
 fresh()
 out, c1 = ask("AAPL,SAP.DE,7203.T,MC.PA", [story("SAP signs a cloud deal")], google=[story("Toyota to build a plant", 3, publisher="Nikkei Asia")])
-check(len(c1["google"]) == 1 and "Toyota+Motor" in c1["google"][0] and out["results"][-1]["matched_symbols"], "one search, for the first uncovered foreign listing")
+check(len(c1["google"]) == 1 and "Toyota" in c1["google"][0] and out["results"][-1]["matched_symbols"], "one search, for the first uncovered foreign listing")
 out, c2 = ask("AAPL,SAP.DE,7203.T,MC.PA", [story("SAP signs a cloud deal")], google=429)
 check(len(c2["google"]) == 1 and "LVMH" in urllib.parse.unquote(c2["google"][0]) and "gl=FR" in c2["google"][0], "then the next one, in its home edition")
 check(out["status"] == "partial" and out["partial"] and "news.google.com" in out["notes"][0] and set(titles(out)) == {"SAP signs a cloud deal", "Toyota to build a plant"},
@@ -247,7 +247,7 @@ fresh()
 FIRST = {"DBK.DE": "Deutsche Bank Aktiengesellschaft", "TXN": "Texas Instruments Incorporated", "8035.T": "Tokyo Electron Limited", "BSX": "Boston Scientific Corporation",
          "JNJ": "Johnson & Johnson", "MS": "Morgan Stanley", "PM": "Philip Morris International Inc.", "ENR.DE": "Siemens Energy AG", "SIE.DE": "Siemens Aktiengesellschaft",
          "CDNS": "Cadence Design Systems, Inc.", "LMT": "Lockheed Martin Corporation"}
-true = {"Deutsche Bank hebt die Dividende an": ["DBK.DE"], "Texas Instruments cuts its outlook": ["TXN"], "Morgan Stanley to buy a broker": ["MS"], "Siemens Energy wins an order": ["ENR.DE", "SIE.DE"],
+true = {"Deutsche Bank hebt die Dividende an": ["DBK.DE"], "Texas Instruments cuts its outlook": ["TXN"], "Morgan Stanley to buy a broker": ["MS"], "Siemens Energy wins an order": ["ENR.DE"],
         "Siemens to sell a unit": ["SIE.DE"], "Cadence lifts its guidance": ["CDNS"], "LOCKHEED WINS F-35 ORDER": ["LMT"]}
 false = ["Anlegen 2027 – Deutsche Aktien: Das erwarten Strategen", "Data center developers bet Texas Democrats won't derail them", "Nikkei edges up as Tokyo shrugs off stocks rout",
          "Boston home prices climb", "Boris Johnson joins a board", "Morgan Freeman sells his company", "ECB's Philip Lane sees rates on hold", "Fed slows the cadence of rate cuts"]

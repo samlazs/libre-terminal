@@ -41,7 +41,7 @@ check(equity("7203.T", "Toyota Motor Corporation").match("Toyota Motor raises gu
 for sym, name, expected in (("ARM", "Arm Holdings plc", "Arm Holdings"), ("BOX", "Box, Inc.", "Box, Inc."),
                             ("V", "Visa Inc.", "Visa Inc"), ("LOW", "Lowe's Companies, Inc.", "Lowe's")):
     subject = equity(sym, name)
-    check(subject.queries[0][0].startswith(f'"{expected}"') and subject.match(expected + " reports results")[0] == 2,
+    check(f'intitle:"{expected.removesuffix(" Inc")}"' in subject.queries[0][0] and subject.match(expected + " reports results")[0] == 2,
           f"{sym} distinctive query and shortened legal name")
 check(not equity("ARM", "Arm Holdings plc").match("Arm strength exercises")[0], "no bare Arm")
 check(equity("7203.T", "Toyota Motor Corporation").match("Toyota raises guidance")[0] == 2, "distinctive first word")
@@ -120,5 +120,5 @@ OTHERS += [
 for sym, name, headline in PRESS + OTHERS:
     confidence = news.equity_subject(sym, prof={"name": name}).confidence(headline)[0]
     check((confidence >= 3) == ((sym, name, headline) in PRESS), f"{sym} ({name}): {headline!r} -> {confidence}")
-check(news.equity_subject("WFC", prof={"name": "Wells Fargo & Company"}).queries[0][0].startswith('"Wells Fargo"'), "the search asks for the name without its tail")
+check(news.equity_subject("WFC", prof={"name": "Wells Fargo & Company"}).queries[0][0] == 'intitle:"Wells Fargo" when:7d', "the search asks for the name without its tail")
 done("test_news_entities")

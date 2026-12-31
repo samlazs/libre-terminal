@@ -25,8 +25,9 @@ import urllib.parse
 import composite as C
 import news
 import news_rank
+import news_standing
 from composite.equity import sec_events
-from news_entities import Confidence
+from news_entities import Confidence, fold
 
 MAX_SYMBOLS = 25
 ENRICH_MAX = 8                       # issuers whose own feeds are asked in one answer; the next answers take the others in turn
@@ -240,7 +241,8 @@ def match(listed, items, cutoff, now):
                 hits[sym] = Confidence.VERIFIED                       # written from this issuer's own filing list
                 continue
             confidence, _ = subj.confidence(text, it.get("feed") or "")
-            if confidence >= Confidence.STRONG or (confidence == Confidence.CONTEXTUAL and tier <= subj.amb_min_tier):
+            if (confidence >= Confidence.STRONG or (confidence == Confidence.CONTEXTUAL and tier <= subj.amb_min_tier)) and not (
+                    subj.equity and it.get("feed") not in ("sec_8k", "tmx") and news_standing.says_nothing(fold(title), tier, subj)):
                 hits[sym] = confidence
         if not hits:
             continue
@@ -251,26 +253,27 @@ def match(listed, items, cutoff, now):
     return out
 
 
-def rows_for(found, now, mode, limit, companies):
+def rows_for(found, now, mode, limit, companies, listed=()):
     hits_of = {id(story.item): hits for story, hits in found}
-    rows = []
+    rows, by_symbol = [], {sym: subj for sym, subj in listed if subj.equity}
     for cluster in news_rank.clusters([story for story, _ in found]):
         hits = {}
         for story in [cluster.lead, *cluster.representatives.values()]:
             for sym, confidence in hits_of[id(story.item)].items():
                 hits[sym] = max(hits.get(sym, confidence), confidence)
         row = news.row_of(cluster, now, company=bool(companies & set(hits)))
+        row["beside"] = bool(hits) and all(sym in by_symbol and news.company_standing(cluster, by_symbol[sym]) != news_standing.NEWS for sym in hits)
         row["matched_symbols"] = sorted(hits, key=lambda s: (-hits[s], s))
         row["match_kind"] = _KIND[max(hits.values())]
         rows.append(row)
     rows.sort(key=lambda r: r["updated_at"], reverse=True)
     if mode == "monitor":
         return rows[:limit]
-    rows.sort(key=lambda r: r["score"], reverse=True)
+    rows.sort(key=lambda r: (not r["beside"], r["score"]), reverse=True)        # news of a company before talk about it (news_standing.py)
     # Each company's best story first, so one busy name cannot fill the card; then the rest by score.
     first, rest, seen = [], [], set()
     for r in rows:
-        new = set(r["matched_symbols"]) - seen
+        new = set() if r["beside"] else set(r["matched_symbols"]) - seen
         (first if new else rest).append(r)
         seen |= new
     return (first + rest)[:limit]
@@ -322,7 +325,7 @@ def list_news(symbols="", mode="top", feeds="all", hours=""):
     limit = 80 if mode == "monitor" else 20
     for win in windows:
         cutoff = now - dt.timedelta(hours=win)
-        rows = rows_for([p for p in found if p[0].date >= cutoff], now, mode, limit, {s for s, _ in issuers})
+        rows = rows_for([p for p in found if p[0].date >= cutoff], now, mode, limit, {s for s, _ in issuers}, listed)
         if len(rows) >= 3:
             break
     if waiting:

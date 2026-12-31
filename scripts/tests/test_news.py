@@ -117,7 +117,7 @@ check(len(ar) == 3 and ar[0]["title"] == "AAPL results beat estimates" and not a
       and {r["title"] for r in ar} == {"Apple unveils a new iPhone", "AAPL results beat estimates", "Apple unveils iPad"},
       "equity: zero Fed lines, results first, Apple pie dropped")
 oil = [it(t, "Reuters", 2, 0) for t in ("Brent surges", "OPEC cuts output", "WTI plunges", "Crude inventories jump")]
-direct = [it("XOM " + event, "Reuters", 2, 2) for event in
+direct = [it("Exxon " + event, "Reuters", 2, 2) for event in
           ("results", "buyback", "resigns", "exploration", "LNG", "pipeline", "CEO", "drilling", "strike", "acquisition")]
 for mode in ("top", "monitor"):
     check(not news.rank(xom, oil, mode=mode, now=NOW), f"{mode}: sector drivers alone cannot fill a company feed")
@@ -199,8 +199,8 @@ check(sorted(r["title"] for r in er) == ["EUR/USD slides to 1.09", "Euro weakens
 
 # ---- equity window counts surviving direct stories before the display limit, with no weekend extension
 def window(ages, expected, hours="", limit=10):
-    corpus = [it("XOM " + title, "Reuters", 2, age) for age, title in zip(ages, ("LNG expansion", "pipeline", "results", "drilling", "strike"))]
-    corpus += oil + [it("XOM guidance", "TIKR", 4, 0), it("XOM LNG expansion", "CNBC", 2, 1)]
+    corpus = [it("Exxon " + title, "Reuters", 2, age) for age, title in zip(ages, ("LNG expansion", "pipeline", "results", "drilling", "strike"))]
+    corpus += oil + [it("Exxon guidance", "TIKR", 4, 0), it("Exxon LNG expansion", "CNBC", 2, 1)]
     with patch.object(news, "collect", return_value=(corpus, {"gnews"})) as collect, patch.object(news, "_window", side_effect=lambda h: h + 48), \
             patch.object(news, "rank", wraps=news.rank) as ranked, patch.object(news.dt, "datetime", wraps=dt.datetime) as clock:
         clock.now.return_value = NOW
@@ -213,8 +213,8 @@ def window(ages, expected, hours="", limit=10):
 check(len(window([1, 4, 47, 60], [48], limit=1)) == 1, "small display limit does not trigger expansion")
 window([1, 4, 60, 120], [48, 96])
 week = window([1, 4, 120, 169], [48, 96, 168])
-check({r["title"] for r in week if not r["tag"]} == {"XOM LNG expansion", "XOM pipeline", "XOM results"}, "week cutoff and distinct direct stories")
-check([r["title"] for r in window([1, 25, 60], [24], "24") if not r["tag"]] == ["XOM LNG expansion"], "explicit hours are exact")
+check({r["title"] for r in week if not r["tag"]} == {"Exxon LNG expansion", "Exxon pipeline", "Exxon results"}, "week cutoff and distinct direct stories")
+check([r["title"] for r in window([1, 25, 60], [24], "24") if not r["tag"]] == ["Exxon LNG expansion"], "explicit hours are exact")
 with patch.object(news, "collect", return_value=([it("XOM results", "SEC", 1, 25)], {"sec_8k"})), \
         patch.object(news.dt, "datetime", wraps=dt.datetime) as clock:
     clock.now.return_value = NOW

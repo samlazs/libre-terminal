@@ -26,7 +26,7 @@ NAME_SUFFIX = re.compile(r"[,.]?\s+(p\.l\.c|inc|incorporated|aktiengesellschaft|
 COMMON_WORDS = {"apple", "shell", "target", "visa", "gap", "block", "snap", "match", "oracle", "alphabet", "meta", "square", "coach", "progressive",
                 "southern", "general", "american", "united", "first", "national", "energy", "international", "global", "sun", "amazon", "next", "via",
                 "best", "home", "dollar", "public", "carnival", "corning", "ball", "booking", "chevron", "intuitive", "insight", "unity", "zoom",
-                "toast", "celsius"}
+                "toast", "celsius", "vale"}
 GENERIC_PREFIXES = COMMON_WORDS | set("""
     core royal capital standard digital northern eastern western central great new financial consolidated
     advanced allied applied national federal natural enterprise future universal modern public liberty green
@@ -86,7 +86,7 @@ FIRST_WORDS = GENERIC_PREFIXES | set("""
     professional profit progress property public quality quantum quest quick radio rail railroad rainbow range rapid ready realty record red regency
     regional regions remote renewable rental republic reserve resource restaurant restaurants retail revolution right river rocket royal rural safety sales
     savings school science scientific search season second secure security select semiconductor senior series service seven share ship short sierra signal
-    simple simply sister small smart social society société solid sound source south southeast space spark special speed spirit sport
+    simple simply sister sleep small smart social society société solid sound source south southeast space spark special speed spirit sport
     sports spring staff standard state states steel stock stone store storm strategy stream street strong student studio sugar summer summit super superior
     supply support surgery sustainable switch system table talent target taxes teacher technologies telephone third thousand three tiger timber title
     tobacco today total touch tower tractor trade trading train training transport travel travelers treasury triple truck trucks trust twelve twenty ultra
@@ -101,12 +101,13 @@ KNOWN = {
     "BOX": (["Box Inc"], []),
     "CORZ": (["Core Scientific"], []),
     "CRWV": (["CoreWeave"], []),
-    "RY.TO": (["Royal Bank of Canada", "RBC Royal Bank"], []),
+    "RY.TO": (["Royal Bank of Canada", "RBC Royal Bank"], []), "RY": (["Royal Bank of Canada", "RBC Royal Bank"], []),
+    "VALE": (["Vale S.A.", "Vale SA", "Vale Base Metals"], ["iron ore", "nickel", "copper", "mining", "miner", "miners", "mine", "mines", "tailings", "Brazilian", "Brazil", "Samarco", "Carajas", "ore"]),
     "XOM": (["ExxonMobil", "Exxon Mobil", "Exxon"], []),
     "SHEL": (["Shell plc"], ["oil", "gas", "LNG", "refinery", "Sawan", "BP"]),
     "SAP": (["SAP SE"], []), "SAP.DE": (["SAP SE"], []),
     "GOOGL": (["Google", "Alphabet"], []), "GOOG": (["Google", "Alphabet"], []),
-    "META": (["Meta Platforms", "Facebook", "Instagram", "WhatsApp", "Zuckerberg"], []),
+    "META": (["Meta Platforms", "Facebook", "Instagram", "WhatsApp", "Zuckerberg", "Meta"], ["AI", "Llama", "Reality Labs", "glasses", "Ray-Ban", "data center", "advertising", "teens"]),
     "TGT": (["Target Corp"], ["retailer", "stores"]),
     "V": (["Visa Inc"], ["payments", "card"]),
     # the press's name is not the start of the legal one
@@ -128,8 +129,11 @@ KNOWN = {
 }
 KNOWN["SHEL.L"] = KNOWN["SHEL"]
 # headlines with the name of something else in them: a restaurant guide, people called Ford
-NOT_THEM = {"ML.PA": [r"\bMichelin[- ](?:stars?|starred|guide)\b"], "F": [r"\b(?:Doug|Rob|Harrison|Gerald|Betty|Premier|Ontario's) Ford\b"]}
-CASED = {"MUV2.DE": ["Munich Re"]}            # as written only: Munich re-opens its airport
+_RBC = [r"\b(?:by|from|at|to) RBC\b", r"\bRBC (?:Capital|Dominion Securities|\$)"]        # the bank's analysts on somebody else, its funds
+ASKED = {"GOOGL": "Google", "GOOG": "Google"}       # the name to search by, where the press hardly writes the listed one
+NOT_THEM = {"SIE.DE": [r"\bSiemens[- ](?:Energy|Healthineers|Gamesa)\b"], "RY.TO": _RBC, "RY": _RBC, "ML.PA": [r"\bMichelin[- ](?:stars?|starred|guide)\b"], "VALE": [r"\b(?:Port|Maida|Ebbw|White|Red|Nantlle|Vail|Royal) Vale\b"], "CAT": [r"\b(?:hungry|curious|woolly|fuzzy) caterpillar\b"],
+            "F": [r"\b(?:Doug|Rob|Harrison|Gerald|Betty|Premier|Ontario's) Ford\b"]}
+CASED = {"MUV2.DE": ["Munich Re"], "RY.TO": ["RBC"], "RY": ["RBC"]}            # as written only: Munich re-opens its airport
 GENERIC_CONTEXT = ["shares", "stock", "stocks", "earnings", "revenue", "profit", "CEO", "investors", "analyst", "analysts", "quarter", "results", "guidance",
                    "market cap", "valuation", "deal", "acquisition", "lawsuit", "antitrust", "Aktie", "Aktien", "Konzern", "company"]
 
@@ -145,6 +149,14 @@ def plain_phrase(name):
     """Whether a name of several words holds ordinary words only (First Solar, Waste Management, Best Buy)."""
     words = name.casefold().split()
     return len(words) > 1 and all(w in GENERIC_PREFIXES for w in words)
+
+
+def of_name(symbol, name):
+    """Whether a ticker is the company's name in short: its initials (AMD, IBM) or its start (JPM). Any other short one names something else
+    as well: PBR is bull riding, AZN a currency, BNS (Scotiabank in the press) an Indian code of law."""
+    words = [w for w in re.findall(r"[a-z]+", fold(name or "").casefold()) if w not in ("of", "the", "and", "de", "des", "du", "la")]
+    letters = symbol.casefold()
+    return bool(words) and ("".join(w[0] for w in words).startswith(letters) or "".join(words).startswith(letters))
 
 
 def fold(text):
@@ -190,7 +202,9 @@ def company_terms(base, full, name, names):
     extra, context = KNOWN.get(full) or (KNOWN.get(base) if full in (base, base + ".TO") else None) or ([], [])
     terms, ambiguous, phrases, named = [], [], [], []
     for alias in names[:1] + extra:
-        if alias.upper() == base and (len(base) < 3 or base in WORD_TICKERS):
+        if alias.upper() == base and alias.casefold() in COMMON_WORDS:
+            ambiguous.append(alias)                 # Vale, Gap, Snap: a word and a ticker at once
+        elif alias.upper() == base and (len(base) < 3 or base in WORD_TICKERS):
             # Stripping a suffix can turn a distinctive name into the blocked ticker (Arm Holdings).
             if name and name.strip().upper() != base:
                 terms.append(name.strip())
@@ -212,10 +226,12 @@ def company_terms(base, full, name, names):
         symbols.update((base.replace("-", "."), base.replace(".", "-")))
     verified, bare = [], []
     for symbol in sorted(symbols):
-        verified.extend([f"${symbol}", f"({symbol})", f"NASDAQ:{symbol}", f"NYSE:{symbol}", f"TSX:{symbol}"])
+        verified.extend([f"${symbol}", f"({symbol})", f"NASDAQ:{symbol}", f"NYSE:{symbol}", f"TSX:{symbol}", f"LSE:{symbol}", f"{symbol}:NYSE", f"{symbol}:NASDAQ"])
+        verified.extend(f"{symbol} {word}" for word in ("stock", "Stock", "shares", "Shares", "earnings", "Earnings") if len(symbol) > 1 and symbol not in WORD_TICKERS)
         if full != base:
             verified.append(symbol + full[len(base):])
-        if len(symbol) >= 3 and symbol not in WORD_TICKERS and not symbol.isdigit():
+        if len(symbol) >= 3 and symbol not in WORD_TICKERS and not symbol.isdigit() and symbol.casefold() not in COMMON_WORDS and (
+                len(symbol) > 3 or not name or any(n.upper() == symbol for n in names + extra) or not extra and of_name(symbol, name)):
             bare.append(symbol)
     for first in names[1:]:                    # a first word is the company only as a name is written (Cadence, not the cadence of cuts)
         if first.upper() != base:

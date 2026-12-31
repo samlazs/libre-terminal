@@ -184,4 +184,34 @@ check(len(rank([story("Apple shares jump 5% after quarterly results", 0, "A"),
                 story("Nvidia shares jump 5% after quarterly results", 0, "B")], subject=MARKET)) == 2,
       "different named companies never cluster")
 
+# ---- a company's news: what is no news about it never stands above what is, and a line that says nothing is left out
+def company(sym, name, titles, pub="Site", tier=3, **profile):
+    subj = news.equity_subject(sym, prof={"name": name, **profile})
+    return news.rank(subj, [story(t, age, pub, tier) for t, age in titles], hours=168, now=NOW, limit=20)
+
+
+NOTHING = [("AAPL", "Apple Inc.", t) for t in ("Apple Inc. (AAPL)", "AAPL Puts: $1,350 Profit in 20 mins", "$2,650 USD Profit | AAPL 0DTE Put", "AAPL Feb 2027 210.000 call (AAPL270205C00210000) stock historical prices and data",
+                                               "Options Whale Alert: $309K Bearish Short Call Opened on $AAPL")] + \
+    [("PBR", "Petróleo Brasileiro S.A. - Petrobras", t) for t in ("PBR Buffalo tickets on sale at KeyBank Center", "Enter To Win Tickets to PBR Unleash The Beast in Tampa!", "TKO Sets Multi-Year Arizona Takeover With UFC, WWE, PBR and Zuffa Boxing Events",
+                                                                   "ByteDance Seed3D 3.0 adds 4K geometry, 8K PBR", "$Petroleo Brasileiro SA Petrobras (PBR.US)$")] + \
+    [("JPM", "JPMorgan Chase & Co.", t) for t in ("Guarantor: JPMorgan Chase & Co.", "Gross loans to total deposits of JPMorgan Chase & Co. (TAH) – EURONEXT:2JPMC", "JPMorgan Chase Bank, N.A. Capped Point to Point CD ACQROXX (ACQROXX) Performance History",
+                                                   "Law firm reminds JPMorgan Chase investors of the lead plaintiff deadline")] + \
+    [("SAP.DE", "SAP SE", t) for t in ("BE9QPF | Call Turbo-Optionsschein Open End auf SAP von Vontobel | DE000BE9QPF6", "FB2Q1N | Best Unlimited Turbo-Optionsschein auf SAP von Société Générale | DE000FB2Q1N2")] + \
+    [("AZN.L", "AstraZeneca PLC", "TRX to AZN: Convert TRON to AZN"), ("VALE", "Vale S.A.", "Port Vale 1-0 Bristol Rovers: League Two match report")]
+for sym, name, title in NOTHING:
+    check(not company(sym, name, [(title, 1)]), f"{sym}: nothing said of the company: {title}")
+
+BESIDE = [("AAPL", "Apple Inc.", "Apple reports record revenue and earnings", ["Apple Stock (AAPL): A Premium Business Worth a Premium Price", "Apple Stock (AAPL): Forecasting the rally after an Elliott Wave flat correction",
+                                                                      "Apple Inc. $AAPL Stock Holdings Boosted by 49 Wealth Management LLC", "Is Apple stock still worth its price after these earnings?"]),
+          ("JPM", "JPMorgan Chase & Co.", "JPMorgan Chase settles mortgage lawsuit", ["JPMorgan raises Nvidia price target to $300", "Ex-JPMorgan banker sues over dismissal", "Acme Upgraded to Buy by JPMorgan"]),
+          ("RY.TO", "Royal Bank of Canada", "Royal Bank of Canada to buy a wealth manager", ["Royal Bank of Canada stock rises Tuesday, outperforms market"]),
+          ("SAP.DE", "SAP SE", "SAP übernimmt Pigment für drei Milliarden Euro", ["SAP-Aktie: Dritter Tag in Folge Gewinne", "SAP SE Aktie News: SAP SE am Nachmittag mit Kursplus"]),
+          ("BMW.DE", "Bayerische Motoren Werke Aktiengesellschaft", "BMW ruft 213.600 Autos zurück: Rückruf wegen Brandgefahr", ["Weeze: BMW der 3er-Reihe gestohlen", "BMW in Amberg zerkratzt: 1000 Euro Schaden"]),
+          ("KO", "The Coca-Cola Company", "Coca-Cola cuts 500 jobs in Atlanta", ["Coca-Cola India profit drops 14.7 per cent as demand slows"]),
+          ("7203.T", "Toyota Motor Corporation", "Toyota recalls 122,000 trucks", ["Toyota Motor (TM) executive Imura received 57 shares"])]
+for sym, name, real, others in BESIDE:
+    rows = company(sym, name, [(real, 90), *((t, 0) for t in others)])
+    check(rows and rows[0]["title"] == real and not rows[0]["beside"] and all(r["beside"] for r in rows[1:]), f"{sym}: four-day-old news stands above fresh talk: {[r['title'] for r in rows]}")
+check([r["beside"] for r in company("SHEL.L", "Shell plc", [("Shell plc to sell its Nigerian unit", 1)], sector="Energy")] == [False], "a sale by the company is news")
+
 done("test_news_rank")

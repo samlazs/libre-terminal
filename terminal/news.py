@@ -34,8 +34,9 @@ import composite as C
 import keydev
 import news_companies
 import news_rank
+import news_standing
 import news_story
-from news_entities import TRADE, Confidence, aliases_from_name, company_terms, fold
+from news_entities import ASKED, CASED, TRADE, Confidence, aliases_from_name, company_terms, fold, of_name
 from news_topics import FEED_LANG, TOPIC_DEF, local_terms
 
 # ------------------------------------------------------------------ feeds
@@ -136,7 +137,10 @@ PRESS = ("reuters", "bloomberg", "financial times", "wall street journal", "wsj"
          "manager magazin", "wirtschaftswoche", "capital.de", "the canadian press", "cbc", "ctv news", "toronto star", "dpa", "afp", "agence france")
 LOW = ("tikr", "stocktwits", "blockspace", "motley fool", "fool.com", "zacks", "simply wall", "24/7 wall", "insider monkey", "trefis", "gurufocus", "kiplinger", "marketbeat", "ainvest",
        "benzinga private", "stocktitan", "stock titan", "seeking alpha", "tipranks", "investorplace", "the street", "thestreet", "finbold",
-       "coinpedia", "u.today", "stock traders daily", "traders union", "beincrypto", "moneycheck", "aktiencheck", "finanztrends", "der aktionär", "deraktionaer", "boerse-express")
+       "coinpedia", "u.today", "stock traders daily", "traders union", "beincrypto", "moneycheck", "aktiencheck", "finanztrends", "der aktionär", "deraktionaer", "boerse-express", "börse express", "börse global", "boerse global", "ad hoc news",
+       # communities, brokers' feeds and text mills that fill a company's search with trades, tickers and rewritten prices
+       "moomoo", "webull", "longbridge", "bybit", "kalkine", "foreign policy journal", "sharewise", "chartmill", "fourweekmba", "quiver quantitative", "pluang", "aktien.news", "goldesel",
+       "quantisnow", "stockinvest", "scanx", "smartkarma")
 LOW_DOMAINS = ("fool.com", "247wallst.com", "simplywall.st", "insidermonkey.com", "stocktwits.com", "blockspace.media",
                "tipranks.com", "thestreet.com", "zacks.com", "tikr.com", "marketbeat.com", "seekingalpha.com")
 OFFICIAL_DOMAINS = ("ecb.europa.eu", "europa.eu", "bankofengland.co.uk", "boj.or.jp", "bankofcanada.ca", "snb.ch", "riksbank.se",
@@ -607,6 +611,28 @@ def _split_symbol(sym):
     return base, suf
 
 
+def company_query(base, full, name, names, identity):
+    """The one search for a company (Google answers a hundred stories at most): its names in the headline, as the press writes them.
+    A name that is a word as well (Apple, Shell, Vale) is asked for beside the words of its business."""
+    if full in ASKED:
+        return f'intitle:"{ASKED[full]}" when:7d'
+    if identity["ambiguous"]:
+        words = " OR ".join(f'"{w}"' if " " in w else w for w in dict.fromkeys(["earnings", *identity["context"][:8]]))
+        return f'intitle:"{identity["ambiguous"][0]}" ({words}) when:7d'
+    known = [t for t in identity["terms"] if t not in names and len(t.split()) < 4]
+    written = [fold(n) for n in names[1:]] + CASED.get(full, [])
+    cased = [t for t in identity["case_terms"] if len(t) >= 3 and t != base and t in written]
+    short = cased + identity["phrases"][:1] + known + [fold(n) for n in names[:1] if len(n.split()) < 5] or [name]
+    if base in identity["case_terms"] and (not names or fold(names[0]).upper() == base or not known and of_name(base, name) and not fold(name).upper().startswith(base)):
+        short.insert(0, base)
+    asked = []
+    for term in dict.fromkeys(short):
+        if not any(re.search(rf"\b{re.escape(a)}\b", term, re.I) for a in asked):        # "Palantir" finds Palantir Technologies too
+            asked.append(term)
+    asked = [f'intitle:"{t}"' for t in asked[:3]]
+    return (asked[0] if len(asked) == 1 else "(" + " OR ".join(asked) + ")") + " when:7d"
+
+
 def equity_subject(sym, prof=None):
     """A company: prof is its Yahoo profile when the caller already has it."""
     base, suf = _split_symbol(sym)
@@ -625,12 +651,14 @@ def equity_subject(sym, prof=None):
         if key == prof.get("sector") or key.lower() in str(prof.get("industry") or "").lower():
             drivers.insert(0, (label, ts, False))
     feeds = WIRES + ["ft_companies", "cnbc_earnings"] + home[3] + SECTOR_FEEDS.get(prof.get("sector"), [])
-    query_name = (identity["terms"] or identity["phrases"] or [name or full])[0]
-    q = f'"{query_name}"'
-    if base in identity["case_terms"] and base != query_name.upper():
-        q += " OR " + base
-    q += " when:7d"
-    queries = [(q, home[1], home[2])]
+    asked = company_query(base, full, name or full, names, identity)
+    queries = [(asked, home[1], home[2])]
+    cap, sector = prof.get("market_cap") or 0, prof.get("sector") or ""
+    if not home[1].startswith("en"):
+        queries.append((asked, "en-US", "US"))       # the home press and the English one: a German results day is told in both
+    elif not identity["ambiguous"] and (cap > 1e12 or cap > 1e11 and sector.startswith("Consumer")):
+        # a household name has more than a hundred stories a week, most of them of products and sponsoring: the business ones are asked for
+        queries = [(asked.replace(" when:7d", " (shares OR earnings OR CEO OR deal OR lawsuit OR sales) when:7d"), home[1], home[2])]
     display = (names[0] if names else base) + f" ({full})"
 
     primary = None
@@ -980,6 +1008,16 @@ def row_of(cluster, now, market=False, company=False, symbols=()):
             "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or "", **news_story.details(cluster, symbols)}
 
 
+def company_standing(cluster, subj):
+    """Whether a cluster is news of the company or stands beside it: a driver (oil for an oil company) is not about it."""
+    lead = cluster.lead
+    if lead.label:
+        return news_standing.BESIDE
+    if lead.item.get("feed") in ("sec_8k", "tmx"):
+        return news_standing.NEWS                    # its own filing or release
+    return news_standing.standing(fold(lead.item["title"]), lead.tier, lead.stage, len(cluster.publishers), subj)
+
+
 def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=True):
     """Filter to the subject, cluster duplicate stories, score and order. Returns rows for the news card."""
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -1009,6 +1047,9 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
             if confidence == Confidence.REJECT or (confidence == Confidence.CONTEXTUAL and tier > subj.amb_min_tier):
                 continue
             hit = min(int(confidence), 2)
+            issued = it.get("feed") in ("sec_8k", "tmx")
+            if subj.equity and not issued and label == "" and news_standing.says_nothing(fold(t), tier, subj):
+                continue                             # a quote page, a warrant, a trader's win
             if opinion:
                 continue                             # listicles and buy/sell opinion are not news about the subject
             if tier == 1 and subj.official_kind and subj.official_kind not in kinds:
@@ -1022,11 +1063,15 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
     for cluster in news_rank.clusters(kept):
         if mode != "monitor" and subj.market and cluster.lead.opinion:
             continue
-        rows.append(row_of(cluster, now, subj.market, subj.equity))
+        row = row_of(cluster, now, subj.market, subj.equity)
+        if subj.equity:
+            row["beside"] = company_standing(cluster, subj) != news_standing.NEWS
+        rows.append(row)
     # Stable ties follow the deterministic cluster order, never feed completion order.
     rows.sort(key=lambda r: r["updated_at"], reverse=True)
     if mode != "monitor":
-        rows.sort(key=lambda r: r["score"], reverse=True)
+        # a company: what is no news about it never stands above what is, whatever its score
+        rows.sort(key=lambda r: (not r.get("beside"), r["score"]), reverse=True)
     if subj.equity or mode != "monitor":
         # One sector driver per four company stories. Other subjects keep their top-ten cap.
         budget = min(sum(map(_direct, rows)) // 4, limit // 5) if subj.equity else len(rows)
@@ -1140,12 +1185,12 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
     # Apply literal company cutoffs to the same snapshot. Count distinct stories after filtering
     # and clustering, independent of small display limits. Weekend padding is for other subjects.
     windows = (48, 96, 168) if adaptive else (hours if subj.equity else _window(hours),)
-    min_direct = 14 if limit_default else 3
+    min_direct = 10 if limit_default else 3          # news of the company itself: a quiet name reaches further back, up to a week
     now = dt.datetime.now(dt.timezone.utc)
     for win in windows:
         rows = rank(subj, items, mode=mode, hours=win, now=now, limit=max(min_direct, limit) if adaptive else limit,
                     require_market=not (mode == "monitor" and str(feeds).lower() in ("official", "banks", *REGIONS)))
-        if sum(map(_direct, rows)) >= min_direct:
+        if sum(not r.get("beside") for r in rows) >= min_direct:
             break
     rows = rows[:limit]
     out = {"results": rows, "order": "time" if mode == "monitor" else "rank", "subject": subj.name, "sources": _sources(used, subj, rows)}
