@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import math
 import re
+from collections import Counter
 from functools import lru_cache
 
 import columns
@@ -112,6 +113,13 @@ def _declare(cell, row, data, args):
     period = _period(row, end) if date == "period_ending" else end
     entity = cell["entity"]
     if view == "financials":
+        # Reject unknown dimensions, even with a single row. Numeric provider
+        # lines may coexist with the attested subset but never name a new key.
+        from composite.equity.financials import _META
+        metadata = _META | set(IDENTITY) | {"source_provider", "taxonomy", "filing_form", "ltm_formula",
+                                           "accepted_date", "fx_source", "fx_date", "fx_rate", "fx_basis"}
+        if any(k not in metadata and val is not None and type(val) not in (float, int) for k, val in row.items()):
+            return
         if str(row.get("basis") or "").lower() not in ("", "4q", "annual", "fy", "basic", "diluted", "reported"):
             return
         if row.get("basis") == "4q" and not row.get("is_ltm"):
@@ -150,8 +158,8 @@ def _declare(cell, row, data, args):
         cell["unit"] = "shares" if field == "shares" else "USD"
     elif view == "cds_indices":
         entity = row["index"]
-        cell["unit"] = row.get("unit")
-    if not entity or not period or not cell["unit"]:
+        cell["unit"] = str(row.get("unit") or "")
+    if not isinstance(entity, str) or not entity or not period or not cell["unit"]:
         return
     if date and date not in ("period", "bucket") and end and not re.fullmatch(r"\d{4}-\d\d-\d\d", end):
         return
@@ -276,7 +284,6 @@ class Ledger:
                     args = {**args["params"], **args}
             view = data.get("view")
             if view in columns.CELL_KEYS and origin not in duplicates:
-                from collections import Counter
                 counts = Counter(_key(view, r) for r in (src.rows if ds else rows) if isinstance(r, dict))
                 duplicates[origin] = {k for k, count in counts.items() if count > 1}
             for field, value in shown.items():

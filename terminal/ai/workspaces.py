@@ -523,7 +523,7 @@ def _find(ws: dict, item_id) -> dict:
     raise WorkspaceError(f"No item {item_id!r} in this workspace.", "not_found")
 
 
-def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = None) -> tuple:
+def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = None, *, recipient=None) -> tuple:
     if not isinstance(changes, dict):
         raise WorkspaceError("changes must be an object.")
 
@@ -544,7 +544,7 @@ def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = 
             if changes.get("title") is not None:
                 spec["title"] = changes["title"]
             new = validate_card(spec, catalog)
-            if "title" in changes or "params" in changes:
+            if ("title" in changes or "params" in changes) and it.get("_recipient") != recipient:
                 it.pop("_recipient", None)
             for k in ("params", "title", "coverage"):
                 it[k] = new[k]

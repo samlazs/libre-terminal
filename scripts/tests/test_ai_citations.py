@@ -124,7 +124,7 @@ for text in ORDINARY:
 print("Review wordings", supported, "of", total)
 check(supported >= .9 * total, "ordinary presentation")
 
-for extra in (dict(approach="advanced"), dict(kind="guidance"), dict(segment="Cloud"), dict(holding="NVDA"),
+for extra in (dict(division="Cloud"), dict(approach="advanced"), dict(kind="guidance"), dict(segment="Cloud"), dict(holding="NVDA"),
               dict(maturity="2Y"), dict(strike=100), dict(tenor="1M"), dict(holder="Vanguard")):
     data = dict(APPLE, results=[dict(APPLE["results"][0], **extra)])
     check(not verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue]", [data])["verified"], str(extra))
@@ -133,6 +133,12 @@ for line in ("**10-year**\n", "This is false.\n", "Reported results:\n", "For an
 for ref in ("t1:2:revenue", "t1:1:net_income", "t2:1:revenue", "t1:1:made_up"):
     check(not verify.verify_numbers(f"AAPL FY2024 revenue = $391B[{ref}]", [APPLE])["verified"], ref)
 check(not verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue]", [dict(APPLE, view="x")])["verified"], "undeclared table")
+
+other = dict(APPLE, symbol="MSFT")
+check(not verify.verify_numbers("Revenue in FY2024 was $391B[t1:1:revenue]", [APPLE, other])["verified"],
+      "implicit subject across companies")
+check(not verify.verify_numbers("AAPL FY2024 revenue = $391B[t1:1:revenue] (SEC, 2024-11-01)", [APPLE])["verified"],
+      "filing date substituted for statement date")
 
 # Signed quantities from the Q1 cash statement, including the original outflow.
 cash = dict(symbol="AAPL", period_ending="2025-12-27", fiscal_period="Q1", fiscal_year=2026,

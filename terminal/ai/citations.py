@@ -21,6 +21,7 @@ def bind(text, items, refs, addressed):
     """Keep source text offsets independent of the model's markup."""
     i = start = 0
     heading = False
+    one_subject = len({f["entity"] for f in addressed.values() if f and not f.get("issue")}) == 1
     table = re.fullmatch(r"\| Period \| (\w+) \|\n\|---\|---\|\n((?:\| FY\d{4} \| [^|\n]+ \|\n?)+)", text)
     if table:
         start = table.start(2)
@@ -51,6 +52,10 @@ def bind(text, items, refs, addressed):
             if table:
                 phrase = table[1] + " in " + phrase.strip(" |").replace("|", "")
             phrase = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", phrase).replace("**", "")
+            item["one_subject"] = one_subject
+            source_date = re.search(r"\(SEC, (\d{4}-\d\d-\d\d)\)\.?$", phrase)
+            if source_date and source_date[1] != (addressed.get(item["ref"]) or {}).get("date"):
+                continue
             phrase = re.sub(r"(?:\s*\(SEC(?:, \d{4}-\d\d-\d\d)?\)|, source: SEC)\.?$", "", phrase)
             item["phrase"] = " ".join(phrase.strip(" .|").replace("_", " ").replace("’", "'").split()).casefold()
         start = sep.end()
@@ -170,7 +175,7 @@ def identity(item, f):
         rf"{entity} (?:reported )?{metric} {link} (?:in|on|for) {period}",
         rf"{entity} had @ {metric} on {period}",
     ]
-    if view == "financials":
+    if view == "financials" and item.get("one_subject"):
         forms.append(rf"{metric} (?:in|for) {period} {link}")
     if any(re.fullmatch(form, phrase) for form in forms):
         return ""

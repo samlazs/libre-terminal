@@ -897,22 +897,53 @@
         (m.content.endsWith("…") && seen.content.startsWith(m.content.slice(0, -1))));
     });
   }
-  function reviewBox(text, ctx, omit, current, preview, accept, dismiss) {
+  function onComputer(dest) {
+    if (!dest.provider.startsWith("local:")) return false;
+    try { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(dest.endpoint).hostname); }
+    catch (e) { return false; }
+  }
+  function joinedTarget(dest) {
+    var id = dest.provider.split(":")[1];
+    var names = { ollama: "Ollama", lmstudio: "LM Studio", openai: "OpenAI", anthropic: "Anthropic",
+      openrouter: "OpenRouter", gemini: "Gemini", claude: "Claude", codex: "Codex", custom: "Custom server",
+      groq: "Groq", deepseek: "DeepSeek", agy: "Antigravity", opencode: "OpenCode" };
+    var name = names[id] || id;
+    if (onComputer(dest)) return name + " on this computer";
+    var to = { claude: "Anthropic", codex: "OpenAI", gemini: "Google" }[id];
+    return to ? name + ", sent to " + to : [name, dest.model].filter(Boolean).join(" · ");
+  }
+  function cardKey(c) { return JSON.stringify([c.title, c.widgetId, c.view, c.params]); }
+  function selected(obj, excluded) {
+    return obj && Object.assign({}, obj, { cards: obj.cards.filter(function (c) { return !excluded.has(cardKey(c)); }) });
+  }
+  function reviewBox(text, ctx, omit, current, preview, accept, dismiss, excluded) {
     var modal, seq = 0, body = el("div", { class: "ai-proof-body" });
     var screen = el("input", { type: "checkbox", class: "ai-share-screen" });
     var history = el("input", { type: "checkbox", class: "ai-share-history" });
+    var held = el("input", { type: "checkbox", class: "ai-share-held" });
     var submit = el("button", { type: "button", class: "btn primary" }, text ? "Send question" : "Use choices");
-    var details = el("div", { "aria-live": "polite" });
-    screen.checked = !!ctx.obj;
+    var details = el("div", { "aria-live": "polite" }), heading = el("div"), choices = el("div", { class: "ai-share-cards" });
+    var original = current.screen, cards = original && original.cards || [];
+    screen.checked = !!original;
     history.checked = !omit;
     function close() { modal.close(); }
+    cards.forEach(function (card) {
+      var box = el("input", { type: "checkbox" }), id = cardKey(card);
+      box.checked = !excluded.has(id);
+      box.onchange = function () { if (box.checked) excluded.delete(id); else excluded.add(id); refresh(); };
+      var label = card.title || (card.view || card.widgetId).replace(/_/g, " ");
+      var params = card.params || {};
+      choices.appendChild(el("label", null, [box, [label, params.symbol || params.ticker].filter(Boolean).join(" · ")]));
+    });
+    function fold(label, value) {
+      return el("details", null, [el("summary", null, label), el("div", { class: "ai-share-text" }, value)]);
+    }
     function fill(j) {
       current = j;
-      var dest = j.destination;
-      details.replaceChildren(el("b", null, joinedTarget(dest)),
-        el("p", null, "Your question and the items below go to this AI. It can request more data through terminal tools."));
-      if (text) details.appendChild(el("div", { class: "ai-share-text" }, text));
-      if (screen.checked) details.appendChild(el("div", { class: "ai-share-text" }, j.evidence || "No screen details to share."));
+      heading.replaceChildren(el("b", null, joinedTarget(j.destination)),
+        el("p", null, "This AI receives your question and the selections below. It can also request data from the terminal."));
+      if (text) heading.appendChild(el("div", { class: "ai-share-text" }, text));
+      details.replaceChildren();
       if (history.checked) {
         var past = el("details", null, el("summary", null, "Earlier messages (" + j.history.length + ")"));
         j.history.forEach(function (m) {
@@ -920,22 +951,31 @@
         });
         details.appendChild(past);
       }
-      details.appendChild(el("details", null, [el("summary", null, "Desk ID and layout"), el("div", { class: "ai-share-text" }, j.desk)]));
+      if (j.evidence) details.appendChild(fold("Exact screen details", j.evidence));
+      details.appendChild(fold("Desk ID and layout", j.desk));
+      details.appendChild(fold("Connection details", [j.destination.model, j.destination.endpoint || j.destination.provider].filter(Boolean).join("\n")));
       submit.disabled = false;
     }
     function refresh() {
       var token = ++seq;
+      choices.hidden = !screen.checked;
+      held.disabled = !history.checked;
+      if (!history.checked) held.checked = false;
       submit.disabled = true; // lt-allow: the previous preview no longer describes the selected fields
       details.textContent = "Updating preview…";
-      preview(screen.checked, !history.checked).then(function (j) {
+      preview(screen.checked ? selected(original, excluded) : null, !history.checked, held.checked).then(function (j) {
         if (token === seq) fill(j);
       }, function (e) {
         if (token === seq) details.textContent = errText(e) + " Close and review again.";
       });
     }
-    screen.onchange = history.onchange = refresh;
-    body.append(el("div", { class: "ai-share-options" }, [
-      ctx.obj ? el("label", null, [screen, " Screen details"]) : null, el("label", null, [history, " Earlier messages on this desk"])
+    screen.onchange = history.onchange = held.onchange = refresh;
+    var location = original && [original.dashboard, original.tab].filter(Boolean).join(" › ");
+    body.append(heading, el("div", { class: "ai-share-options" }, [
+      original ? el("label", null, [screen, [location || "Screen", cards.length + (cards.length === 1 ? " card" : " cards")].join(" · ")]) : null
+    ]), choices, el("div", { class: "ai-share-options" }, [
+      el("label", null, [history, " Earlier messages and tables"]),
+      current.held ? el("label", null, [held, " Include messages from older chats or other connections"]) : null
     ]), details);
     var box = el("div", { class: "modal ai-share" }, [
       T.modalTitle("Review sharing", close), body, el("div", { class: "modal-acts" }, [
@@ -943,13 +983,11 @@
     ]);
     submit.onclick = function () {
       close();
-      accept(current, screen.checked, !history.checked);
+      accept(current, screen.checked, !history.checked, held.checked);
     };
     fill(current);
     modal = T.modal(box, dismiss, "Review sharing");
-  }
-  function joinedTarget(dest) {
-    return [dest.provider.replace(":", " · "), dest.model || "Default model", dest.endpoint].filter(Boolean).join(" · ");
+    if (excluded.size) refresh();
   }
   function send(text, withCtx, keyArg, force, onSent, stillCurrent) {
     text = String(text || "").trim();
@@ -963,18 +1001,24 @@
     }
     function context() { return withCtx !== false ? buildContext() : { obj: null, label: "" }; }
     var ctx = context(), snapshot = JSON.stringify(ctx.obj), prior = reviews.get(key), omit = !!(prior && prior.omit);
-    function preview(include, skip) {
+    var excluded = new Set(prior && prior.excluded);
+    function preview(obj, skip, held) {
       return postJSON("/api/ai/context-preview", { workspace_id: isDraftKey(key) ? null : key,
-        context: include ? ctx.obj : null, omit_history: skip }).then(function (j) {
+        context: obj, omit_history: skip, include_held: !!held }).then(function (j) {
         if (!j.preview_id || !j.destination || !j.destination.provider || !Array.isArray(j.history)) throw new Error("Sharing preview unavailable.");
         return j;
       });
     }
-    function scope(j) { return JSON.stringify([j.destination, j.evidence]); }
+    function scope(j) {
+      // Switching symbol on an already reviewed card keeps the same sharing choice.
+      return JSON.stringify([j.destination, j.screen], function (k, v) {
+        return (k === "symbol" || k === "ticker") && typeof v === "string" && /^[A-Z0-9.^=-]{1,16}$/.test(v) ? "<symbol>" : v;
+      });
+    }
     function valid() {
       return key === activeKey() && !A.turns[key] && (!stillCurrent || stillCurrent()) && JSON.stringify(context().obj) === snapshot;
     }
-    function accept(j, include, skip) {
+    function accept(j, include, skip, held) {
       reviewing = false;
       if (!valid()) { T.toast("Selection changed. Review sharing again.", true); return; }
       if (ctx.obj && !include) {
@@ -982,18 +1026,21 @@
         if (A.drawer) A.drawer.paintCtx();
       }
       lastScope = scope(j);
-      var review = { scope: lastScope, history: j.history, omit: skip };
+      var review = { scope: lastScope, history: j.history, omit: skip, held: !!held, excluded: Array.from(excluded) };
       reviews.set(key, review);
       if (!text) { paintChats(); return; }
       if (onSent) onSent();
-      enqueue(key, text, include ? ctx : { obj: null, label: "" }, j.preview_id, review);
+      var label = excluded.size && j.screen ? j.screen.cards.length + " selected cards" : ctx.label;
+      enqueue(key, text, { obj: j.screen, label: j.screen ? label : "" }, j.preview_id, review);
     }
     reviewing = true;
-    preview(!!ctx.obj, omit).then(function (j) {
+    preview(ctx.obj, omit).then(async function (full) {
+      var j = !force && excluded.size ? await preview(selected(full.screen, excluded), omit) : full;
       if (!valid()) { reviewing = false; T.toast("Selection changed. Review sharing again.", true); return; }
-      if (!force && scope(j) === lastScope && knownHistory(j.history, prior && prior.scope === lastScope && prior.history)) {
+      if (!force && (onComputer(j.destination) || (scope(j) === lastScope &&
+          knownHistory(j.history, prior && prior.scope === lastScope && prior.history)))) {
         accept(j, !!ctx.obj, omit);
-      } else reviewBox(text, ctx, omit, j, preview, accept, function () { reviewing = false; });
+      } else reviewBox(text, ctx, omit, full, preview, accept, function () { reviewing = false; }, excluded);
     }).catch(function (e) { reviewing = false; T.toast(errText(e) + " Review sharing and try again.", true); });
   }
   function enqueue(key, text, ctx, previewId, review) {
@@ -1004,7 +1051,7 @@
     msgs.push({ role: "user", text: text, context_label: ctx.label || "", tools: [] });
     var msg = { role: "assistant", text: "", tools: [], live: true };
     msgs.push(msg);
-    var body = { message: text, preview_id: previewId, omit_history: review.omit };
+    var body = { message: text, preview_id: previewId, omit_history: review.omit, include_held: review.held };
     if (!isDraftKey(key)) body.workspace_id = key;
     if (ctx.obj) body.context = ctx.obj;
     var entry = { id: null, ctl: null, key: key, review: review, wsId: isDraftKey(key) ? null : key, msg: msg, body: body, started: false, done: false };
@@ -1271,8 +1318,8 @@
       if (m.final.links_removed) foot.appendChild(el("span", { class: "muted small" }, m.final.links_removed + " link" + (m.final.links_removed === 1 ? "" : "s") + " removed"));
       box.appendChild(foot);
     } else if (m.text) {
-      copyText = String(m.text);
-      var md = renderMarkdownSafe(m.text, null, null);                   // live: formatted as it streams, verified at the end
+      copyText = String(m.text).replace(/\[t\d+:[1-9]\d{0,6}:[A-Za-z_][\w.]{0,95}\]/g, "");
+      var md = renderMarkdownSafe(copyText, null, null);                   // live: formatted as it streams, verified at the end
       if (running) md.classList.add("streaming");
       box.appendChild(md);
     } else if (m.queued) {

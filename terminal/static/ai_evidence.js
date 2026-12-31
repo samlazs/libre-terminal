@@ -7,6 +7,7 @@
     "Matched to source": "match", "Calculated": "calc", "Unclear": "unclear", "Conflict": "conflict", "Not found": "missing"
   };
   var reasons = {
+    uncited: "The AI did not cite a cell for this number.", amount: "The amount differs from the cited cell.",
     sign: "The signs differ.", scale: "The scales differ.", scope: "The reporting scope differs.",
     period: "The periods differ.", entity: "The companies differ.", metric: "The items differ.",
     currency: "The currencies differ.", unit: "The units differ.", absent: "No matching figure in the data shown to the AI.",
@@ -28,15 +29,33 @@
   function joined(items) {
     return items.filter(function (x, i) { return x && items.indexOf(x) === i; }).join(" · ") || "Unavailable";
   }
-  function fields(c) {
-    var ctx = c.context || {}, rows = [];
+  function display(s) {
+    return String(s || "").replace(/_/g, " ").replace(/^./, function (ch) { return ch.toUpperCase(); });
+  }
+  function fields(c, internal) {
+    var ctx = c.context || {}, rows = [], dims = c.dimensions || {};
     if (c.issue === "excerpt") return [["Text only", c.field], ["Reference", c.id]];
-    rows.push(["Company", joined([ctx.name, c.entity])], ["Period", joined([c.period, ctx.period_ending, ctx.date])],
-      ["Basis", joined([c.basis, c.scope, ctx.accounting_standard, ctx.segment])],
-      ["As of", joined([c.as_of, ctx.as_of, c.stale && "Stale"])]);
-    if (ctx.reported_currency || ctx.presentation_currency) rows.push(["Currency", joined([
-      ctx.reported_currency && "Reported in " + ctx.reported_currency, ctx.presentation_currency && "Shown in " + ctx.presentation_currency])]);
-    if (c.dataset != null && Number.isInteger(c.row)) rows.push(["Row", joined([c.dataset, String(c.row + 1), c.field])]);
+    function add(label, values) {
+      if (values.some(Boolean)) rows.push([label, joined(values)]);
+    }
+    add("Subject", [ctx.name, c.entity]);
+    if (c.period !== c.date) add("Period", [c.period]);
+    add(c.date_kind || "Period end", [c.date || ctx.period_ending || ctx.date]);
+    add("Filed", [ctx.filing_date]);
+    add("Price date", [ctx.price_date]);
+    add("Basis", [c.basis, c.scope, ctx.accounting_standard, c.sign]);
+    Object.keys(dims).forEach(function (k) {
+      if ([c.basis, c.entity, c.period].indexOf(dims[k]) === -1) add(display(k), [dims[k]]);
+    });
+    add("Data as of", [c.as_of, c.stale && "Stale"]);
+    add("Currency", [ctx.reported_currency && "Reported in " + ctx.reported_currency,
+      ctx.presentation_currency && "Shown in " + ctx.presentation_currency]);
+    if (c.dataset != null && Number.isInteger(c.row)) {
+      var table = { financials: "Financial statements", holders_13f: "13F holders", yield_curve_table: "Yield curve",
+        capital_alloc: "Capital allocation", calc: "Calculation", sec_ftd: "Failures to deliver" };
+      add("Row", [table[c.view] || display(c.view) || "Source table", "row " + (c.row + 1), c.heading || display(c.label || c.field)]);
+      if (internal) add("Cell", [c.dataset, String(c.row + 1), c.field]);
+    }
     return rows;
   }
   function sources(c, safe) {
@@ -49,11 +68,14 @@
     });
     return out;
   }
-  function describe(f, safe, visit) {
-    function row(c, label) {
-      var name = joined([label, c.label || c.field]);
-      visit(name, value(c), fields(c), sources(c, safe), c.expression);
-      Object.keys(c.inputs || {}).forEach(function (key) { row(c.inputs[key], key); });
+  function describe(f, safe, visit, internal) {
+    function row(c, label, shared) {
+      var name = joined([label, c.heading || display(c.label || c.field)]);
+      var all = fields(c, internal);
+      var rows = all.filter(function (r) { return !shared || shared[r[0]] !== r[1]; });
+      visit(name, value(c), rows, sources(c, safe), c.expression);
+      var common = Object.fromEntries(all);
+      Object.keys(c.inputs || {}).forEach(function (key) { row(c.inputs[key], internal ? key : "", common); });
     }
     if (f.fact) row(f.fact);
     else (f.candidates || []).forEach(function (c, i) { row(c, "Possible match " + (i + 1)); });
@@ -63,7 +85,7 @@
     describe(f, safe, function (name, amount, rows, links, expression) {
       lines.push([name, amount, expression].filter(Boolean).concat(rows.map(function (r) { return r.join(" "); }),
         links.map(function (s) { return s.filter(Boolean).join(" "); })).join(" · "));
-    });
+    }, true);
     return lines.join("\n");
   }
   function open(figures, index, safe, copy) {
@@ -120,17 +142,25 @@
     });
     function show(i) { open(figures, i, safe, copy); }
     function mark(i, str) {
-      var f = figures[i], label = f.raw + ", " + f.state;
+      var f = figures[i], c = f.fact;
+      var label = joined([f.raw, f.state, c && c.entity, c && (c.heading || display(c.label)),
+        c && c.period, c && Object.values(c.dimensions || {}).join(" · ")]);
       return el("button", { class: "ai-figure " + states[f.state], type: "button", "aria-haspopup": "dialog",
-        "aria-label": label, title: f.state, onclick: function () { show(i); } }, str);
+        "aria-label": label, title: label, onclick: function () { show(i); } }, str);
     }
     var summary = el("div", { class: "ai-proof-summary" });
-    Object.keys(states).forEach(function (state) {
+    var problems = ["Conflict", "Not found", "Unclear"], counts = [];
+    problems.forEach(function (state) {
       var n = figures.filter(function (f) { return f.state === state; }).length;
-      if (n) summary.appendChild(el("button", { type: "button", class: states[state], onclick: function () {
-        show(figures.findIndex(function (f) { return f.state === state; }));
-      } }, n + " " + (state === "Matched to source" ? "matched" : state.toLowerCase())));
+      if (n) counts.push(n + " " + state.toLowerCase() + (state === "Conflict" && n > 1 ? "s" : ""));
     });
+    if (figures.length) {
+      var first = problems.find(function (state) { return figures.some(function (f) { return f.state === state; }); });
+      var total = figures.length + (figures.length === 1 ? " figure" : " figures");
+      summary.appendChild(el("button", { type: "button", onclick: function () {
+        show(first ? figures.findIndex(function (f) { return f.state === first; }) : 0);
+      } }, counts.length ? counts.join(", ") + " of " + total : total + " checked"));
+    }
     if (figures.length !== rows.length) summary.appendChild(el("span", null, "Some figure evidence is unavailable."));
     return { ranges: figures.map(function (f, i) { return [f.start, f.end, i]; }), mark: mark, raws: [],
       summary: summary.childElementCount ? summary : null,

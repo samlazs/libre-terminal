@@ -448,7 +448,7 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
         ws, item_id = workspaces.add_card(wid, args, recipient=ctx.store.audience)
     elif name == "workspace_update_card":
         changes = {k: args[k] for k in ("params", "title", "x", "y", "w", "h") if k in args}
-        ws, item_id = workspaces.update_card(wid, args["card_id"], changes)
+        ws, item_id = workspaces.update_card(wid, args["card_id"], changes, recipient=ctx.store.audience)
     elif name == "workspace_add_kpi_strip":
         ws, item_id = workspaces.add_kpi_strip(wid, args, _bind_cache(ctx))
     elif name == "workspace_remove_card":

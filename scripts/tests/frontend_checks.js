@@ -5590,7 +5590,7 @@ window.__fcPromise = (async function (T) {
       if (su === "/api/ai/workspaces/ws-dcf1") return json({ workspace: { id: "ws-dcf1", v: 1, title: "AAPL DCF", created: 3, updated: 4, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
       if (su === "/api/ai/workspaces/ws-dcf2") return json({ workspace: { id: "ws-dcf2", v: 1, title: "MSFT DCF", created: 5, updated: 6, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
       if (su === "/api/ai/context-preview") return json({ preview_id: "projected", destination: { provider: "local:ollama" },
-        history: [], evidence: JSON.parse(body).context ? "Card selection" : "", desk: "Current desk" });
+        history: [], screen: JSON.parse(body).context, evidence: JSON.parse(body).context ? "Card selection" : "", desk: "Current desk" });
       if (su === "/api/ai/chat") {
         var reqBody = {};
         try { reqBody = JSON.parse(body || "{}"); } catch (e) {}
