@@ -5916,6 +5916,13 @@ window.__fcPromise = (async function (T) {
       T.desks.remove(T.S.cur.tabs[0].items.find(function (it) { return it.uid === "ai-t1"; }));
       ok(await until(function () { return !blockNode("ai-t1"); }), "desk: removing a block goes through the server");
       ok(JSON.parse(posts["/api/ai/workspaces/ws1/update"]).remove[0] === "t1", "desk: remove sends the block's id");
+      ok(T.desks.stepWords({ by: "answer", added: ["g1", "g2"], changed: ["b1"] }) === "the last answer (2 blocks added, 1 block changed)" && T.desks.stepWords({ by: "hand", moved: ["g1"] }) === "your last change (blocks moved)", "desk: a step is described by what it did");
+      ok(head("Undo").disabled && head("Undo").title === "Nothing to undo" && head("Redo").disabled, "desk: with no step kept there is nothing to undo");
+      var find = document.getElementById("dash-filter") || document.querySelector("#sidebar input");
+      find.value = "zzz"; find.dispatchEvent(new Event("input", { bubbles: true }));
+      ok(await until(function () { return !document.querySelector(".desk-item"); }), "desk: the filter over the list goes for desks too");
+      find.value = ""; find.dispatchEvent(new Event("input", { bubbles: true }));
+      ok(await until(function () { return document.querySelector(".desk-item[data-desk='ws1']"); }), "desk: and gives them back");
       // several questions at once: each has its page, one that ends in the background does not take over
       T.desks.open(null);
       ok(await until(function () { return location.hash === "#/desk/new" && main.parentNode.querySelector(".ai-starter.landing"); }), "a new desk asks for a question");

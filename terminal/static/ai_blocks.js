@@ -4,7 +4,6 @@
 (function (T) {
   "use strict";
   var el = T.el, kit = T.aiKit, renderMarkdownSafe = kit.markdown, sourcePills = kit.sourcePills, verifyPill = kit.verifyPill;
-  function noop() {}
   function fmtCell(v) {
     if (typeof v === "number" && isFinite(v)) {
       var a = Math.abs(v);
@@ -277,7 +276,7 @@
       data.forEach(function (t, i) { t.x.forEach(function (x, k) { rows[at.get(x)][i + 1] = t.y[k]; }); });
       return lines([[it.x_label || T.prettyField(String(it.x_field || "x"))].concat(data.map(function (t) { return t.name; }))].concat(rows.map(function (r) { return data.reduce(function (o, _, i) { o.push(r[i + 1]); return o; }, [r[0]]); })), sep);
     }
-    return { node: plot, draw: draw, csv: csv, plot: function () { return drawn && plot.data ? plot : null; }, destroy: function () { if (drawn && window.Plotly && plot.data) { try { window.Plotly.purge(plot); } catch (e) { /* gone */ } } } };
+    return { node: plot, draw: draw, csv: csv, plot: function () { return drawn && plot.data ? plot : null; }, destroy: function () { if (drawn && window.Plotly && plot.data) { try { window.Plotly.purge(plot); } catch (e) { /* gone */ } } } };      // lt-allow: the plot went with its card
   }
   function textBody(it) {
     var md = renderMarkdownSafe(it.markdown, it.verification, it.allowed_urls);
@@ -367,7 +366,7 @@
       function keep() {
         if (box.value === was) return close();
         if (!box.value.trim()) { why.textContent = "An empty text is not kept. Remove the block instead."; return; }
-        save.disabled = true;
+        save.disabled = true;      // lt-allow: until the server answers
         host.write(c, box.value).then(close, function (e) { save.disabled = false; why.textContent = e.message; });
       }
       save.onclick = keep;
@@ -394,7 +393,7 @@
     return foot;
   }
   function renderSavedBlocks(container, blocks, wsId) {
-    if (!container) return { destroy: noop };
+    if (!container) return null;
     if (container._aiView) container._aiView.destroy();
     container.textContent = "";
     var parts = [], head = el("div", { class: "ai-saved-head" }, [el("span", { class: "muted small" }, "From a desk · data as captured when saved")]);

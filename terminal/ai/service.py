@@ -677,8 +677,8 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
                     **binding, "outcome": state, "error": message, **({"changes": changes} if changes else {}),
                     "tools": list(turn.ctx.trace)[:30]})
                 emit("workspace", {"workspace": workspaces.public(workspaces.get(turn.workspace_id))})
-            except (OSError, workspaces.WorkspaceError):
-                pass
+            except (OSError, workspaces.WorkspaceError) as e:
+                audit("outcome_not_saved", turn=turn.id, message=str(e))
         emit("error", {"kind": kind, "message": message, **({"changes": changes} if changes else {})})
     try:
         if not isinstance(message, str) or not message.strip():

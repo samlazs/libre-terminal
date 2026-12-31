@@ -342,7 +342,7 @@ def _mutate(ws_id: str, fn, *, turn: str | None = None, hand: bool = False, same
                     return None
                 try:
                     change(base, json.loads(json.dumps(base)))
-                except WorkspaceError:
+                except WorkspaceError:  # lt-allow: what does not fit the desk as it was before the answer stays part of the answer's step
                     return None
                 return base
             if hand and ws.get("_open"):

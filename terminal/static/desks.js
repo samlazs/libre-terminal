@@ -199,7 +199,7 @@
     function step(way) {
       var key = here(), ws = cache[key], s = ws && ws[way + "_step"];
       if (!s || running(key)) return;
-      send(key, way, { step: s.id }).catch(function () {});
+      send(key, way, { step: s.id }).catch(function () {});      // lt-allow: send() has said why
     }
     /** What a step did, in a few words: "last answer: 4 added, 1 changed". */
     function stepWords(s) {
@@ -295,7 +295,7 @@
     }
     function rename() {
       var key = here(), ws = cache[key];
-      if (ws) T.ask("Rename desk", ws.title, "Rename").then(function (v) { if (v) send(key, "update", { title: v }).catch(function () {}); });
+      if (ws) T.ask("Rename desk", ws.title, "Rename").then(function (v) { if (v) send(key, "update", { title: v }).catch(function () {}); });      // lt-allow: send() has said why
     }
     function del() {
       var key = here(), name = S.cur.name, kept = saved(key).length;
@@ -441,14 +441,14 @@
       var m = e.data || {};
       if (!m.id) return;
       if (m.gone) return forget(m.id);
-      if (cache[m.id] && cache[m.id].rev < m.rev) return void fetchOne(m.id).catch(function () {});
+      if (cache[m.id] && cache[m.id].rev < m.rev) return void fetchOne(m.id).catch(function () {});      // lt-allow: asked again when the page is seen
       clearTimeout(load.soon); load.soon = setTimeout(load, 400);
     };
     document.addEventListener("visibilitychange", function () {
       if (document.hidden || !list) return;
       load();
       var key = here();
-      if (key && !isDraft(key)) fetchOne(key).catch(function () {});
+      if (key && !isDraft(key)) fetchOne(key).catch(function () {});      // lt-allow: the page keeps what it has; the status line says when the server is gone
     });
     document.addEventListener("keydown", function (e) {
       if (!onDesk() || e.altKey || !(e.ctrlKey || e.metaKey) || String(e.key).toLowerCase() !== "z" && String(e.key).toLowerCase() !== "y") return;

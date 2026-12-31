@@ -450,7 +450,7 @@
   function activeTurnCount() { return Object.keys(A.turns).filter(function (k) { var t = A.turns[k]; return t && t.started && !t.done; }).length; }
   function keepUnsent(key, text) {
     if (text) A.unsent[key] = text; else delete A.unsent[key];
-    try { sessionStorage.setItem(UNSENT_KEY, JSON.stringify(A.unsent)); } catch (e) { /* stays for as long as this page does */ }
+    try { sessionStorage.setItem(UNSENT_KEY, JSON.stringify(A.unsent)); } catch (e) { /* stays for as long as this page does */ }      // lt-allow: a browser without room only loses it on a reload
   }
   /** "running" | "queued" | "unread" | "idle" for a desk's mark in the list. */
   function deskState(key) {
