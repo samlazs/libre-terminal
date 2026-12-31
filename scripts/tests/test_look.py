@@ -69,6 +69,34 @@ for look in ("pro", "glass"):
             got = contrast(ink[text], over(ink[fill], ink[ground]))
             check(got >= 4.5, f"{look}: --{text} in a control filled with --{fill} on --{ground} reads at 4.5 or better ({got:.2f})")
 
+# ---- Glass lets the page show through what lies over it: ink on the sheet, whatever is behind
+def frosted(colour: str, lens: bool) -> str:
+    """What the glass makes of a wide area of one colour, by the formulas of the filter functions: with the lens, or dimmed evenly without."""
+    rgb = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    for name, value in re.findall(r"(\w+)\(([\d.]+)\)", glass["frost"] + ("" if lens else glass["dim"])):
+        k = float(value)
+        grey = sum(c * w for c, w in zip(rgb, (0.213, 0.715, 0.072)))
+        rgb = [min(1, max(0, {"saturate": grey + (c - grey) * k, "contrast": (c - 0.5) * k + 0.5, "brightness": c * k}[name])) for c in rgb]
+    if lens:
+        steps = len(tones["R"]) - 1
+        at = [min(int(c * steps), steps - 1) for c in rgb]
+        rgb = [t[i] + (t[i + 1] - t[i]) * (c * steps - i) for c, i, t in zip(rgb, at, tones.values())]
+    return "#" + "".join(f"{round(c * 255):02x}" for c in rgb)
+
+
+tones = {c: [float(x) for x in values.split()] for c, values in re.findall(r'([RGB]): "([^"]+)"', script.split("var TONES = ", 1)[1].split(";", 1)[0])}
+glass = named(':root[data-style="glass"]')
+rule = re.search(r":is\(\.modal, \.pop, #chat-drawer\) \{ (--surface-1.*?)\}", sheet, re.S).group(1)
+ink = {**both, **glass, **{k: glass.get(v[6:-1], v) if v.startswith("var(") else v for k, v in re.findall(r"--([\w-]+):\s*([^;]+);", rule)}}
+share = int(glass["sheet-fill"][7:9], 16) / 255
+check(share <= 0.3 and "blur(" in glass["frost"] and float(glass["bar-veil"]) <= 0.45 and min(t[1] for t in tones.values()) >= 0.2, f"Glass is see-through: a sheet hides {share:.0%} of what is behind it, the scrolled bar {glass['bar-veil']}")
+for behind, colour in (("a white document", "#ffffff"), ("the bright sky", "#3267a5"), ("a green cell", "#0a7a14"), ("a red cell", "#a02c2c"), ("a dark page", "#13171a")):
+    for lens in (True, False):
+        ground = over(glass["sheet-fill"], frosted(colour, lens))
+        for text in ("text", "text-2", "muted", "empty", "accent", "link", "up", "down", "warn"):
+            got = contrast(ink[text], ground)
+            check(got >= 4.5, f"glass: --{text} on a sheet over {behind} reads at 4.5 or better, {'with' if lens else 'without'} the lens ({got:.2f})")
+
 kit = re.sub(r"/\*.*?\*/", "", (STATIC / "kit.css").read_text(encoding="utf-8"), flags=re.S)
 depth, start, outer = 0, 0, []
 for i, ch in enumerate(kit):

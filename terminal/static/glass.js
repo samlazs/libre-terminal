@@ -142,6 +142,14 @@ window.T = window.T || {};
     ctx.putImageData(px, 0, 0);
     return c.toDataURL("image/png");
   }
+  // Tones behind the glass: the dark page comes through nearly as it is, a white document is held at a third of its light.
+  // Blue weighs little in how light a ground is, so it may stay stronger: the glass keeps the colour of the sky.
+  var TONES = { R: "0 .22 .29 .32 .33", G: "0 .23 .3 .32 .33", B: "0 .25 .44 .5 .5" };
+  function hold() {
+    var f = svg("feComponentTransfer", {});
+    Object.keys(TONES).forEach(function (c) { f.append(svg("feFunc" + c, { type: "table", tableValues: TONES[c] })); });
+    return f;
+  }
   function lens(node) {
     var w = node.offsetWidth, h = node.offsetHeight, f = lenses.get(node);
     if (!w || !h) return;
@@ -149,7 +157,7 @@ window.T = window.T || {};
       var id = "lt-lens-" + (++serial);
       f = svg("filter", { id: id, x: 0, y: 0, width: "100%", height: "100%", "color-interpolation-filters": "sRGB" });
       f.append(svg("feImage", { x: 0, y: 0, preserveAspectRatio: "none", result: "n" }),
-        svg("feDisplacementMap", { in: "SourceGraphic", in2: "n", scale: node === stack ? 8 : 20, xChannelSelector: "R", yChannelSelector: "G" }));
+        svg("feDisplacementMap", { in: "SourceGraphic", in2: "n", scale: node === stack ? 8 : 20, xChannelSelector: "R", yChannelSelector: "G" }), hold());
       bank.append(f); lenses.set(node, f);
       node.style.setProperty("--lens", "url(#" + id + ")");
     }
