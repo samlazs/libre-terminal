@@ -108,6 +108,22 @@ def T(name, rows=None, auto=None, columns=None, cols=2, groups=None, h=None, who
     return {"name": name, "whole": whole, "rows": rows or [], "auto": auto or [], "columns": columns, "cols": cols, "groups": groups, "h": h}
 
 
+def STACKS(top, *columns):
+    """One row across the page and, under it, columns of cards: [(width, [specs])]. Returned as one row of cards with their places."""
+    y0, x, out = max((s["h"] for s in top), default=0), 0, []
+    for s in top:
+        out.append(dict(s, at=(x, 0)))
+        x += s["w"]
+    x = 0
+    for width, specs in columns:
+        y = y0
+        for s in specs:
+            out.append(dict(s, w=width, at=(x, y)))
+            y += s["h"]
+        x += width
+    return [out]
+
+
 def D(did, name, section, desc, tabs, groups=None, more=None):
     return {"id": did, "name": name, "section": section, "desc": desc, "tabs": tabs, "groups": groups or [], "more": more or []}
 

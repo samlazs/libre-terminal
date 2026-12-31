@@ -14,6 +14,7 @@ import day_close
 from ..core.cache import REFRESH_SINCE
 from ..core.http import FAILURES, note_failure
 from ..core.series import UnitCloses, daily_move, unit_factor, verified_unit
+from . import cboe
 
 # ---------------------------------------------------------------- price history
 class PriceHistory(dict):
@@ -174,7 +175,22 @@ def _cash_scale(sym, bars):
     return verified_unit(None, [k for k in (.01, 1, 100) if .15 <= cash * k / price * 100 / yld <= 3])
 
 
+def _cboe_bars(symbol, start, interval):
+    try:
+        return cboe.bars(symbol, start, interval)
+    except C.CompositeError as e:
+        C.partial_from(e, f"Cboe {symbol.lstrip('^')}")
+        return []
+
+
 def _fetch_history(symbols, start, interval, _retry=True):
+    own = [s for s in symbols if cboe.held(s)]
+    if own:
+        rest = [s for s in symbols if s not in own]
+        out = C.PriceHistory({s: [(b[0], b[4]) for b in _cboe_bars(s, start, interval)] for s in own})
+        if rest:
+            out.merge(C._fetch_history(rest, start, interval, _retry))
+        return out
     try:
         rows = C.api(C.V5, "equity/price/historical", _timeout=25, symbol=",".join(symbols), provider="yfinance", start_date=start, interval=interval)
     except C.CompositeError:
@@ -721,6 +737,9 @@ def _usd_rates(currencies):
 def _ohlc(symbol, start, interval):
     """[[date, open, high, low, close, volume, distribution], ...] from Yahoo, kept 5 minutes (distribution: the cash
     distribution with that ex-date, None on other days)."""
+    if cboe.held(symbol):
+        return [[*b, None, None] for b in cboe.bars(symbol, start, interval)]
+
     def run():
         rows = None
         for attempt in range(2):

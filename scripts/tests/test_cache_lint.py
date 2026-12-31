@@ -17,6 +17,7 @@ ALLOWED = {
     "composite/core/figures.py::add_recession_shading": "the chart says so in a visible note ('Recession shading unavailable')",
     "composite/equity/earnings.py::_options_chain": "provider chain (Nasdaq -> Yahoo -> Cboe); a miss on every provider is held 1 minute",
     "composite/markets/prices.py::_fetch_history": "retried symbol by symbol below; history() reports symbols still missing",
+    "composite/markets/prices.py::_own_contracts.again": "a refresh behind an answer already given: the kept copy stands and says its age",
     "composite/markets/prices.py::_ohlc.run": "retried once; an empty result raises below",
     "composite/rates/curves.py::market_quotes.run": "a market yield that does not answer leaves its marker or cell empty beside the official one; the views say so when none answers",
     "composite/equity/filing_pages.py::_quiet": "a page fetched ahead of its use: the view asks for it again when it needs it, and says there what is missing",

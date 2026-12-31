@@ -538,4 +538,6 @@ def calendar(country=None, window=None, day=None, start_date=None, end_date=None
               "controls": {"window": shown, "day": start.isoformat() if shown == "day" else ""}}
     if notes:
         answer["notes"] = notes
+    if shown == "upcoming" and rows and rows[0]["report_date"] > base.isoformat():
+        answer["convention"] = econcal.NONE_TODAY
     return answer

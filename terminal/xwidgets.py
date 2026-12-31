@@ -130,8 +130,8 @@ def _p(name, label, value, desc="", typ="text", **kw):
 SURPRISE_TIP = ("(Reported - consensus) / |consensus|. n.m. (not meaningful): the estimate is zero, or so close to it that the difference is more than "
                 "ten times the estimate.")
 RET_TIP = ("Price returns exclude distributions. Total returns reinvest distributions. Gross TR indices reinvest dividends "
-           "before tax. Check the row basis on mixed boards. Yield changes are in basis points. Futures (=F): change in Yahoo's "
-           "stitched front-month price, which jumps at each roll.")
+           "before tax. Check the row basis on mixed boards. Yield changes are in basis points. Futures (=F): change of the "
+           "contract named in the row, never from one contract to the next.")
 
 
 def widgets():
@@ -254,6 +254,14 @@ def widgets():
                  _col("description", "Description", "text", "The primary document's description as filed.", hide=True, showIfAny=True)]),
         _w("x_snapshot", "Company Snapshot", "The company on one screen: what it does, price and valuation, profitability and growth, analyst consensus and target, next earnings.",
            "markdown", "/x/snapshot", [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker.")], "Fundamentals", YAHOO, w=24, h=24, refetch=900000),
+        _w("x_company_latest", "Latest and next", "What happened last at a company and what comes next, one line each with its day: the next report, the last one against the "
+           "consensus, the newest SEC filing (8-K, 6-K) or Canadian release, the newest change of an analyst's rating or target, the ex-dividend date. "
+           "Click a line's name to open its tab.",
+           "table", "/x/company_latest", [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker.")], "Fundamentals", ["Yahoo Finance", "SEC EDGAR", "TMX"], w=16, h=8, refetch=900000,
+           cols=[_col("what", "What", "text", "Click to open the tab with the details.", pinned="left", renderFn="cellOnClick",
+                      renderFnParams={"actionType": "groupBy", "groupBy": {"paramName": "__tab", "valueField": "_tab"}}),
+                 _col("date", "Day", "dateString", "The day it is due, or the day it happened."), _col("said", "In short", "text"),
+                 _col("url", "Document", "text", "The filing or release itself.", linkLabel="Open", showIfAny=True)]),
         _w("x_earnings", "Earnings: expected vs reported", "The latest report (or the one picked) as a desk follows it: EPS and revenue consensus (mean, range, "
            "analysts) against what was reported and the surprise, the press release, the market's reaction (after hours on the day), the consensus for "
            "the quarter the company guides for, and the track record.",
@@ -685,7 +693,7 @@ def widgets():
                  _col("symbol", "Symbol", "text", "Click to open the company. Blank where the source's ticker has no unambiguous Yahoo Finance "
                       "spelling (listings outside the U.S. and Japan).", pinned="left", **OPEN_SYMBOL),
                  _col("name", "Company", "text"), _col("country", "Country", "text", "Country of the listing (not always the company's home)."),
-                 _col("reporting_time", "Time", "text", "Before market open or after market close; blank when the source does not say."),
+                 _col("reporting_time", "Time", "text", "Before market open or after market close; blank when the source does not say.", showIfAny=True),
                  _col("eps_consensus", "EPS est.", tip="Consensus EPS forecast, in Ccy (blank Ccy: as the source publishes it, see the note).", decimalPlaces=2, maxDecimals=4),
                  _col("eps_actual", "EPS", tip="Reported EPS. Green: beat, red: miss (Investing.com's rating).", decimalPlaces=2, maxDecimals=4,
                       renderFn="textClass", renderFnParams={"field": "eps_result", "classes": {"Beat": "pos", "Miss": "neg"}}),

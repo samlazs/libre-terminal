@@ -1,4 +1,5 @@
 from ..dsl import (
+    STACKS,
     W,
     C,
     LIB,
@@ -21,16 +22,17 @@ DASHBOARDS = [
         # Tab order follows how an analyst works a name (layout review 1.2): what it is, how it trades against peers, what it earns,
         # what it is worth, who owns and shorts it, events and options, then the raw filings.
         # DES: chart, snapshot and company news first, consensus and recent analyst actions beside them, comps below
-        T("Overview", columns=[(24, [W("yfinance/tv_widget/view", h=22), X("snapshot", h=26)]),
-                               (16, [NEWS(h=22, subject="symbol", title="Company news"), W("equity/estimates/consensus", h=12, title="Analyst consensus"),
-                                     W("equity/estimates/price_target", h=14, title="Latest analyst actions", **ANALYST_ACTIONS)])],
-          rows=[[X("comps", 40, 18, title="Comparable companies")]]),
-        # the peers' multiples and their risk together, then the three record cards (metrics, quote, profile) side by side
-        T("Price & Peers", rows=[[X("chart", 40, 24, compare="^GSPC", view="pct", period="1Y")],
-                                 [X("comps", 40, 18)], [W("x:risk_stats", 40, 13, wid="x_peer_risk")],
-                                 [W("equity/fundamental/metrics", 14, 16), W("equity/price/quote", 13, 16), W("equity/profile", 13, 16, title="Company profile")],
-                                 [W("equity/price/historical", 20, 20), W("yfinance/asset_info/view", 20, 20)]],
-          auto=["equity/compare/peers", "equity/compare/groups", "equity/price/nbbo"]),
+        # who it is and what it is worth (one card), what happened and what comes next (Latest, the news), how it is priced beside its peers
+        T("Overview", rows=STACKS([X("snapshot", 40, 12)],
+            (24, [W("yfinance/tv_widget/view", h=26)]),
+            (16, [X("company_latest", h=10), NEWS(h=16, subject="symbol", title="Company news", compact=True)]),
+        ) + [[X("comps", 40, 21, title="Comparable companies", cols=["name", "symbol", "mcap_usd", "pe", "fwd_pe", "ev_ebitda", "ev_sales", "pb", "gross_margin", "op_margin", "rev_growth",
+                                                                    "eps_growth", "roe", "div_yield", "ret_1y", "note"])]]),
+        # how it moved against the market, how steadily beside its peers, and what those peers cost: one screen. The sources' own records in one card below
+        T("Price & Peers", rows=[[X("chart", 25, 21, compare="^GSPC", view="pct", period="1Y"), W("x:risk_stats", 15, 21, wid="x_peer_risk")],
+                                 [X("comps", 40, 22)],
+                                 [LIB("Price data and records", ["equity/price/historical", "equity/price/quote", "equity/fundamental/metrics", "equity/profile", "yfinance/asset_info/view",
+                                                                 "equity/compare/peers", "equity/compare/groups", "equity/price/nbbo"], w=40, h=20, first="equity/price/historical")]]),
         # the three statements (SEC filings for U.S. filers, Yahoo elsewhere, with an LTM / MRQ column beside the fiscal years),
         # then segment revenue from SEC filings (keyless, U.S. filers; the former Segments & KPIs tab, layout review 1.2); the
         # KPI endpoints after it need legacy V4 (FMP / Intrinio)
@@ -75,7 +77,8 @@ DASHBOARDS = [
             [X("ownership", 40, 13)],
             [X("top_holders", 24, 19), X("holder_moves", 16, 19, mk=["us"])],
             [X("insider_people", 24, 17, mk=["us"]), X("insider_flow", 16, 17, mk=["us"])],
-            [X("holders_13f", 20, 14, mk=["us"]), W("yfinance/ownership/mutual_fund", 20, 14, title="Top Mutual-Fund Holders", sort="percent_held:desc")],
+            [X("holders_13f", 14, 14, mk=["us"]), W("yfinance/ownership/mutual_fund", 13, 14, title="Top Mutual-Fund Holders", sort="percent_held:desc"),
+             W("etf/equity_exposure", 13, 14, title="ETFs that hold it", sort="weight:desc", cols=["etf_symbol", "etf_name", "weight"], mk=["us"])],
             [X("schedule_13d", 40, 9, title="5%+ Holders (Schedule 13D / 13G)", mk=["us"])],
             [X("insider_trades", 40, 15)],
             [W("equity/fundamental/management", 20, 12), W("sec/executive_compensation", 20, 12, compact=True, mk=["us"])],

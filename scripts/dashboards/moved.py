@@ -512,6 +512,41 @@ MOVED_UIDS = {
     "2.0": {
         # Global search takes the prominent slot. Preserve picks with the Canadian ETF search.
         "d:etfs": {"etf-search-movers-2": "etf-search-movers-4"},
+        # Overview: a strip of the main markets on top; index futures and world ETFs stand on Equities, the U.S. and crypto boards already had a tab of their own
+        "d:markets": {
+            "overview-0": "overview-1",
+            "overview-1": None,
+            "overview-3": "equities-9",
+            "overview-5": "overview-6",
+            "overview-6": "overview-5",
+            "overview-7": None,
+            "overview-8": "equities-8",
+            "overview-9": "overview-3",
+            "overview-10": "overview-9",
+            "overview-11": None,
+            "equities-8": "equities-10",
+        },
+        # Company: the snapshot leads and holds the consensus; the record cards of Price & Peers are one card with a picker
+        "d:eq-company": {
+            "overview-0": "overview-1",
+            "overview-1": "overview-0",
+            "overview-2": "overview-3",
+            "overview-3": None,
+            "overview-4": None,
+            "overview-5": "overview-4",
+            "price-peers-1": "price-peers-2",
+            "price-peers-2": "price-peers-1",
+            "price-peers-3": None,
+            "price-peers-4": None,
+            "price-peers-5": None,
+            "price-peers-6": None,
+            "price-peers-7": None,
+            "ownership-insiders-7": "ownership-insiders-8",
+            "ownership-insiders-8": "ownership-insiders-9",
+            "ownership-insiders-9": "ownership-insiders-10",
+            "ownership-insiders-10": "ownership-insiders-11",
+            "ownership-insiders-11": "ownership-insiders-12",
+        },
     },
 }
 

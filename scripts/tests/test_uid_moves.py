@@ -122,16 +122,17 @@ else:
     for first, layout in history.items():
         wrong, lost, kept = [], [], 0
         for did, old in layout.items():
-            new, ends = cur.get(did, {}), {}
+            new, ends, gone = cur.get(did, {}), {}, []
             for u, s in old.items():
                 t = mv.follow(did, u, first)
                 if t is None:
-                    if s in new.values() and s not in [old.get(v) for v, x in new.items() if x == s]:
-                        lost.append(f"{did}: {u}")
+                    gone.append((u, s))
                 elif new.get(t) != s or t in ends:
                     wrong.append(f"{did}: {u} -> {t}")
                 else:
                     ends[t], kept = u, kept + 1
+            # a dropped card whose like stands on the dashboard, where no other old card ends: its picks had a place to go
+            lost += [f"{did}: {u}" for u, s in gone if any(x == s and v not in ends for v, x in new.items())]
         check(kept > 600 and not wrong, f"a state from before {first}: every saved pick ends on its own card ({kept} cards, {wrong[:6]})")
         check(not lost, f"a state from before {first}: a card still on its dashboard keeps its picks ({lost[:6]})")
     print("CASE layout")

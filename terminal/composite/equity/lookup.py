@@ -197,6 +197,12 @@ def _first(path, sym, **kw):
     return (rows[0] if isinstance(rows, list) and rows else rows if isinstance(rows, dict) else {}) or {}
 
 
+# Yahoo's exchange codes in words; a code not listed here is shown as it is
+EXCHANGES = {"NMS": "Nasdaq", "NGM": "Nasdaq", "NCM": "Nasdaq", "NYQ": "NYSE", "ASE": "NYSE American", "PCX": "NYSE Arca", "BTS": "Cboe BZX", "PNK": "OTC", "OQX": "OTC", "OQB": "OTC",
+             "TOR": "Toronto", "VAN": "TSX Venture", "NEO": "Cboe Canada", "GER": "Xetra", "FRA": "Frankfurt", "LSE": "London", "PAR": "Paris", "AMS": "Amsterdam", "BRU": "Brussels", "LIS": "Lisbon",
+             "MIL": "Milan", "MCE": "Madrid", "EBS": "SIX Swiss", "VIE": "Vienna", "STO": "Stockholm", "CPH": "Copenhagen", "HEL": "Helsinki", "OSL": "Oslo", "JPX": "Tokyo", "HKG": "Hong Kong",
+             "KSC": "Korea", "TAI": "Taiwan", "SHH": "Shanghai", "SHZ": "Shenzhen", "NSI": "NSE India", "BSE": "BSE India", "ASX": "Australia", "SES": "Singapore", "SAO": "São Paulo", "MEX": "Mexico",
+             "JNB": "Johannesburg", "TLV": "Tel Aviv", "SAU": "Saudi", "NAS": "Nasdaq"}
 FDIC_WAIT = 15
 
 
@@ -283,7 +289,7 @@ def snapshot(symbol="AAPL", **_):
         if url:
             host = re.sub(r"^https?://(www\.)?", "", url).rstrip("/")
             bits.append(f"[{host}]({url})")
-        desc = str(p.get("long_description") or "").strip()
+        about = desc = str(p.get("long_description") or "").strip()
         if len(desc) > 560:
             cut = desc[:560].rfind(". ")
             desc = desc[:cut + 1] if cut > 200 else desc[:560] + "…"
@@ -351,7 +357,23 @@ def snapshot(symbol="AAPL", **_):
                f"| Ex-dividend date | {str(cal.get('ex_dividend_date') or '–')[:10]} |"]
         if e_["note"] and not fund:
             md.extend(["", e_["note"]])
-        out = {"content": "\n".join(md)}
+        by = {a: b for r in rows for a, b in (r[:2], r[2:])}
+        # the same figures as the text above, grouped for the page (widgets.js renderProfile)
+        groups = [("Price", [("52-week range", by["52-week range (intraday low – high)"]), ("1-year price return", by["1-year price return (close to close)"]), ("Beta", by["Beta"]),
+                             ("Dividend yield", by["Dividend yield"]), ("Market cap", by["Market cap"]), ("Enterprise value", by["Enterprise value"])]),
+                  ("Valuation", [("P/E, last 12 months", C._num(m.get("pe_ratio"), "{:,.1f}", "x")), ("P/E, forward", C._num(m.get("forward_pe"), "{:,.1f}", "x")),
+                                 ("EV / EBITDA", by["EV / EBITDA"]), ("EV / Sales", by["EV / Sales"]), ("Price / book", by["Price / book"]), ("Debt / equity", by["Debt / equity"])]),
+                  ("Profitability and growth", [(k, by[k]) for k in ("Gross margin", "Operating margin", "Net margin", "Return on equity", "Revenue growth (y/y)", "EPS growth (y/y)")])]
+        if fdic:
+            groups.append((fdic["title"], fdic["rows"][:6]))
+        groups.append(("Analysts", [("Consensus", rec or "–"), ("Score, 1 best to 5 worst", C._num(st.get("recommendation_mean"), "{:.1f}")), ("Analysts", str(st.get("number_of_analysts") or "–")),
+                                    ("Mean target", (f"{C._num(tgt)} {t_ccy}".strip() + (upside if same else "")) if tgt is not None else "–"),
+                                    ("Median target", f"{C._num(st.get('target_median'))} {t_ccy}".strip() if st.get("target_median") is not None else "–"),
+                                    ("Target range", f"{C._num(st.get('target_low'))} – {C._num(st.get('target_high'))}")]))
+        out = {"content": "\n".join(md),
+               "card": {"name": p.get("name") or q.get("name") or sym, "symbol": sym, "price": f"{C._num(last)} {ccy}".strip(), "change": chg.strip(" ()"), "facts": [EXCHANGES.get(b, b) for b in bits if b != ccy and not b.startswith("[")],
+                        "url": url if str(url or "").startswith(("https://", "http://")) else None, "about": about, "note": e_["note"] if e_["note"] and not fund else "",
+                        "groups": [{"title": t, "rows": [list(r) for r in g]} for t, g in groups]}}
         out.update(snapshot_row(sym, p, m, q, st, ccy, bank))
         stamp = C.newest_date([q.get("last_timestamp"), q.get("timestamp"), q.get("date")])          # a quote's own time, when the feed sends one
         if stamp:

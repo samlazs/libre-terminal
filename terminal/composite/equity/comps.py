@@ -389,6 +389,9 @@ def _peer_reasons(sym):
     return _complete_day(C.disk_name("peer_reasons_v3_", sym), run)
 
 
+PEERS_MAX = 25          # of one company, automatic or chosen; the page says so before it takes more
+
+
 def _peers(sym):
     """Ticker list used by risk and other callers."""
     return list(_peer_reasons(sym))
@@ -682,10 +685,10 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
     """Manual peers are used as given. Auto peers require business overlap or corroborated industry
     evidence. Being in the same sector alone is insufficient. Exclusions precede metrics and statistics."""
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
-    custom = C._syms(peers, 25)
+    custom = C._syms(peers, PEERS_MAX)
     reasons = {} if custom else _peer_reasons(sym)
     plist = [s for s in custom if s != sym] if custom else list(reasons)
-    drop = set(C._syms(exclude, 25)) - {sym}
+    drop = set(C._syms(exclude, PEERS_MAX)) - {sym}
     excluded = [p for p in plist if p in drop]
     plist = [p for p in plist if p not in drop]
     syms = [sym] + plist
@@ -780,7 +783,7 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
                             for s in syms if isinstance(p := prof.get(s), dict) and p}}
     out["peer_reasons"] = {s: reasons[s] for s in plist if s in reasons}
     if custom:
-        out["convention"] += " Manual peers."
+        out["convention"] += " Your own peers."
     else:
         out["convention"] += " Auto peers require business overlap or corroborated industry similarity."
         signals = [reason["signals"] for reason in reasons.values()]

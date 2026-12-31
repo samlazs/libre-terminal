@@ -23,6 +23,24 @@ check(rb.fund_multiples({"price_to_earnings": None})["price_to_earnings"] is Non
       and rb.fund_multiples({"price_to_earnings": float("nan")})["price_to_earnings"] is None,
       "missing and nonfinite values are blank")
 
+# A mutual fund has no volume: its prices stay, the gaps are blank (the row model refuses NaN and failed the whole card)
+import pandas as pd  # noqa: E402
+
+try:
+    from openbb_yfinance.models.fund_historical import YFinanceFundHistoricalFetcher as Prices
+except ImportError:
+    Prices = None                                                # the older data service has no fund price model
+if Prices:
+    rb.install_yfinance_fund_multiples_fix([])
+    q = Prices.transform_query({"symbol": "VFIAX"})
+    nan = float("nan")
+    day = {"date": "2026-12-29", "open": 676.33, "high": 676.33, "low": 676.33, "close": 676.33}
+    rows = Prices.transform_data(q, pd.DataFrame([{**day, "volume": 0}, {**day, "date": "2026-12-30", "open": nan, "high": nan, "low": nan, "volume": nan}]))
+    check([r.close for r in rows] == [676.33, 676.33] and rows[1].open is None, "a day without volume or range keeps its price")
+    check([r.volume for r in rows] == [None, None], "a fund that never trades shows no volume, not 0")
+    rows = Prices.transform_data(q, pd.DataFrame([{**day, "volume": 5100}, {**day, "volume": 0}]))
+    check([r.volume for r in rows] == [5100, 0], "a listed fund keeps its volume")
+
 # TMX XIU holdings recorded 2026-11-18: TD 1,609,180,279 / 9,246,037 = 174.04 (TD.TO CAD 174.21) but stamped USD
 xiu = [{"symbol": "RY", "market_value": 2213096360.0, "currency": "CAD"}, {"symbol": "TD", "market_value": 1609180279.0, "currency": "USD"}]
 fixed = rb.holdings_in_fund_currency(xiu, "cad")

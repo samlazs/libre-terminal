@@ -146,7 +146,7 @@ else:
     # the dashboards built before the first country group (Markets Summary, Company, Rates) as on the later ones
     _src_of = lambda did, uid: next((it.get("src") for d in dashes if d["id"] == did for t in d["tabs"] for it in t["items"] if it["uid"] == uid), None)  # noqa: E731
     check(len(_src_of("d:rates", "global-0") or []) > 3, "Rates > Global yields names its several providers")
-    check(len(_src_of("d:markets", "rates-credit-0") or []) > 3 and len(_src_of("d:eq-company", "price-peers-2") or []) == 2, "multi-provider cards on Markets and Company keep every source")
+    check(len(_src_of("d:markets", "rates-credit-0") or []) > 3 and len(_src_of("d:eq-company", "price-peers-1") or []) == 2, "multi-provider cards on Markets and Company keep every source")
     _macro = {it["params"].get("preset"): it.get("src") for d in dashes for t in d["tabs"] for it in t["items"] if it["widgetId"] == "x_macro"}
     check(_macro.get("oil_producers") == ["U.S. EIA"] and _macro.get("chokepoint_tankers") == ["IMF PortWatch"] and _macro.get("gpr_daily") == ["Caldara & Iacoviello"]
           and _macro.get("credit_spreads") == ["FRED"], f"curated multi-series charts name their one provider once ({ {k: _macro.get(k) for k in ('oil_producers', 'chokepoint_tankers', 'gpr_daily', 'credit_spreads')} })")

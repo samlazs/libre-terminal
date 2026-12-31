@@ -6,6 +6,7 @@ from ..dsl import (
     X,
     NEWS,
     OVB,
+    STACKS,
     WATCH,
     T,
     D,
@@ -16,17 +17,17 @@ from ..dsl import (
 DASHBOARDS = [
     # ============================================================ OVERVIEW
     D("markets", "Markets Summary", "overview", "Cross-asset overview: equities, index and Treasury futures, sectors, rates, credit, currencies, commodities, crypto and news on one screen.", [
-        # layout review 2.1: glance cards only (the chart embed is the Chart tab, credit ETFs the Rates & Credit tab);
-        # equities in the first column, everything cross-asset in the last, so no column runs past ~75 rows
-        T("Overview", columns=[
-            (12, [W("x:watchlist", h=16, groups=[], cols=["name", "currency", "price", "chg_pct", "ytd"]), OVB("us_equity", 15), OVB("us_sectors", 17), OVB("global_markets", 26)]),
-            (16, [NEWS(h=20, subject="market", title="Top market news", groups=[], compact=True),
-                  PERF("^GSPC,^NDX,^DJI,^RUT", h=20, title="Normalized Performance: U.S. indices"),
-                  X("global_yields", h=17, countries="g10", title="Global Yields (G10)", cols=["country", "m3", "y2", "y10", "slope_2s10s", "policy"]),
-                  OVB("crypto", 17)]),
-            # index and Treasury futures on top: 1D is the move since the last settlement (Sunday evening: since Friday's close)
-            (12, [OVB("futures_brief", 12), OVB("fx", 22), OVB("commodities", 30), X("style_box", h=10)]),
-        ]),
+        # three questions on the first screen: what moved (the strip, then sectors, rates, currencies, commodities), why (the news),
+        # what is due (economic releases and earnings from today on). Every other board stands on the tab of its market.
+        T("Overview", rows=STACKS([X("board", 40, 5, preset="glance", title="Markets now")],
+            (12, [W("x:watchlist", h=17, groups=[], cols=["name", "currency", "price", "chg_pct", "ytd"]), OVB("us_sectors", 17), OVB("fx", 22)]),
+            (14, [NEWS(h=27, subject="market", title="Top market news", groups=[], compact=True),
+                  X("global_yields", h=16, countries="g10", title="Global Yields (G10)", cols=["country", "m3", "y2", "y10", "slope_2s10s", "policy"]),
+                  dict(PERF("^GSPC,^NDX,^DJI,^RUT", h=13, title="U.S. indices"), compact=True)]),
+            (14, [W("x:econ_calendar", h=18, title="Due: economic releases", compact=True, params={"importance": "medium"}, cols=["date", "currency", "event", "actual", "consensus", "previous"], **ECON_CAL),
+                  W("x:earnings_calendar", h=14, title="Due: earnings", compact=True, cols=["report_date", "symbol", "name", "reporting_time", "eps_consensus", "eps_actual"], **EARN_CAL),
+                  OVB("commodities", 24)]),
+        )),
         T("Chart", rows=[[W("yfinance/tv_widget/view", 28, 26), WATCH(12, 26)],
                          [X("chart", 28, 22, title="Compare chart",compare="^NDX,^RUT", view="pct", period="1Y", studies="ma50,ma200"), X("board", 12, 22, preset="megacaps")],
                          [X("board", 20, 18, preset="us_equity"), X("board", 20, 18, preset="global_indices")]]),
@@ -37,6 +38,7 @@ DASHBOARDS = [
                              X("heatmap", 20, 12, title="Market Heatmap")],
                             [X("perf_bars", 14, 12, preset="global_markets", period="1M"), X("perf_bars", 13, 12, preset="us_industries", period="1M"),
                              X("board", 13, 12, preset="us_factors")],          # one horizon per row (review G2)
+                            [X("board", 20, 16, preset="futures_brief"), X("board", 20, 16, preset="global_markets")],          # until 2.0 on the Overview
                             [X("market_scatter", 40, 22, title="Market Scatter", groups=[])]]),
         # layout review 2.1: what moved in rates and credit; curves, policy-rate history and liquidity live in Rates & Curves
         T("Rates & Credit", rows=[[X("global_yields", 24, 20), X("policy_rates", 16, 20)],

@@ -510,9 +510,10 @@
   /** Peer-list editor for one company. auto: the peers found automatically (shown until the user changes them). */
   T.lists.editPeers = function (sym, auto, onDone) {
     sym = String(sym || "").toUpperCase();
-    var owner = st(), m, dirty = false, mine = function () { return (st().peers || {})[sym]; };
+    var PEERS_MAX = 25, owner = st(), m, dirty = false;
+    function mine() { var l = (st().peers || {})[sym]; return l && l.length ? l : null; }          // an empty list of an older version means automatic
     var note = el("div", { class: "muted small" });
-    function paintNote() { note.textContent = mine() && !mine().length ? "Empty list. Automatic peers are used." : mine() ? "Your own peer list for " + sym + "." : "Found automatically: same industry, similar size, stocks investors also watch. Any change makes it your list for " + sym + "."; }
+    function paintNote() { note.textContent = mine() ? "Your own peer list for " + sym + "." : "Found automatically: same industry, similar size, stocks investors also watch. Any change makes it your list for " + sym + "."; }
     var ed = listEditor(function () { return mine() || auto || []; }, function (syms) {
       if (st() !== owner) return T.toast(T.stateWords.stale);
       syms = syms.filter(function (s) { return s !== sym; });
@@ -522,6 +523,7 @@
         });
         return;
       }
+      if (syms.length > PEERS_MAX) { T.toast("A comparison takes up to " + PEERS_MAX + " companies: " + syms.slice(PEERS_MAX).join(", ") + " left out."); syms = syms.slice(0, PEERS_MAX); }
       st().peers = st().peers || {};
       st().peers[sym] = syms;
       save(); dirty = true; paintNote();

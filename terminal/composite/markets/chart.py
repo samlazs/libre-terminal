@@ -10,6 +10,7 @@ from redact import redact
 
 from ..core.comparison import Observation, compare as compare_point
 from ..rates import yield_chart as Y
+from . import cboe
 
 CHART_VIEWS = {"price", "pct", "ratio", "spread", "indicative", "dd"}
 
@@ -459,7 +460,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             for axis in [v for k, v in lay.items() if k.startswith("yaxis") and v.get("domain", [0, 1])[1] == 1]:
                 axis["domain"] = [axis.get("domain", [0, 1])[0], 1 - NOTE_LINE * len(text)]
     yahoo = [s for s in all_syms if not s.startswith("FRED:") and s not in lines]
-    used = ([C.yahoo_source(yahoo)] if yahoo else []) + [C.series_source(s[5:]) for s in all_syms if s.startswith("FRED:")] \
+    used = (cboe.sources(yahoo) if yahoo else []) + [C.series_source(s[5:]) for s in all_syms if s.startswith("FRED:")] \
         + [x for s in all_syms if s in lines for x in lines[s].sources]
     if any(lines[s].official for s in quotes):
         used += [x for s in quotes for x in Y.sources_for(s, "auto")[:1]]

@@ -135,10 +135,10 @@ def beta(r, rb):
 
 def _symbols(symbols, symbol=None, peers=None):
     if symbol:
-        lst = C._syms(symbol, 1) + [p for p in C._syms(peers, 12) if p not in C._syms(symbol, 1)]
+        lst = C._syms(symbol, 1) + [p for p in C._syms(peers, C.PEERS_MAX) if p not in C._syms(symbol, 1)]          # the group of the comparison beside it, all of it
         if len(lst) == 1:
             try:
-                lst += [p for p in C._peers(lst[0])[:8] if p != lst[0]]
+                lst += [p for p in C._peers(lst[0]) if p != lst[0]]
             except C.CompositeError as e:
                 C.partial_from(e, "peers")
         return lst
@@ -279,7 +279,8 @@ def risk_stats(symbols=DEFAULT, benchmark="SPY", range="1Y", freq="auto", symbol
     conv = (f"{why}; up to {n} periods; Sharpe vs average 3M T-bill {rf * 100:.2f}%" if rf is not None else f"{why}; Sharpe not computed (3M T-bill not answered)") + \
         f"; beta vs {bench}; return = {_basis_text(basis, price_only)} over the window ({rng})"
     # the newest close among the price series the statistics were computed from
-    return {"results": rows, "sources": [YAHOO_TOTAL if basis == "total" else YAHOO, TBILL], "convention": conv, "basis": basis,
+    own = {"peers": syms[1:], "auto": not C._syms(peers, C.PEERS_MAX)} if symbol else {}          # what the peer editor starts from
+    return {"results": rows, **own, "sources": [YAHOO_TOTAL if basis == "total" else YAHOO, TBILL], "convention": conv, "basis": basis,
             "as_of": C.newest_date(series[s][-1][0] for s in rets if series.get(s))}
 
 

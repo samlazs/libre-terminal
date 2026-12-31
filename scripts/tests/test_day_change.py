@@ -192,8 +192,8 @@ try:
     check(pb_map["BZ=F"] == 1.24 and pb_map["NG=F"] == -1.78 and pb_map["HE=F"] == -3.62,
           f"perf_bars 1D uses roll-free futures moves: {pb_map}")
     pf = c.dispatch("performance", {"symbols": "BZ=F,NG=F", "period": "1D"})
-    pf_map = {t["name"].split()[0]: t["y"][-1] for t in pf["data"]}
-    check(pf_map["BZ=F"] == 1.236 and pf_map["NG=F"] == -1.777, f"performance 1D uses roll-free futures moves: {pf_map}")
+    pf_map = {t["name"].split("  ")[0]: t["y"][-1] for t in pf["data"]}
+    check(pf_map == {"Brent Crude": 1.236, "Natural Gas (U.S.)": -1.777}, f"performance 1D uses roll-free futures moves: {pf_map}")
 finally:
     c.moves, c._meta, c._today = saved_f
     c.reset_runtime_caches()

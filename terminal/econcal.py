@@ -144,6 +144,9 @@ WINDOWS = [("yesterday", "Yesterday"), ("today", "Today"), ("tomorrow", "Tomorro
 WINDOW_OPTIONS = [{"label": lab, "value": v} for v, lab in WINDOWS]
 
 
+NONE_TODAY = "Nothing listed for today with these settings"
+
+
 def window_dates(window, today: dt.date) -> tuple[dt.date, dt.date]:
     """A named window -> (first day, last day). Unknown or empty: the next 7 days from today."""
     d1 = dt.timedelta(days=1)
@@ -322,6 +325,7 @@ def calendar(start_date=None, end_date=None, country=None, importance="all", win
     # dated by the newest release with its actual out (never after now); a window still to come, by when it was asked
     out_ = [r["date"] for r in rows if r["actual"] and r["date"] <= now.strftime("%Y-%m-%d %H:%M")]
     as_of = max(out_).replace(" ", "T") if out_ else now.strftime("%Y-%m-%dT%H:%M")
-    return {"results": [dict({k: v for k, v in r.items() if k != "id"}, convention=convention(r, listed)) for r in rows], "sources": sources, "as_of": as_of,
+    said = {"convention": NONE_TODAY} if shown == "upcoming" and rows and rows[0]["date"][:10] > base.isoformat() else {}
+    return {"results": [dict({k: v for k, v in r.items() if k != "id"}, convention=convention(r, listed)) for r in rows], "sources": sources, "as_of": as_of, **said,
             # the window chip lit is the one this answer used ("day" / "range": none of the chips)
             "controls": {"window": shown, "day": start.isoformat() if shown == "day" else ""}}

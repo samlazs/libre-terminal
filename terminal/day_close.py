@@ -187,6 +187,19 @@ def _limit(chart, kind, close, dates, tz, gap):
     return max(0.004 * close, min(0.0101, 0.01 * close))
 
 
+def coin_opens(bars, closes):
+    """{row: close} for a coin's empty bars. It trades without a pause and Yahoo opens each day at the close of the day before: where the
+    whole answer shows that (three days at least, none that differs), the open after an empty bar is the close that is missing."""
+    opens = bars.get("open") or []
+    if len(opens) != len(closes):
+        return {}
+    pairs = [(_pos(closes[i]), _pos(opens[i + 1])) for i in range(len(closes) - 1)]
+    told = [same(a, b) for a, b in pairs if a and b][-20:]
+    if len(told) < 3 or not all(told):
+        return {}
+    return {i: b for i, (a, b) in enumerate(pairs) if not a and b and i == len(pairs) - 1}
+
+
 def put_back(chart, kept=None):
     """({row: close}, Ask or None) for one symbol's daily chart answer (chart.result[0]): the empty bars whose close is known.
 
@@ -199,10 +212,15 @@ def put_back(chart, kept=None):
     chart = chart if isinstance(chart, dict) else {}
     meta = chart.get("meta") or {}
     symbol, kind = str(meta.get("symbol") or "").upper(), str(meta.get("instrumentType") or "").upper()
-    if str(meta.get("dataGranularity") or "").lower() != "1d" or around_the_clock(symbol, kind):
+    if str(meta.get("dataGranularity") or "").lower() != "1d":
         return nothing
     stamps = chart.get("timestamp") or []
-    closes = (((chart.get("indicators") or {}).get("quote") or [{}])[0] or {}).get("close") or []
+    bars = ((chart.get("indicators") or {}).get("quote") or [{}])[0] or {}
+    closes = bars.get("close") or []
+    if kind == "CRYPTOCURRENCY":
+        return coin_opens(bars, closes), None
+    if around_the_clock(symbol, kind):
+        return nothing
     if not stamps or len(stamps) != len(closes):
         return nothing
     name = str(meta.get("exchangeTimezoneName") or "").strip()

@@ -41,6 +41,7 @@ from .core.figures import (  # noqa: F401
     PALETTE, INK, UP, DOWN, _layout, _note, RECESSION_FILL, recession_periods, _recessions,
     add_recession_shading, SHADE_OPTIONS,
 )
+from .markets import cboe  # noqa: F401
 from .markets.prices import (  # noqa: F401
     PriceHistory, day_base, day_return, unknown_day_base, no_day_change, futures_prev_from_chart, _fetch_futures_prev, _fetch_history, HIST_TTL, HIST_STALE_TTL, PARTIAL_TTL, _HIST_REVALIDATING,
     _HIST_LOCKS, _hist_lock, _sym_hist_path, _sym_hist_load, _sym_hist_pc, _sym_hist_save, _sym_hist_get, _bg_refresh_history, history, moves, no_contract,
@@ -90,7 +91,7 @@ from .geo.gpr import _gpr, GPR_NAMES, gpr_table  # noqa: F401
 from .geo.shipping import PORTWATCH_FIELDS, _chokepoints, CHOKEPOINT_ORDER, chokepoint_monitor  # noqa: F401
 from .equity.lookup import TYPE_NAMES, MINOR_UNITS, _syms, non_us_listing, us_only, search, etf_search, META_TTL, _meta, _first, snapshot  # noqa: F401
 from .equity.comps import (  # noqa: F401
-    _slug, _norm_name, _profiles, _yahoo_recs, _peers, COMP_FIELDS, _METRICS, _ev_parts, _ev_figures, comps, is_bank, BANK_NA,
+    _slug, _norm_name, _profiles, _yahoo_recs, _peers, PEERS_MAX, COMP_FIELDS, _METRICS, _ev_parts, _ev_figures, comps, is_bank, BANK_NA,
 )
 from .equity.earnings import (  # noqa: F401
     EARN_PERIODS, _STORE_LOCK, _est_raw, _report_info, _timing_from_acceptance, _earnings_release,
@@ -186,7 +187,7 @@ def static_sources(name, params=None):
     name = str(name)
     if name in ("board", "perf_bars"):
         syms = [s for _, items in _resolve_board(p.get("preset") or ("us_equity" if name == "board" else "us_sectors"), p.get("symbols")) for _, s in items]
-        return [yahoo_source(syms)]
+        return cboe.sources(syms)
     if name == "performance":
         syms = list(_labels(p["preset"], None)) if p.get("preset") and not p.get("symbols") else _split(str(p.get("symbols") or "^GSPC,^NDX,^DJI").replace(";", ","))
         return [yahoo_source(syms)]
@@ -401,7 +402,9 @@ LATE_VIEWS = {
     "fundamental_chart": ("composite.equity.fundamental_chart", "fundamental_chart"),
     "consensus_revisions": ("composite.equity.revisions", "consensus_revisions"),
     "earnings_transcript": ("composite.equity.transcripts", "earnings_transcript"),
+    "company_latest": ("composite.equity.latest", "company_latest"),
 }
+_contract.COVERAGE["company_latest"] = "global"
 SHORTS_VIEWS = {v: ("composite.equity.shorts", v) for v in ("short_interest_chart", "sec_ftd")}
 LATE_VIEWS.update(SHORTS_VIEWS)
 _contract.COVERAGE.update(dict.fromkeys(SHORTS_VIEWS, "us_only"))

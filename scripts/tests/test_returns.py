@@ -69,7 +69,7 @@ try:
     check(ys == {"HYG": 0.0, "AGG": -1.0}, "performance chart of funds: total return in percent")
     check("Total return" in " ".join(a["text"] for a in perf["layout"]["annotations"]), "performance chart says total return")
     mixed = c.performance(symbols="HYG,^GSPC", period="1M")
-    check({t["name"].split()[0]: t["y"][-1] for t in mixed["data"]} == {"HYG": -1.0, "^GSPC": -1.0}, "fund next to an index: both price change")
+    check({t["name"].split("  ")[0]: t["y"][-1] for t in mixed["data"]} == {"HYG": -1.0, "S&P 500": -1.0}, "fund next to an index: both price change")
     check("Price return" in " ".join(a["text"] for a in mixed["layout"]["annotations"]), "mixed chart says price change")
     box = c.style_box(period="1M")
     check(abs(box["results"][0]["value"]) < 1e-12 and abs(box["results"][0]["core"] - (-0.01)) < 1e-12, "style box: IWD total return, IWB price = total (no distribution)")

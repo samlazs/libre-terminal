@@ -8,11 +8,17 @@ import datetime as dt
 import composite as C
 
 from ..core.comparison import Observation, compare
+from . import cboe
 from .prices import INDEX_BASIS, is_crypto
 
 # ---------------------------------------------------------------- board presets
 # preset -> [(section, [(label, yahoo symbol), ...]), ...]
 BOARDS = {
+    # one line across the top of Markets: what moved, each quote with its own day
+    "glance": ("Markets at a glance", [
+        ("", [("S&P 500", "^GSPC"), ("Nasdaq 100", "^NDX"), ("S&P 500 future", "ES=F"), ("Euro Stoxx 50", "^STOXX50E"), ("Nikkei 225", "^N225"), ("VIX", "^VIX"),
+              ("U.S. 10-year yield", "^TNX"), ("Dollar index", "DX-Y.NYB"), ("WTI crude", "CL=F"), ("Gold", "GC=F"), ("Bitcoin", "BTC-USD")]),
+    ]),
     "us_equity": ("U.S. equity markets", [
         ("Major indices", [("S&P 500", "^GSPC"), ("Dow Jones", "^DJI"), ("Nasdaq 100", "^NDX"), ("Nasdaq Composite", "^IXIC"), ("Russell 2000", "^RUT"), ("S&P MidCap 400", "^MID")]),
         ("Volatility", [("CBOE VIX", "^VIX"), ("VIX of VIX", "^VVIX"), ("Nasdaq 100 Vol", "^VXN")]),
@@ -229,7 +235,7 @@ def board(preset="us_equity", symbols=None, **_):
 
 
 def _quote_output(rows, syms, basis, show_basis=False, unknown=None):
-    out = C._with_convention({"results": C._mark_stale(rows), "sources": [C.yahoo_source(syms)]}, syms, basis)
+    out = C._with_convention({"results": C._mark_stale(rows), "sources": cboe.sources(syms)}, syms, basis)
     _dated(out, [r.get("as_of") for r in rows], "No price history for these symbols right now.")
     warnings = [C.null_warning(rows), out.get("warning"), unknown]
     for row in rows:
@@ -399,7 +405,7 @@ def _quote_row(label, s, ser, divs=None, prev_close=None):
         row = {"name": label, "symbol": s, "price": last, "chg": round((last - prev) * 100, 1) if prev is not None else None, "chg_pct": None,
                **{f: C._diff_bp(ser, k) for f, k in HORIZONS}, "spark": [round(c, 6) for _, c in ser[spark_start:]],
                "range52": round((last - lo) / (hi - lo) * 100, 1) if hi > lo else None, "low52": lo, "high52": hi, "as_of": ser[-1][0],
-               "_fmt": {"chg": BP_FMT, **{f: BP_FMT for f, _ in HORIZONS}, "spark": {"bp": True}}}
+               "_fmt": {"price": {"suffix": "%", "decimalPlaces": 2}, "chg": BP_FMT, **{f: BP_FMT for f, _ in HORIZONS}, "spark": {"bp": True}}}
         return row
     inverted = C.currency_view(label, s)
     view = C._invert(ser) if inverted else ser
@@ -448,6 +454,13 @@ def _series_label(label, symbol, basis):
     return label
 
 
+def _said(s):
+    """An index, a future or a coin by its name on the boards ("S&P 500" for ^GSPC); a fund or a share stays its ticker."""
+    if not (s.startswith("^") or s.endswith(("=F", "-USD"))):
+        return None
+    return next((label for _, sections in BOARDS.values() for _, items in sections for label, sym in items if sym == s), None)
+
+
 def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
     """Normalised performance (percent change from the start of the period)."""
     period = str(period or "YTD").upper()
@@ -469,7 +482,7 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
         if len(ser) < 2:
             notes.append(s)
             continue
-        name = labels.get(s) or C.fx_pair_label(s) or s          # an FX ticker is named as the pair it is (JPY=X = USD/JPY)
+        name = labels.get(s) or C.fx_pair_label(s) or _said(s) or s          # an FX ticker is named as the pair it is (JPY=X = USD/JPY)
         if labels.get(s) and C.currency_view(name, s):
             ser = C._invert(ser)                                 # a currency named on a board: its own move against the dollar
         elif basis == "total":

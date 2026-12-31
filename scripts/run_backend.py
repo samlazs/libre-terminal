@@ -1295,6 +1295,15 @@ def fund_allocation_rows(rows: list) -> list:
     return [r for _, r in sorted(enumerate(out), key=key)]
 
 
+def fund_price_rows(frame):
+    """A fund's daily prices with the gaps blank. A mutual fund is priced once a day and never trades: Yahoo leaves its volume out
+    (or sends 0 for every day), and the row model refuses the resulting NaN, which failed the whole chart."""
+    frame = frame.astype(object).where(frame.notna(), None)
+    if "volume" in frame.columns and not any(frame["volume"]):
+        frame["volume"] = None
+    return frame
+
+
 def install_yfinance_fund_multiples_fix(applied: list):
     try:
         from openbb_yfinance.models import fund_info as yfi
@@ -1315,6 +1324,14 @@ def install_yfinance_fund_multiples_fix(applied: list):
 
     yfa.YFinanceFundAllocationFetcher.transform_data = staticmethod(transform_alloc)
     applied.append("Yahoo fund allocation: plain category names, ratings AAA first")
+    from openbb_yfinance.models import fund_historical as yfp
+    orig_prices = yfp.YFinanceFundHistoricalFetcher.transform_data
+
+    def transform_prices(query, data, **kwargs):
+        return orig_prices(query, fund_price_rows(data), **kwargs)
+
+    yfp.YFinanceFundHistoricalFetcher.transform_data = staticmethod(transform_prices)
+    applied.append("Yahoo fund prices: a day without volume is kept, its gaps blank")
 
 
 _MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")

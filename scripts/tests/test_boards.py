@@ -80,7 +80,7 @@ with patch.object(C, "history", history), patch.object(C, "moves", history):    
         check(all(word in note for word in ("mixed", "price", "gross")), f"{view.__name__} identifies mixed returns")
         check("mixed" in chart.get("warning", "").lower(), f"{view.__name__} warns outside the chart")
         labels = chart["data"][0]["y"] if view is C.perf_bars else [t["name"] for t in chart["data"]]
-        check(any("^GDAXI (TR)" in label for label in labels) and sum("(TR)" in label for label in labels) == 1,
+        check(any(("^GDAXI (TR)" if view is C.perf_bars else "DAX (Germany) (TR)") in label for label in labels) and sum("(TR)" in label for label in labels) == 1,
               f"{view.__name__} marks only the gross return series")
         moves = chart["data"][0]["x"] if view is C.perf_bars else [trace["y"][-1] for trace in chart["data"]]
         check(moves == [10, 10], f"{view.__name__} uses both published levels without dividend adjustments")
