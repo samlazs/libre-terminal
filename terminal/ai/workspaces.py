@@ -191,6 +191,7 @@ def _write(ws: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(ws, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         local_paths.replace_file(tmp, p)
+        _rows.pop(p, None)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -214,6 +215,14 @@ def _read(ws_id: str) -> dict:
     ws.setdefault("chat", [])
     if (ws.get("_open") or {}).get("turn") not in _live:
         ws.pop("_open", None)
+    # S11a and 1.9: no surprise notifications for old answers. A question left by
+    # a dead process stays interrupted even after a follow-up is asked.
+    ws.setdefault("archived", False)
+    ws.setdefault("unread", False)
+    last = ws["chat"][-1] if ws["chat"] else {}
+    if not ws.get("_open") and last.get("role") == "user" and last.get("turn_id"):
+        _append(ws, {"role": "assistant", "text": "", "outcome": "lost", "turn_id": last["turn_id"]})
+        ws["unread"] = True
     return desk.migrate(ws)
 
 
@@ -234,11 +243,38 @@ def _shown(it: dict) -> dict:
     return out
 
 
+def activity(ws: dict) -> dict:
+    last = ws["chat"][-1] if ws.get("chat") else {}
+    running = (ws.get("_open") or {}).get("turn")
+    state = last.get("outcome") or ("lost" if last.get("role") == "user" else "complete" if last else "empty")
+    return {"writing": bool(running), "turn_id": running or last.get("turn_id"),
+            "state": "running" if running else "waiting" if last.get("needs_reply") else state,
+            "archived": ws.get("archived", False), "unread": ws.get("unread", False)}
+
+
+def mark(ws_id: str, body: dict) -> dict:
+    """Only the answer actually seen can be marked read or filed away."""
+    with _lock:
+        ws = _read(check_id(ws_id))
+        if ws.get("_open") or activity(ws)["turn_id"] != body.get("turn_id"):
+            raise WorkspaceError("The desk changed. Open it again.", "conflict")
+        if isinstance(body.get("archived"), bool):
+            ws["archived"] = body["archived"]
+        elif body.get("read") is True:
+            if not ws["unread"]:
+                return ws
+            ws["unread"] = False
+        else:
+            raise WorkspaceError("Choose read or archived.")
+        _write(ws)
+        return ws
+
+
 def public(ws: dict) -> dict:
     """The workspace as the page sees it: the last step instead of the history, and a short word for each block's data."""
     out = {k: v for k, v in ws.items() if k not in ("undo", "redo") and not k.startswith("_")}
     out["items"] = [_shown(it) for it in ws.get("items", [])]
-    out["writing"] = (ws.get("_open") or {}).get("turn") in _live
+    out.update(activity(ws))
     out["undo_step"], out["redo_step"] = _step_view(ws.get("undo") or []), _step_view(ws.get("redo") or [])
     out["can_undo"], out["can_redo"] = bool(ws.get("undo")), bool(ws.get("redo"))
     out["cards"] = sum(1 for it in ws.get("items", []) if it.get("kind") == "card")
@@ -266,7 +302,7 @@ def create(title: str = "") -> dict:
         ws_id = "ws-" + secrets.token_hex(6)
         now = _now()
         ws = {"id": ws_id, "v": desk.FORMAT, "title": _clean_title(title, "Untitled workspace") or "Untitled workspace",
-              "created": now, "updated": now, "items": [], "chat": [], "undo": [], "redo": []}
+              "created": now, "updated": now, "archived": False, "unread": False, "items": [], "chat": [], "undo": [], "redo": []}
         _write(ws)
         return ws
 
@@ -276,19 +312,29 @@ def get(ws_id: str) -> dict:
         return _read(check_id(ws_id))
 
 
+_rows: dict = {}
+
+
 def list_all() -> list:
     out = []
     d = ws_dir()
     if not d.is_dir():
         return out
-    for p in sorted(d.glob("*.json")):
-        if not ID_RE.match(p.stem):
-            continue
-        try:
-            ws = _read(p.stem)
-        except WorkspaceError:
-            continue
-        out.append({"id": ws["id"], "title": ws.get("title"), "updated": ws.get("updated"), "items": len(ws["items"])})
+    # A poll should not decode hundreds of charts and undo histories.
+    with _lock:
+        paths = {p for p in d.glob("*.json") if ID_RE.match(p.stem)}
+        for p in _rows.keys() - paths:
+            del _rows[p]
+        for p in sorted(paths):
+            try:
+                stamp = p.stat().st_mtime_ns
+                if p not in _rows or _rows[p][0] != stamp:
+                    ws = _read(p.stem)
+                    _rows[p] = stamp, {"id": ws["id"], "title": ws.get("title"), "updated": ws.get("updated"),
+                                       "items": len(ws["items"]), "rev": ws.get("rev", 0), **activity(ws)}
+                out.append(dict(_rows[p][1]))
+            except (OSError, WorkspaceError):
+                continue
     out.sort(key=lambda w: str(w.get("updated") or ""), reverse=True)
     return out
 
@@ -371,7 +417,7 @@ def _made_at_once(ws: dict, before: dict, turn: str) -> bool:
     return empty and not (ws.get("_open") or {}).get("touched") and all(it.get("_auto") for it in ws["items"])
 
 
-def begin_turn(ws_id: str, turn: str, only: str | None = None, *, rev=None) -> None:
+def begin_turn(ws_id: str, turn: str, only: str | None = None, *, rev=None, question=None) -> None:
     """An answer starts: from now on, blocks the person touches are theirs. only: the one block the question is about."""
     with _lock:
         ws = _read(check_id(ws_id))
@@ -379,12 +425,17 @@ def begin_turn(ws_id: str, turn: str, only: str | None = None, *, rev=None) -> N
             raise WorkspaceError("The desk changed. Review the question before sending.", "conflict")
         if only:
             _find(ws, only)
-        _live.add(turn)
+        if ws.get("_open"):
+            raise WorkspaceError("An answer is already being written.", "conflict")
+        if question:
+            _append(ws, question)
+            ws.update(archived=False, unread=False, updated=_now())
         ws["_open"] = {"turn": turn, "touched": [], "only": only}
         _write(ws)
+        _live.add(turn)
 
 
-def finish_turn(ws_id: str, turn: str) -> dict:
+def finish_turn(ws_id: str, turn: str, reply=None) -> dict:
     """An answer ends, whichever way: close the gaps it left, note what its texts were written from, and say what it did:
     {step, added, changed, moved, removed}, empty when it left the desk as it was."""
     with _lock:
@@ -404,11 +455,19 @@ def finish_turn(ws_id: str, turn: str) -> dict:
             desk.note_basis(ws, turn)
             if desk.state(ws) != before:
                 desk.record(ws, before, turn=turn)
-        elif not mine:
+        if not mine:
             return {}
-        _write(ws)
         top = _step_view(ws["undo"])
-        return top if top and top.get("turn") == turn else {}
+        changes = top if top and top.get("turn") == turn else {}
+        if reply is not None:
+            if changes:
+                reply["changes"] = changes
+            elif not reply["text"].strip() and not reply.get("error"):
+                reply.update(outcome="failed", error="The AI returned no answer and made no changes.")
+            _append(ws, reply)
+            ws.update(unread=True, updated=_now())
+        _write(ws)
+        return changes
 
 
 def _guard(ws: dict, turn, item_id=None) -> None:
@@ -453,11 +512,15 @@ def remember_handles(ws_id, calls, derived):
         _write(ws)
 
 
+def _append(ws, message):
+    ws["chat"] = ws["chat"][-(MAX_CHAT - 1):] + [{**message, "text": str(message["text"])[:MAX_BRIEF]}]
+
+
 def add_chat(ws_id: str, role: str, text: str, extra: dict | None = None) -> None:
     """Keep the last MAX_CHAT messages of the workspace's conversation (not an undoable change)."""
     with _lock:
         ws = _read(check_id(ws_id))
-        ws["chat"] = (ws.get("chat") or [])[-(MAX_CHAT - 1):] + [dict({"role": role, "text": str(text)[:MAX_BRIEF]}, **(extra or {}))]
+        _append(ws, {"role": role, "text": text, **(extra or {})})
         _write(ws)
 
 

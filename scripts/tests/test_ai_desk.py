@@ -7,7 +7,7 @@ import threading
 from _common import check, done
 
 import mcp_server as M  # noqa: E402
-from ai import desk, service, tools, workspaces  # noqa: E402
+from ai import desk, http_api, service, tools, workspaces  # noqa: E402
 
 SRC = [{"name": "SEC"}]
 now = {"rows": [{"year": f"{y}-12-31", "revenue": 100.0 + y, "cost": 50.0} for y in range(2021, 2026)], "as_of": "2025-12-31"}
@@ -250,4 +250,57 @@ check(res.get("error") == "context_changed" and not sent, "a changed target need
 
 _, said = ask(lambda *_: {})
 check(said.get("outcome") == "failed", "no text and no block is a failed answer, never a dangling question")
+# S11a records migrate on read, with no old notifications. New replies are acknowledged by turn.
+legacy = workspaces.get(wid5)
+for k in ("archived", "unread"):
+    legacy.pop(k)
+workspaces._write(legacy)
+check(not any(workspaces.get(wid5)[k] for k in ("archived", "unread")), "old desks remain open and read")
+_, reply = ask(lambda *_: {"text": "Reply needed: Which exchange?"})
+def row():
+    return next(x for x in workspaces.list_all() if x["id"] == wid2)
+
+
+check(row()["state"] == "waiting" and row()["unread"], "a required clarification is explicit")
+workspaces.mark(wid2, {"turn_id": reply["turn_id"], "read": True})
+check(row()["state"] == "waiting" and not row()["unread"], "reading a question does not answer it")
+_, second_reply = ask(lambda *_: {"text": "A rhetorical question?"})
+refused(lambda: workspaces.mark(wid2, {"turn_id": reply["turn_id"], "read": True}), "conflict", "a late read cannot clear a new answer")
+check(row()["state"] == "complete" and row()["unread"], "punctuation is not a request for a reply")
+workspaces.mark(wid2, {"turn_id": second_reply["turn_id"], "archived": True})
+check(row()["archived"], "archive is saved")
+workspaces.begin_turn(wid2, "gone", question={"role": "user", "turn_id": "gone", "text": "Lost"})
+refused(lambda: workspaces.delete(wid2), "conflict", "a running question stays visible")
+workspaces._live.clear()
+check(not row()["archived"] and row()["state"] == "lost" and row()["unread"], "a restart interrupts, never resumes")
+ask(lambda *_: {"text": "Another answer"})
+check(workspaces.get(wid2)["chat"][-3]["outcome"] == "lost", "the interruption stays in the conversation")
+
+
+# Only reviewed background requests outlive the browser. The same server limit covers all windows.
+started, release = threading.Event(), threading.Event()
+
+
+def hold(t, *_):
+    started.set()
+    release.wait(5)
+    return {"text": "Finished away from the page"}
+
+
+def post(action, **body):
+    return http_api.handle("POST", "/api/ai/" + action, "", json.dumps(body).encode(), {"Content-Type": "application/json"})[:2]
+
+
+service.RUNNER = hold
+preview = post("context-preview", workspace_id=wid2)[1]
+code, stream = post("chat", workspace_id=wid2, message="Continue", background=True, preview_id=preview["preview_id"])
+check(code == 200 and started.wait(3) and row()["writing"], "the reviewed question is visible from another window")
+stream.cancel()
+check(not stream.turn.cancel.is_set() and row()["turn_id"] == stream.turn_id, "leaving the page detaches only its listener")
+release.set()
+stream.thread.join(5)
+check(row()["state"] == "complete" and workspaces.get(wid2)["chat"][-1]["text"].startswith("Finished away"),
+      "the detached answer is saved")
+check(post("chat", workspace_id=wid2, message="Again", background=True, preview_id=preview["preview_id"])[0] == 409,
+      "a changed conversation cannot slip through a background request")
 done("test_ai_desk")

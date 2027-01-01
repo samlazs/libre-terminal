@@ -1374,8 +1374,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._chat_reply(code, obj, {k: v for k, v in (headers or {}).items() if k != "Cache-Control"})
 
     def _event_stream(self, stream):
-        """Server-Sent Events straight to the socket (no Content-Length, no gzip); the turn is cancelled as soon as the
-        page goes away (a write fails) and the connection closes when the turn ends."""
+        """Server-Sent Events straight to the socket (no Content-Length, no gzip); a failed write detaches this page.
+        Only a turn explicitly requested in the background may keep running."""
         self.close_connection = True
         try:
             self.send_response(200)

@@ -1,8 +1,8 @@
 """/api/ai/*: the AI settings, workspaces, streamed turns and the MCP turn bridge (called by terminal/server.py).
 
 handle() answers (status, body, headers). POST /api/ai/chat answers a ChatStream instead: the server writes its
-iter_bytes() straight to the socket as Server-Sent Events (": ping" comments keep it alive) and cancels the turn when
-the page goes away. POST /api/ai/turn/tool is the only route a CLI's MCP server uses; its sole credential is the turn
+iter_bytes() straight to the socket as Server-Sent Events (": ping" comments keep it alive) and detaches from a reviewed
+background turn when the page goes away. POST /api/ai/turn/tool is the only route a CLI's MCP server uses; its sole credential is the turn
 token in X-LT-Turn-Token. Every JSON answer is Cache-Control: no-store and redacted.
 """
 
@@ -21,7 +21,7 @@ from . import model_lists, probe, providers, service, workspaces
 PING_S = 4.0
 NO_STORE = {"Cache-Control": "no-store"}
 TOKEN_HEADER = "X-LT-Turn-Token"
-_WS_ROUTE = re.compile(r"^/api/ai/workspaces/([a-z0-9_-]{4,40})(?:/(update|undo|redo|delete|to_dashboard|refresh))?$")
+_WS_ROUTE = re.compile(r"^/api/ai/workspaces/([a-z0-9_-]{4,40})(?:/(update|undo|redo|delete|to_dashboard|refresh|mark))?$")
 
 
 def _hget(headers, name: str):
@@ -61,14 +61,17 @@ _KIND_CODE = {"input": 400, "not_found": 404, "not_covered": 400, "limit": 409, 
 class ChatStream:
     """A running turn's events as SSE bytes."""
 
-    def __init__(self, turn):
+    def __init__(self, turn, background=False):
+        self.background = background
+        self.detached = False
         self.turn = turn
         self.turn_id = turn.id
         self.q: queue.Queue = queue.Queue()
         self.thread = None
 
     def emit(self, event: str, data) -> None:
-        self.q.put((event, data))
+        if not self.detached:
+            self.q.put((event, data))
 
     def start(self, message: str, cfg: dict | None = None, context: dict | None = None) -> None:
         def work():
@@ -95,7 +98,9 @@ class ChatStream:
             yield f"event: {event}\ndata: {dumps(data)}\n\n".encode("utf-8")
 
     def cancel(self) -> None:
-        service.cancel_turn(self.turn_id, lost=True)
+        self.detached = True
+        if not self.background:
+            service.cancel_turn(self.turn_id, lost=True)
 
 
 def _json_body(body: bytes, headers):
@@ -133,7 +138,7 @@ def _status() -> dict:
            "modes": list(providers.MODES), "clis": probe.known_rows(), "cli_efforts": list(providers.CLI_EFFORTS),
            "byok_providers": list(providers.BYOK_PROVIDERS), "local_providers": list(providers.LOCAL_PROVIDERS),
            "cloud_notice": providers.CLOUD_NOTICE, "local_note": providers.LOCAL_NOTE, "active_turns": service.active_turns(),
-           "limits": {"cards": workspaces.MAX_CARDS, "items": workspaces.MAX_ITEMS, "steps": service.MAX_STEPS,
+           "limits": {"max_active": service.MAX_ACTIVE, "cards": workspaces.MAX_CARDS, "items": workspaces.MAX_ITEMS, "steps": service.MAX_STEPS,
                       "tool_calls": service.MAX_TOOL_CALLS, "all_calls": service.MAX_ALL_CALLS, "timeout_s": service.TURN_TIMEOUT}}
     try:
         import keys_api  # noqa: PLC0415
@@ -228,6 +233,8 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                 if action == "refresh":
                     ws, failed = workspaces.store_refresh(ws_id, req.get("items"), port)
                     return _ok({"ok": True, "workspace": workspaces.public(ws), "failed": failed})
+                elif action == "mark":
+                    ws = workspaces.mark(ws_id, req)
                 elif action == "update":
                     ws = workspaces.update(ws_id, req)
                 elif action == "undo":
@@ -275,7 +282,7 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             turn.omit_history = req.get("omit_history") is True
             if about:
                 turn.target, turn.about = req["target"], about
-            stream = ChatStream(turn)
+            stream = ChatStream(turn, background=history is not None and req.get("background") is True)
             stream.start(message, cfg, context=ctx)
             return 200, stream, {}
         if path == "/api/ai/cancel" and method == "POST":

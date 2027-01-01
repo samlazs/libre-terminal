@@ -50,7 +50,7 @@ Output & Tool Efficiency:
 7. For 10-K/10-Q narrative (MD&A, risk factors, segments, footnotes) use sec_filing_text (query= narrows paragraphs; page with next_offset); for 8-Ks use sec_8k.
 8. Use find_widgets for FRED series or readable cards. Use workspace_* to build a useful desk when it helps answer the question (max 12 live cards, 24 items). A follow-up changes what is there: a chart, table or strip with replace_item_id, a card with workspace_update_card, the text with workspace_set_brief; add only what is new. Leave every other block alone and remove nothing unless asked. Call workspace_get to see item ids and x, y, w, h on the 40-column grid before moving items. Bind charts, tables and workspace_add_kpi_strip tiles to tool_call_id / calc_call_id, never literal numbers; declare formats (usd_compact = raw dollars, bn_usd = already billions, percent = already %, fraction_pct = decimal) and axis labels.
 9. Large tables arrive as a summary with a dataset id (the tool_call_id): read rows, ranges, resamples or stats with data_read (no data call), compute with calc (vars naming a column, {a: '<id>.close'}, make a series: a new dataset id), chart by any dataset id (also of the last turns); quote only figures you were shown.
-10. Markdown only."""
+10. Markdown only. If you need the person to answer a question before you can proceed, begin your reply with "Reply needed:" and ask it. Use that prefix only for a required clarification."""
 
 _CONTEXT_PARAMS = frozenset("""
     symbol ticker exchange listing market currency country region series series_id index sector industry
@@ -262,6 +262,8 @@ def shutdown() -> None:
     with _lock:
         turns = list(_turns.values())
     for t in turns:
+        if not t.cancel.is_set():
+            t.lost = True
         t.cancel.set()
         _close(t)
         end_turn(t)
@@ -658,27 +660,24 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
     outcome = {"turn_id": turn.id, "cancelled": False}
     binding: dict = {}
 
-    def settle() -> dict:
-        """The desk after the answer, once: gaps closed, undo as one step. {} when the answer changed nothing."""
-        if "changes" not in outcome:
-            try:
-                outcome["changes"] = workspaces.finish_turn(turn.workspace_id, turn.id)
-            except (OSError, workspaces.WorkspaceError):
-                outcome["changes"] = {}
-        return outcome["changes"]
+    def settle(text: str, **extra) -> dict:
+        """Commit the terminal state, the reply and the final undo step together."""
+        reply = {"role": "assistant", "text": text, **binding, "tools": list(turn.ctx.trace)[:30], **extra}
+        outcome["changes"] = workspaces.finish_turn(turn.workspace_id, turn.id, reply)
+        return reply
 
     def fail(kind: str, message: str, state: str = "failed") -> None:
-        """An answer that did not come: said now, and kept in the conversation, with what it had already built."""
-        changes = settle()
-        state = "lost" if state == "cancelled" and turn.lost else state
-        if binding:
+        if turn.cancel.is_set():
+            state = "cancelled"
+        if state == "cancelled" and turn.lost:
+            state = "lost"
+        if binding and "changes" not in outcome:
             try:
-                workspaces.add_chat(turn.workspace_id, "assistant", "", {
-                    **binding, "outcome": state, "error": message, **({"changes": changes} if changes else {}),
-                    "tools": list(turn.ctx.trace)[:30]})
+                settle("", outcome=state, error=message)
                 emit("workspace", {"workspace": workspaces.public(workspaces.get(turn.workspace_id))})
             except (OSError, workspaces.WorkspaceError) as e:
                 audit("outcome_not_saved", turn=turn.id, message=str(e))
+        changes = outcome.get("changes", {})
         emit("error", {"kind": kind, "message": message, **({"changes": changes} if changes else {})})
     try:
         if not isinstance(message, str) or not message.strip():
@@ -695,7 +694,6 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         cfg = current
         if not providers.is_allowed(cfg):
             raise TurnError(403, "not_connected", "No AI provider is connected yet. Open Settings → AI Connection and allow a provider before chatting.")
-        emit("turn", {"turn_id": turn.id, "workspace_id": turn.workspace_id, "mode": cfg.get("mode")})
         ws = workspaces.get(turn.workspace_id)
         turn.audience = audience(cfg, turn.workspace_id, ctx)
         turn.context = ctx
@@ -713,12 +711,14 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
             raise TurnError(409, "context_changed", "The chat changed. Review the question before sending.")
         for notice in notices:
             emit("notice", {"message": notice})
-        workspaces.begin_turn(turn.workspace_id, turn.id, turn.target, rev=ws.get("rev"))
-        binding.update(turn_id=turn.id, audience=turn.audience)
         label = context_label(ctx)
         about = workspaces._find(ws, turn.target) if turn.target else {}
-        workspaces.add_chat(turn.workspace_id, "user", message, {
-            **binding, **({"context_label": label} if label else {}), **({"about": about.get("title") or about["kind"]} if about else {})})
+        question = {"role": "user", "text": message, "turn_id": turn.id, "audience": turn.audience,
+                    **({"context_label": label} if label else {}), **({"about": about.get("title") or about["kind"]} if about else {})}
+        workspaces.begin_turn(turn.workspace_id, turn.id, turn.target, rev=ws.get("rev"), question=question)
+        binding.update(turn_id=turn.id, audience=turn.audience)
+        emit("turn", {"turn_id": turn.id, "workspace_id": turn.workspace_id, "mode": cfg.get("mode")})
+        turn.check_destination()
         if RUNNER is not None:
             res = RUNNER(turn, message, cfg, emit, SYSTEM, ws) or {}
         elif cfg.get("mode") == "acp":
@@ -752,29 +752,30 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         clean["text"] = check.pop("text")
         final = {"text": clean["text"], "verification": check, "allowed_urls": clean["allowed_urls"],
                  "links_removed": len(clean["blocked_urls"]), "sources": turn.ctx.sources[:50],
-                 "tool_calls": turn.ctx.calls, "data_calls": turn.ctx.data_calls, "stopped": res.get("stopped"), "tools": list(turn.ctx.trace),
-                 "changes": settle()}
+                 "tool_calls": turn.ctx.calls, "data_calls": turn.ctx.data_calls, "stopped": res.get("stopped"), "tools": list(turn.ctx.trace)}
         if res.get("denied"):
             final["denied"] = res["denied"][:20]
         if res.get("notices"):
             final["notices"] = res["notices"][:4]
         if res.get("error") or res.get("stop_reason") in ("refusal", "cancelled", "max_tokens"):
             final["stopped"] = final["stopped"] or res.get("stop_reason") or "error"
-        if clean["text"].strip() or final["changes"]:
-            turn.completed = not final["stopped"]
-            unverified = [u["raw"] for u in check["unverified"]][:50]
-            workspaces.add_chat(turn.workspace_id, "assistant", clean["text"], {
-                **binding, "outcome": "complete" if turn.completed else "stopped",
-                **({"stopped": final["stopped"]} if final["stopped"] else {}), **({"changes": final["changes"]} if final["changes"] else {}),
-                **({"denied_count": len(final["denied"])} if final.get("denied") else {}),
-                "evidence": check["figures"], "unverified": unverified, "tools": list(turn.ctx.trace)[:30], "sources": turn.ctx.sources[:12],
-                "allowed_urls": clean["allowed_urls"][:20], **({"notices": res["notices"][:4]} if res.get("notices") else {}),
-                "verification": {"checked": check.get("checked", 0), "verified_n": len(check.get("verified") or []),
-                                 "unverified": unverified}})
-        else:
-            fail("upstream", "The AI returned no answer and made no changes.")
+        waiting = not final["stopped"] and clean["text"].lstrip().startswith("Reply needed:")
+        unverified = [u["raw"] for u in check["unverified"]][:50]
+        reply = settle(clean["text"], outcome="stopped" if final["stopped"] else "complete",
+                       **({"needs_reply": True} if waiting else {}),
+                       **({"stopped": final["stopped"]} if final["stopped"] else {}),
+                       **({"denied_count": len(final["denied"])} if final.get("denied") else {}),
+                       evidence=check["figures"], unverified=unverified, sources=turn.ctx.sources[:12],
+                       allowed_urls=clean["allowed_urls"][:20], **({"notices": res["notices"][:4]} if res.get("notices") else {}),
+                       verification={"checked": check.get("checked", 0), "verified_n": len(check.get("verified") or []),
+                                     "unverified": unverified})
+        if reply.get("error"):
+            emit("workspace", {"workspace": workspaces.public(workspaces.get(turn.workspace_id))})
+            fail("upstream", reply["error"])
             outcome["error"] = "upstream"
             return outcome
+        turn.completed = not final["stopped"]
+        final["changes"] = outcome["changes"]
         final["workspace"] = workspaces.public(workspaces.get(turn.workspace_id))
         emit("final", final)
         audit_fields = dict(turn=turn.id, chars=len(clean["text"]), tool_calls=turn.ctx.calls, unverified=len(check["unverified"]),
@@ -797,7 +798,6 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         audit("turn_error", turn=turn.id, kind="internal", message=f"{type(e).__name__}: {e}")
         outcome["error"] = "internal"
     finally:
-        settle()
         _close(turn)
         end_turn(turn)
         emit("done", {"turn_id": turn.id, "cancelled": outcome["cancelled"] or turn.cancel.is_set()})
