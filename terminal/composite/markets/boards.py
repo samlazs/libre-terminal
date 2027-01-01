@@ -468,7 +468,7 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
     syms = list(labels) if labels else [s.strip() for s in str(symbols).replace(";", ",").split(",") if s.strip()]
     if len(syms) > 8:
         syms = syms[:8]
-    today = dt.date.today()
+    today = C._today()
     start = C.horizon_date(today, period) - dt.timedelta(days=7)
     interval = "1W" if period in ("5Y", "10Y") else "1d"
     # a line over more than a year of a future is its front month's price; up to a year it is one contract's own move, like the boards'
