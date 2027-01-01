@@ -1161,6 +1161,15 @@ def _crypto_onchain():
     choices = lambda d: [{"label": v, "value": k} for k, v in d.items()]  # noqa: E731
     row = "in the row's unit."
     return [
+        _w("x_usdc_reserves", "Aave V3 USDC Reserves", "Compare native USDC lending rates and available reserve balances on Ethereum and Base.",
+           "table", "/x/usdc_reserves", [], "Crypto", ["Bitpont"], w=36, h=10, refetch=120000, cols=[
+               _col("network", "Network", "text", "Aave V3 deployment.", pinned="left"),
+               _col("supply_apy", "Supply APY", tip="Annual yield with compounding.", decimalPlaces=3, suffix="%"),
+               _col("borrow_apr", "Borrow APR", tip="Variable annual rate without compounding.", decimalPlaces=3, suffix="%"),
+               _col("liquidity", "Available USDC", tip="Reserve balance, not an account withdrawal limit.", decimalPlaces=2, unit="count"),
+               _col("flags", "Reserve state", "text", "Restrictions at the observed block."),
+               _col("block_utc", "Block (UTC)", "text", "Block timestamp in UTC."),
+           ]),
         _w("x_stablecoin_supply", "Stablecoin Supply & Net Issuance", "Tokens of the two largest dollar stablecoins outstanding, together and apart, and how many were "
            "issued net of those burned over 30 or 90 days, the issuers' own stock included.",
            "chart", "/x/stablecoin_supply", [_p("view", "Show", "supply", "Supply, or its change over 30 or 90 days.", typ="tabs", options=choices(co.VIEWS))],
