@@ -227,4 +227,27 @@ heard = []
 ask(lambda t, m, cfg, emit, system, ws: heard.append(service._asked_with(t, None)) or {"text": "ok"}, target="c1", about=service.target_block(workspaces.get(wid2), "c1"))
 check("about card c1" in heard[0] and "MSFT" in heard[0] and workspaces.get(wid2)["chat"][-2]["about"], "a question about one block carries that block, and the conversation says so")
 check(threading.active_count() < 5 and not re.search("[<>]{3}", service.target_block({"items": [{"id": "b1", "kind": "brief", "markdown": "a <<<x>>>"}]}, "b1")), "its text cannot close the fence")
+# An answer may have written on an existing block before the person took over.
+wid5 = workspaces.create("In two windows")["id"]
+workspaces.set_brief(wid5, "Original")
+do = turn(wid5, "edit")
+do("workspace_set_brief", markdown="Provisional")
+workspaces.update(wid5, {"text": {"id": "b1", "was": "Provisional", "markdown": "Mine"}})
+do("workspace_add_card", widgetId="x_snapshot", params={"symbol": "INTC"})
+workspaces.finish_turn(wid5, "edit")
+check(item(workspaces.undo(wid5), "b1")["markdown"] == "Mine", "undoing the answer keeps a later edit to an existing text")
+check(item(workspaces.undo(wid5), "b1")["markdown"] == "Original", "the edit remains its own step")
+
+# The target may have changed after sharing review, without a change in the desk summary.
+t = service.new_turn(wid5)
+t.target = "b1"
+t.about = service.target_block(workspaces.get(wid5), t.target)
+workspaces.update(wid5, {"text": {"id": "b1", "markdown": "Private change"}})
+sent = []
+service.RUNNER = lambda *_: sent.append(True) or {"text": "Replaced"}
+res = service.run_turn(t, "Change that", lambda *_: None)
+check(res.get("error") == "context_changed" and not sent, "a changed target needs fresh permission")
+
+_, said = ask(lambda *_: {})
+check(said.get("outcome") == "failed", "no text and no block is a failed answer, never a dangling question")
 done("test_ai_desk")

@@ -45,7 +45,7 @@
       var r = await T.request("/api/ai/" + path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       var j = await r.json().catch(function () { return {}; });
       if (r.ok) return j;
-      var e = new Error(j.error && j.error.message || "The terminal did not answer.");
+      var e = new Error(j.detail || j.error && j.error.message || "The terminal did not answer.");
       e.status = r.status;
       throw e;
     }
@@ -95,7 +95,7 @@
       row.last = sent.then(function (j) { row.n--; take(j.workspace); return j; }, function (e) {
         row.n--;
         if (!silent) T.toast(e.message, true, 6000);
-        if (e.status === 404) forget(key); else fetchOne(key).then(function () { put(key, false, true); }, function () { put(key, false, true); });      // the page shows what is kept, not what was meant
+        fetchOne(key).then(function () { put(key, false, true); }, function () { put(key, false, true); });      // the page shows what is kept, not what was meant
       });
       return sent;
     }
@@ -186,7 +186,7 @@
       return send(key, "update", { remove: [item.uid.slice(3)] }).then(function (j) {
         // while an answer is written, its own step stays on top: then this Undo would take back the answer
         var top = j.workspace && j.workspace.undo_step;
-        if (top && top.by === "you") T.offer("Removed “" + said + "”", "Undo", function () { step("undo"); }, T.byKeyboard); else T.toast("Removed “" + said + "”. Undo brings it back after the answer.");
+        if (top && top.by === "you") T.offer("Removed “" + said + "”", "Undo", function () { send(key, "undo", { step: top.id }).catch(function () {}); }, T.byKeyboard); else T.toast("Removed “" + said + "”. Undo brings it back after the answer.");
       }, function () {});
     }
     function add(widgetId, backend, size) {
@@ -419,14 +419,16 @@
         return refreshing.done.then(function (j) { if (j.failed && j.failed[id]) throw new Error(j.failed[id]); });
       },
       /** Keep a text the reader changed. Rejects when it was changed meanwhile; what was typed stays in the box. */
-      write: function (c, markdown) {
+      write: function (c, markdown, was) {
         var b = c.item.block;
-        if (onDesk()) return send(here(), "update", { text: { id: b.id, markdown: markdown, was: b.markdown } }, true);
+        if (onDesk()) return send(here(), "update", { text: { id: b.id, markdown: markdown, was: was } }, true);
         return ask("block-text", { block: b, markdown: markdown }).then(function (j) { set(c, j.block); });
       }
     };
     function set(c, block) {
-      var now = S.cards.find(function (x) { return x.item.uid === c.item.uid; }) || c;
+      // A second dashboard or desk can have a block with this very same uid.
+      if (S.cards.indexOf(c) < 0) throw new Error("The page changed. Open the original block and try again.");
+      var now = c;
       now.item.block = block; now.item.title = block.title;
       T.touch();
       if (now.redraw) now.redraw();

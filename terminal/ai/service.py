@@ -703,6 +703,8 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         turn.ctx.store.restrict(turn.audience, earlier=not turn.omit_history)
         if turn.preview_desk is not None and workspace_summary(ws, turn.ctx.recipient) != turn.preview_desk:
             raise TurnError(409, "context_changed", "The desk changed. Review the question before sending.")
+        if turn.target and target_block(ws, turn.target) != turn.about:
+            raise TurnError(409, "context_changed", "The block changed. Review the question before sending.")
         notices = []
         turn.history = _history({} if turn.omit_history else ws, message, turn.audience, notices, turn.include_held)
         if turn.omit_history and ws.get("chat"):
@@ -711,7 +713,7 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
             raise TurnError(409, "context_changed", "The chat changed. Review the question before sending.")
         for notice in notices:
             emit("notice", {"message": notice})
-        workspaces.begin_turn(turn.workspace_id, turn.id, turn.target)
+        workspaces.begin_turn(turn.workspace_id, turn.id, turn.target, rev=ws.get("rev"))
         binding.update(turn_id=turn.id, audience=turn.audience)
         label = context_label(ctx)
         about = workspaces._find(ws, turn.target) if turn.target else {}
@@ -769,6 +771,10 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
                 "allowed_urls": clean["allowed_urls"][:20], **({"notices": res["notices"][:4]} if res.get("notices") else {}),
                 "verification": {"checked": check.get("checked", 0), "verified_n": len(check.get("verified") or []),
                                  "unverified": unverified}})
+        else:
+            fail("upstream", "The AI returned no answer and made no changes.")
+            outcome["error"] = "upstream"
+            return outcome
         final["workspace"] = workspaces.public(workspaces.get(turn.workspace_id))
         emit("final", final)
         audit_fields = dict(turn=turn.id, chars=len(clean["text"]), tool_calls=turn.ctx.calls, unverified=len(check["unverified"]),

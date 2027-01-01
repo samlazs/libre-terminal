@@ -266,7 +266,7 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                     return stale
             if not isinstance(ws_id, str) or not ws_id:
                 ws_id = workspaces.create(message[:60])["id"]
-            about = service.target_block(workspaces.get(ws_id), req.get("target"))
+            about = preview["about"] if history is not None else service.target_block(workspaces.get(ws_id), req.get("target"))
             turn = service.new_turn(workspaces.check_id(ws_id), port)
             turn.preview_history = history
             if history is not None:

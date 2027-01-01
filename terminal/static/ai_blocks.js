@@ -367,7 +367,7 @@
         if (box.value === was) return close();
         if (!box.value.trim()) { why.textContent = "An empty text is not kept. Remove the block instead."; return; }
         save.disabled = true;      // lt-allow: until the server answers
-        host.write(c, box.value).then(close, function (e) { save.disabled = false; why.textContent = e.message; });
+        host.write(c, box.value, was).then(close, function (e) { save.disabled = false; why.textContent = e.message; });
       }
       save.onclick = keep;
       box.addEventListener("keydown", function (e) {

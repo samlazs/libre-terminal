@@ -296,6 +296,8 @@ def list_all() -> list:
 def delete(ws_id: str) -> bool:
     with _lock:
         p = _path(ws_id)
+        if _read(ws_id).get("_open"):
+            raise WorkspaceError("Stop the answer before deleting this desk.", "conflict")
         try:
             p.unlink()
             return True
@@ -339,7 +341,15 @@ def _mutate(ws_id: str, fn, *, turn: str | None = None, hand: bool = False, same
             def replay(base):
                 mine = {it["id"]: desk.content(it) for it in base["items"]}
                 if any(mine.get(i) != here.get(i) for i in same):
-                    return None
+                    # The person took over a block the answer already changed. Preserve the
+                    # accepted content on its old footprint, without replaying stale preconditions.
+                    for it in base["items"]:
+                        if it["id"] in same:
+                            fresh = _find(now, it["id"])
+                            saved = {k: it[k] for k in desk.PLACE}
+                            it.clear()
+                            it.update(fresh, **saved)
+                    return base
                 try:
                     change(base, json.loads(json.dumps(base)))
                 except WorkspaceError:  # lt-allow: what does not fit the desk as it was before the answer stays part of the answer's step
@@ -361,10 +371,12 @@ def _made_at_once(ws: dict, before: dict, turn: str) -> bool:
     return empty and not (ws.get("_open") or {}).get("touched") and all(it.get("_auto") for it in ws["items"])
 
 
-def begin_turn(ws_id: str, turn: str, only: str | None = None) -> None:
+def begin_turn(ws_id: str, turn: str, only: str | None = None, *, rev=None) -> None:
     """An answer starts: from now on, blocks the person touches are theirs. only: the one block the question is about."""
     with _lock:
         ws = _read(check_id(ws_id))
+        if rev is not None and ws.get("rev") != rev:
+            raise WorkspaceError("The desk changed. Review the question before sending.", "conflict")
         if only:
             _find(ws, only)
         _live.add(turn)
