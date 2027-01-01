@@ -1169,10 +1169,25 @@ button.ai-figure::after { position: absolute; content: ""; inset: -.3em 0; }
 .ai-verify-note { margin: 0 0 6px; padding: 3px 8px; font-size: var(--t-cap); color: var(--warn); border-left: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
 
 /* desks: pages an answer builds */
-.desk-item .desk-dot { width: 7px; height: 7px; border-radius: var(--r-full); flex: none; background: var(--up); }
-.desk-dot.running { background: var(--accent); animation: ai-pulse 1s ease-in-out infinite; }
-.desk-dot.queued { background: var(--warn); }
-.dash-item:is(.desk-all, .desk-first) { color: var(--muted); }
+.spaces { flex: none; }
+.spaces > button { font-size: var(--t-body); white-space: nowrap; }
+.agent-badge:not(:empty) { margin-left: var(--sp-1); padding: 0 var(--sp-1); background: var(--accent); color: var(--accent-ink); border-radius: var(--r-full); font-size: var(--t-cap); font-weight: 600; }
+.agent-badge.attention:not(:empty) { background: var(--warn); }
+.agent-space #page-choice { display: none; }
+.desk-new { width: 100%; justify-content: flex-start; }
+.desk-first, .desk-offline { padding: var(--sp-2); font-size: var(--t-sm); }
+.dash-item.desk-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-2); }
+.desk-detail { display: flex; align-items: center; gap: var(--sp-1); color: var(--muted); font-size: var(--t-cap); font-weight: 400; }
+.desk-detail.waiting, .desk-detail.lost, .desk-detail.stopped { color: var(--warn); }
+.desk-detail.failed { color: var(--crit); }
+.desk-detail.running { color: var(--accent); }
+.desk-time { margin-left: auto; color: var(--muted); }
+.desk-item .desk-dot { width: var(--sp-2); height: var(--sp-2); border-radius: var(--r-full); flex: none; background: var(--accent); }
+.desk-dot.running { animation: ai-pulse 1s ease-in-out infinite; }
+@media (max-width: 1200px) {
+  .agent-space .ai-drawer { max-width: 34vw; }
+  .agent-space #topbar.tb-s #goto { order: 9; flex: 1 1 100%; max-width: none; }
+}
 .desk-writing { display: inline-flex; align-items: center; gap: 7px; }
 .warn-text { color: var(--warn); }
 .empty.desk-empty { padding: 0; height: 100%; }

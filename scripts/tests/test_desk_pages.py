@@ -123,8 +123,10 @@ try:
     # ---- from nothing to a page
     page.until("!!window.T?.S?.booted", "the application is ready")
     js(HELP)
+    check(js("!D.q('.desk-item,.desk-first') && D.q('#space-human').getAttribute('aria-pressed') === 'true'"), "dashboards have their own list")
+    page.click("#space-agent")
+    page.until("!!D.q('.desk-first')", "Agent has its own list")
     check(js("!!D.q('.desk-first') && D.text('.desk-first') === 'Ask a question, get a page'"), "an empty list says what a desk is for")
-    page.click(".desk-first")
     page.until("location.hash === '#/desk/new' && document.activeElement?.classList.contains('ai-input')", "a new desk asks for a question")
     check(js("D.text('#main').includes('What do you want to know?') && !D.head('Save as dashboard')"), "an empty desk has nothing to save")
     picture("empty")
@@ -226,7 +228,7 @@ try:
     press("Undo")
     page.until("!D.item('ai-g2')", "and is one step to undo")
 
-    # ---- a lost connection: said, and what was written is not lost
+    # ---- a reload leaves the answer running, and the reloaded page can still stop it
     page.click(".ai-drawer .ai-input")
     page.type("half a thought")
     ask(" a slow one")
@@ -234,7 +236,9 @@ try:
     page.call("Page.reload")
     page.until("!!window.T?.S?.booted && !!window.T.desks?.key() && T.S.cards.length > 2", "the desk opens again at its address")
     js(HELP)
-    page.until("D.text('.ai-log').includes('The connection was interrupted before the answer was finished. What it had put on the desk is kept.')", "the conversation says that the answer broke off")
+    page.until("D.text('.ai-log').includes('still being written') && D.text('.ai-compose').includes('Stop')", "the reloaded page knows it is running")
+    js("[...document.querySelectorAll('.ai-compose button')].find(b => b.textContent === 'Stop').click(); 1")
+    page.until("D.text('.ai-log').includes('You stopped this answer.')", "the reloaded page can stop it")
     check(js("T.desks.key()") == wid, "reload stays on the desk")
     press("Undo")
     page.until("D.uids() === 'ai-b1,ai-c1,ai-g1'", "undo after a reload")

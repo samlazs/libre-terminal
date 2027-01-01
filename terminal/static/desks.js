@@ -5,7 +5,7 @@
  * app: the page's own parts, handed over by app.js. */
 (function (T) {
   "use strict";
-  var el = T.el, PLACE = ["x", "y", "w", "h"], BAGS = ["cardview", "srcsel", "viewsel", "colsel"], RECENT = 6;
+  var el = T.el, PLACE = ["x", "y", "w", "h"], BAGS = ["cardview", "srcsel", "viewsel", "colsel"];
   var copy = function (x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); };
   function count(n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); }
 
@@ -29,7 +29,7 @@
   }
 
   T.deskPages = function (app) {
-    var S = app.S, cache = {}, list = null, sends = {}, waiting = null, open = false, showAll = false, lost = {}, refreshing = null;
+    var S = app.S, cache = {}, list = null, sends = {}, waiting = null, lost = {}, refreshing = null;
     var channel = null;
     try { channel = new BroadcastChannel("terminal.desks"); } catch (e) { /* the page asks again when it is seen */ }      // lt-allow: an old browser
 
@@ -49,28 +49,55 @@
       e.status = r.status;
       throw e;
     }
-    /** All desks, for the list on the left. */
+    /** Read a compact index, including turns started from another window or before a reload. */
     function load() {
-      return ask("workspaces").then(function (j) {
-        list = Array.isArray(j.workspaces) ? j.workspaces : [];
-        app.paintSidebar();
+      if (loading) return loading;
+      var start = epoch;
+      clearTimeout(clock);
+      loading = ask("workspaces").then(function (j) {
+        if (start !== epoch) return list || [];
+        var rows = Array.isArray(j.workspaces) ? j.workspaces : [], changed = offline || JSON.stringify(list) !== JSON.stringify(rows);
+        offline = false;
+        list = rows;
+        if (changed) { signal(); if (onDesk()) app.paintSidebar(); }
+        rows.forEach(function (w) {
+          var old = cache[w.id];
+          if (old && (old.rev < w.rev || !!old.writing !== !!w.writing)) fetchOne(w.id).catch(function () {});      // lt-allow: retried on the next poll
+        });
         return list;
-      }, function () { return list || []; });
+      }, function () {
+        if (!offline) { offline = true; signal(); if (onDesk()) app.paintSidebar(); }
+        return list || [];
+      }).finally(function () {
+        loading = null;
+        var fast = offline || start !== epoch || (list || []).some(function (w) { return w.writing; });
+        if (agent && !document.hidden) clock = setTimeout(load, fast ? 1400 : onDesk() ? 4000 : 10000);
+      });
+      return loading;
     }
     function entry(ws) {
+      epoch++;
       list = list || [];
       var hit = list.find(function (w) { return w.id === ws.id; });
       if (!hit) list.unshift(hit = { id: ws.id });
-      Object.assign(hit, { title: ws.title, updated: ws.updated, items: (ws.items || []).length });
+      ["title", "updated", "rev", "turn_id", "writing", "state", "archived", "unread"].forEach(function (k) { hit[k] = ws[k]; });
+      hit.items = (ws.items || []).length;
+      signal();
     }
     /** A desk as the server has it now. loud: an answer changed it, so what is new is marked for a moment. */
     function take(ws, loud, quiet) {
       if (!ws || !ws.id) return;
       var was = cache[ws.id];
-      if (was && ws.rev < was.rev) return;
+      if (lost[ws.id] || was && ws.rev < was.rev) return;
       cache[ws.id] = ws; delete lost[ws.id];
       entry(ws);
       if (channel && !quiet && (!was || was.rev !== ws.rev)) channel.postMessage({ id: ws.id, rev: ws.rev });
+      // Receipt or handle bookkeeping alone must not replace controls under the pointer.
+      if (was && ws.writing === was.writing && ws.turn_id === was.turn_id && ws.turn_id &&
+          ws.undo_step?.id === was.undo_step?.id && ws.redo_step?.id === was.redo_step?.id && ws.state === was.state) {
+        if (onDesk()) app.paintSidebar();
+        return;
+      }
       put(ws.id, loud);
       if (T.ai && T.ai.took) T.ai.took(ws);
     }
@@ -82,8 +109,9 @@
     }
     /** A desk that is no longer there. */
     function forget(key) {
-      lost[key] = true;
+      epoch++; lost[key] = true;
       delete cache[key];
+      if (T.ai) T.ai.forget(key);
       list = (list || []).filter(function (w) { return w.id !== key; });
       if (here() === key) app.gone(key); else app.paintSidebar();
     }
@@ -116,7 +144,7 @@
     function moving() { return document.body.classList.contains("grid-dragging"); }
     /** Bring the open page to what the server keeps. Cards that did not change are not touched. */
     function put(key, loud, anyway) {
-      if (here() !== key || !cache[key]) return app.paintSidebar();
+      if (here() !== key || !cache[key]) return onDesk() && app.paintSidebar();
       waiting = { key: key, loud: loud || waiting && waiting.key === key && waiting.loud };
       if (moving() || !anyway && sends[key] && sends[key].n) {                     // under a hand that drags, or while its own change is on the way
         clearTimeout(put.later); put.later = setTimeout(function () { if (waiting) put(waiting.key, waiting.loud); }, 120);
@@ -258,24 +286,98 @@
       return out;
     }
 
-    // ---------- the list on the left ----------
-    function sidebar(box, q) {
-      if (!document.getElementById("btn-ai")) return;
-      var rows = (list || []).filter(function (w) { return !q || String(w.title || "").toLowerCase().indexOf(q) >= 0; }).sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); });
-      if (q && !rows.length) return;
-      var cur = here(), drafts = T.ai ? T.ai.drafts() : [], few = q || showAll ? rows : rows.filter(function (w, i) { return i < RECENT || w.id === cur; });
-      box.appendChild(el("div", { class: "dash-sec" }, [el("span", null, "Desks"), el("button", { class: "icon-btn", type: "button", icon: "plus", title: "New desk: a page that an answer builds", onclick: function () { openDesk(null); } })]));
-      drafts.forEach(function (k) { row(k, T.ai.draftTitle(k)); });
-      few.forEach(function (w) { row(w.id, w.title || "Untitled desk"); });
-      if (few.length < rows.length || showAll && rows.length > RECENT && !q)
-        box.appendChild(el("button", { class: "dash-item desk-all", type: "button", onclick: function () { showAll = !showAll; app.paintSidebar(); } }, el("span", { class: "nm" }, showAll ? "Fewer desks" : "All " + rows.length + " desks")));
-      if (!rows.length && !drafts.length) box.appendChild(el("button", { class: "dash-item desk-first", type: "button", onclick: function () { openDesk(null); } }, el("span", { class: "nm" }, "Ask a question, get a page")));
-      function row(key, title) {
-        var st = T.ai ? T.ai.deskState(key) : cache[key] && cache[key].writing ? "running" : "", on = key === cur;
-        var words = { running: "An answer is being written", queued: "Waiting for another answer to finish", unread: "A new answer" }[st];
-        box.appendChild(el("button", { class: "dash-item desk-item" + (on ? " active" : ""), type: "button", "aria-current": on ? "page" : null, "data-desk": key, title: words ? title + " · " + words : title,
-          onclick: function (e) { if (!app.beside(e, "desk:" + key, "main")) openDesk(key); }, onauxclick: function (e) { app.beside(e, "desk:" + key, "main"); } },
-          [el("span", { class: "nm" }, title), words ? el("span", { class: "desk-dot " + st, role: "img", "aria-label": words }) : null]));
+    // ---------- Human / Agent ----------
+    var filter = document.getElementById("dash-filter"), agent, human, badge, prior, lastDesk, on = false;
+    var offline = false, clock, epoch = 0, loading, savedFilter = "", showArchive = false;
+    if (document.getElementById("btn-ai")) {
+      human = el("button", { id: "space-human", type: "button", "aria-pressed": "true", onclick: function () {
+        if (!onDesk()) return;
+        T.ai.closeDrawer(true);
+        app.human(prior);
+      } }, "Human");
+      badge = el("span", { class: "agent-badge", role: "status" });
+      agent = el("button", { id: "space-agent", type: "button", "aria-pressed": "false", onclick: function () {
+        if (onDesk()) return reveal();
+        if (S.cur) prior = { id: S.cur.id, tab: S.tabId };
+        openDesk(lastDesk && !lost[lastDesk] ? lastDesk : null);
+      } }, ["Agent", badge]);
+      document.getElementById("topbar").prepend(el("div", { class: "seg spaces", role: "group", "aria-label": "Workspace" }, [human, agent]));
+    }
+    function reveal() {
+      document.getElementById("sidebar").classList.remove("collapsed");
+      document.getElementById("btn-expand").classList.add("hidden");
+    }
+    function signal() {
+      if (!agent) return;
+      var all = (list || []).filter(function (w) { return !w.archived; });
+      var waiting = all.filter(function (w) { return w.state === "waiting"; }).length;
+      var unread = all.filter(function (w) { return w.unread && w.state !== "waiting"; }).length;
+      var active = all.filter(function (w) { return w.writing; }).length;
+      var words = offline ? "Connection lost. Checking again…" : [waiting && waiting + " need a reply", unread && unread + " unread", active && active + " running"].filter(Boolean).join(", ");
+      agent.title = "Agent workspace" + (words ? " · " + words : "");
+      badge.setAttribute("aria-label", words || "No new answers");
+      badge.classList.toggle("attention", !!waiting || offline);
+      var mark = offline ? "?" : String(waiting + unread || "");
+      if (badge.textContent !== mark) badge.textContent = mark;
+    }
+    function sidebar(box) {
+      if (!agent) return false;
+      signal();
+      if (on !== onDesk()) {
+        on = onDesk();
+        var old = filter.value;
+        filter.value = savedFilter; savedFilter = old;
+        filter.placeholder = on ? "Filter desks…" : "Filter dashboards…";
+        filter.setAttribute("aria-label", on ? "Filter desks" : "Filter dashboards");
+        agent.setAttribute("aria-pressed", String(on));
+        human.setAttribute("aria-pressed", String(!on));
+        document.body.classList.toggle("agent-space", on);
+        if (on) reveal();
+        else if (window.innerWidth < 1200) document.getElementById("btn-collapse").click();
+      }
+      if (!on) return false;
+      var cur = lastDesk = here(), q = filter.value.trim().toLowerCase();
+      var groups = { waiting: "Needs a reply", running: "Working", unread: "Unread", draft: "Drafts", recent: "Recent", archived: "Archive" };
+      var bins = {}, focused = box.contains(document.activeElement) && document.activeElement.dataset.desk;
+      var names = { waiting: "Needs a reply", running: "Working", complete: "Finished", cancelled: "Stopped", lost: "Interrupted", failed: "Failed", stopped: "Incomplete", empty: "No questions yet", draft: "Draft" };
+      box.textContent = "";
+      box.appendChild(el("button", { type: "button", icon: "plus", class: "btn desk-new", onclick: function () { openDesk(null); } }, "New desk"));
+      if (offline) box.appendChild(el("div", { class: "desk-offline warn-text", role: "status" }, "Connection lost. Last known activity below."));
+      if (T.ai) T.ai.drafts().forEach(function (k) {
+        if (k !== cur || T.ai.busy(k)) add({ id: k, title: T.ai.draftTitle(k), state: "draft" });
+      });
+      (list || []).slice().sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); }).forEach(add);
+      Object.keys(groups).forEach(function (group) {
+        var items = bins[group];
+        if (!items) return;
+        if (group === "archived" && !q) {
+          var expanded = showArchive || items.some(function (it) { return it.dataset.desk === cur; });
+          box.appendChild(el("button", { class: "dash-sec click", type: "button", icon: expanded ? "down" : "right", "aria-expanded": String(expanded), onclick: function () { showArchive = !expanded; app.paintSidebar(); } }, "Archive (" + items.length + ")"));
+          if (!expanded) return;
+        } else box.appendChild(el("div", { class: "dash-sec" }, [el("span", null, groups[group]), el("em", null, String(items.length))]));
+        items.forEach(function (n) { box.appendChild(n); });
+      });
+      if (!Object.keys(bins).length) box.appendChild(el("div", { class: "desk-first muted" }, q ? "No matching desks" : "Ask a question, get a page"));
+      if (focused) {
+        var next = Array.from(box.querySelectorAll("[data-desk]")).find(function (n) { return n.dataset.desk === focused; });
+        if (next) next.focus({ preventScroll: true });
+      }
+      return true;
+
+      function add(w) {
+        var key = w.id, title = w.title || "Untitled desk", local = T.ai && T.ai.deskState(key);
+        if (q && !title.toLowerCase().includes(q)) return;
+        var state = local === "running" ? "running" : w.state || "complete", fresh = w.unread || local === "unread";
+        var group = w.archived ? "archived" : state === "running" || state === "waiting" ? state : fresh ? "unread" : state === "draft" ? "draft" : "recent";
+        var words = offline && state === "running" ? "Checking…" : names[state] || state;
+        var date = w.updated ? when(w.updated) : "";
+        var row = el("button", { class: "dash-item desk-item" + (cur === key ? " active" : ""), type: "button", "aria-current": cur === key ? "page" : null, "data-desk": key, title: title + " · " + words,
+          onclick: function (e) { if (!isDraft(key) && app.beside(e, "desk:" + key, "main")) return; openDesk(key); },
+          onauxclick: function (e) { if (!isDraft(key)) app.beside(e, "desk:" + key, "main"); } },
+          [el("span", { class: "nm" }, title), el("span", { class: "desk-detail " + state }, [
+            fresh || state === "running" ? el("i", { class: "desk-dot " + (fresh ? "unread" : state), "aria-label": fresh ? "Unread" : null }) : null,
+            words, el("span", { class: "desk-time" }, date)])]);
+        (bins[group] = bins[group] || []).push(row);
       }
     }
 
@@ -323,6 +425,11 @@
     }
     function menu() {
       var key = here(), ws = cache[key], items = [{ label: "New desk", onClick: function () { openDesk(null); } }];
+      if (ws && !running(key)) items.push({ label: ws.archived ? "Restore desk" : "Archive desk", onClick: function () {
+        send(key, "mark", { turn_id: ws.turn_id, archived: !ws.archived }).then(function () {
+          if (here() === key && !ws.archived) openDesk(null);
+        }, function () {});
+      } });
       if (ws) items.push("sep", { label: "Rename desk…", onClick: rename }, { label: "Open this desk in a new window", onClick: function () { T.popOut(); } }, "sep", { label: "Delete desk…", danger: true, onClick: del });
       return items;
     }
@@ -451,7 +558,7 @@
       clearTimeout(load.soon); load.soon = setTimeout(load, 400);
     };
     document.addEventListener("visibilitychange", function () {
-      if (document.hidden || !list) return;
+      if (!agent || document.hidden) return;
       load();
       var key = here();
       if (key && !isDraft(key)) fetchOne(key).catch(function () {});      // lt-allow: the page keeps what it has; the status line says when the server is gone

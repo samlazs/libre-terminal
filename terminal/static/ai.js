@@ -423,7 +423,6 @@
     chats: {},                 // desk key (workspace id or draft key) -> messages [{role, text, context_label, tools, final, error, live}]
     chatSig: {},               // desk key -> which saved conversation those messages stand for
     turns: {},                 // desk key -> {id, ctl, key, wsId, msg, body, started, done}
-    queue: [],                 // desk keys waiting for a free turn slot
     unread: {},                // workspace id -> true when an answer finished while another desk was in view
     unsent: storedUnsent(),    // desk key -> what is typed and not sent: one draft per desk, kept through a reload of this window
     drafts: {},                // draft key -> true: desks with no server workspace yet
@@ -436,7 +435,7 @@
     picking: false,
     drawer: null, landing: null, panels: []
   };
-  /** The turn of the desk in view (running or queued), or null. Other desks keep their own turns in A.turns. */
+  /** The turn of the desk in view (running), or null. Other desks keep their own turns in A.turns. */
   Object.defineProperty(A, "turn", { enumerable: true, configurable: true, get: function () { return A.turns[activeKey()] || null; } });
   /** The desk the conversation belongs to, as the server has it. */
   Object.defineProperty(A, "ws", { enumerable: true, configurable: true, get: function () { return wsOf(A.wsId); } });
@@ -452,14 +451,13 @@
     if (text) A.unsent[key] = text; else delete A.unsent[key];
     try { sessionStorage.setItem(UNSENT_KEY, JSON.stringify(A.unsent)); } catch (e) { /* stays for as long as this page does */ }      // lt-allow: a browser without room only loses it on a reload
   }
-  /** "running" | "queued" | "unread" | "idle" for a desk's mark in the list. */
+  /** "running" | "unread" | "idle" for a desk's mark in the list. */
   function deskState(key) {
     var t = A.turns[key], ws = wsOf(key);
-    if (t && !t.done) return t.started ? "running" : "queued";
-    if (ws && ws.writing) return "running";
-    return A.unread[key] ? "unread" : "idle";
+    if (t && !t.done || ws && ws.writing) return "running";
+    return ws && ws.unread != null ? ws.unread ? "unread" : "idle" : A.unread[key] ? "unread" : "idle";
   }
-  function isBusy(key) { var s = deskState(key); return s === "running" || s === "queued"; }
+  function isBusy(key) { return deskState(key) === "running"; }
   function deskTitle(key) {
     if (isDraftKey(key) || !key) {
       var dm = key && A.chats[key] && A.chats[key][0];
@@ -533,14 +531,22 @@
     return getJSON("/api/ai/status").then(function (s) { A.status = s; paintLiveDot(); repaintAll(false); return s; }, function () { return A.status; });
   }
   /** The server's desk changed (T.desks): an answer, a change made here, another window. */
-  var look = null;
+  var acknowledging = new Set();
+  function seen() {
+    var ws = A.ws, panel = A.drawer && A.drawer.panel;
+    if (!ws || !ws.unread || ws.writing || !ws.turn_id || acknowledging.has(ws.turn_id) || document.hidden || !panel || !panel.node.isConnected) return;
+    var log = panel.log;
+    if (log.scrollHeight - log.scrollTop - log.clientHeight > 60 || !log.lastElementChild) return;
+    acknowledging.add(ws.turn_id);
+    T.desks.send(ws.id, "mark", { turn_id: ws.turn_id, read: true }, true).catch(noop).finally(function () { acknowledging.delete(ws.turn_id); });
+  }
+  document.addEventListener("visibilitychange", seen);
   function took(ws) {
     var k = ws.id;
     if (!A.turns[k] && A.chats[k] && A.chatSig[k] !== chatWord(ws)) delete A.chats[k];
     if (A.target && A.target.key === k && !(ws.items || []).some(function (it) { return it.id === A.target.id; })) A.target = null;
     if (k === A.wsId) repaintAll(false);
-    clearTimeout(look);
-    if (ws.writing && !A.turns[k]) look = setTimeout(function () { if (!A.turns[k]) T.desks.fetch(k).catch(noop); }, 3000);      // written elsewhere: until it is done
+    if (k === A.wsId) requestAnimationFrame(seen);
   }
   /** Point the panel at a desk: a workspace id, a draft key, or nothing for a fresh (or reused empty) draft. */
   function activate(key) {
@@ -550,7 +556,7 @@
     A._draftKey = null; A.wsId = key;
     delete A.unread[key];
     repaintAll(was !== key);
-    if (wsOf(key)) return Promise.resolve(wsOf(key));
+    if (wsOf(key)) { requestAnimationFrame(seen); return Promise.resolve(wsOf(key)); }
     return T.desks.fetch(key).catch(function (e) { if (key === A.wsId) T.toast("Could not open the desk: " + errText(e)); return null; });
   }
   /** An existing draft with nothing sent or typed yet, to reuse for "New desk". */
@@ -558,7 +564,7 @@
   /** On open, when none is in view: the conversation that was changed last, as before; "+" starts another. */
   function autoSelect() {
     if (activeKey()) return Promise.resolve(null);
-    var last = T.desks.list().slice().sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); })[0];
+    var last = T.desks.list().filter(function (w) { return !w.archived; }).sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); })[0];
     return activate(last ? last.id : null);
   }
   function forgetDesk(key) {
@@ -722,9 +728,13 @@
   }
   function onScreenChange() {
     var info = syncCtxTargets(), desk = T.desks.key();
+    if (A.landing && (!desk || A.landing.key !== desk || T.S.cards.length)) {
+      if (A.landing.panel) A.landing.panel.destroy();
+      A.landing.node.remove(); A.landing = null;
+    }
     if (desk && desk !== activeKey()) { if (A.picking) setPicking(false); activate(desk); }
     if (A.target && A.target.key !== desk) A.target = null;
-    if (desk && !A.drawer && !A.hold && window.innerWidth >= 1200 && lsGet(CLOSED_KEY) !== "1" && (!isDraftKey(desk) || msgsFor(desk).length)) { A.hold = true; setTimeout(function () { A.hold = false; if (T.desks.key() === desk) openDrawer(true); }, 0); }
+    if (desk && !A.drawer && !A.hold && lsGet(CLOSED_KEY) !== "1" && (!isDraftKey(desk) || msgsFor(desk).length)) { A.hold = true; setTimeout(function () { A.hold = false; if (T.desks.key() === desk) openDrawer(true); }, 0); }
     syncCardClasses(info);
     if (A.drawer && A.drawer.on !== desk) { A.drawer.on = desk; A.drawer.panel.paint(); }       // on a desk it shows other things than beside a dashboard
     else if (A.drawer) A.drawer.paintCtx();
@@ -821,7 +831,7 @@
     });
   }
 
-  // ---------- turns: one per desk, several desks at once, a client queue past the server's limit ----------
+  // ---------- turns: one per desk, several desks at once, the server owns the limit ----------
   // Keep consent in this window only. A fresh server preview is required even when
   // the last choice is reusable. Only already seen history (possibly clipped) can pass.
   var reviews = new Map(), lastScope = null, reviewing = false;
@@ -938,6 +948,7 @@
       openSettings("ai");
       return;
     }
+    if (activeTurnCount() >= maxActive()) return T.toast("All " + maxActive() + " answers are running. Stop one or wait, then send again.");
     var aim = targetFor(key);
     function context() { return withCtx !== false ? buildContext() : { obj: null, label: "" }; }
     var ctx = context(), snapshot = JSON.stringify(ctx.obj), prior = reviews.get(key), omit = !!(prior && prior.omit);
@@ -992,27 +1003,18 @@
     msgs.push(said);
     var msg = { role: "assistant", text: "", tools: [], live: true };
     msgs.push(msg);
-    var body = { message: text, preview_id: previewId, omit_history: review.omit, include_held: review.held };
+    var body = { message: text, background: true, preview_id: previewId, omit_history: review.omit, include_held: review.held };
     if (!isDraftKey(key)) body.workspace_id = key;
     if (ctx.obj) body.context = ctx.obj;
     if (ctx.target) body.target = ctx.target;
     var entry = { id: null, ctl: null, key: key, review: review, wsId: isDraftKey(key) ? null : key, ask: said, msg: msg, body: body, started: false, done: false };
     A.turns[key] = entry;
     delete A.unread[key];
-    if (activeTurnCount() >= maxActive()) { msg.queued = true; A.queue.push(key); }
-    else startTurn(entry);
+    startTurn(entry);
     stickSeq++;
     paintKey(key);
     paintDesks();
     return true;
-  }
-  /** Start the next queued turns while slots are free. */
-  function pumpQueue() {
-    while (A.queue.length && activeTurnCount() < maxActive()) {
-      var k = A.queue.shift(), t = A.turns[k];
-      if (t && !t.started && !t.done) { t.msg.queued = false; startTurn(t); paintKey(t.key); }
-    }
-    paintDesks();
   }
   /** Move a draft's chat and turn to the workspace the server created for it; the view follows only if it is on the draft. */
   function promote(entry, wsId) {
@@ -1029,8 +1031,6 @@
     reviews.delete(old); reviews.set(wsId, entry.review);
     delete A.drafts[old];
     if (A.unsent[old]) { keepUnsent(wsId, A.unsent[old]); keepUnsent(old, ""); }
-    var qi = A.queue.indexOf(old);
-    if (qi >= 0) A.queue[qi] = wsId;
     if (A._draftKey === old) { A._draftKey = null; A.wsId = wsId; }
     var shown = T.desks.key() === old;
     (wsOf(wsId) ? Promise.resolve() : T.desks.fetch(wsId)).then(function () {
@@ -1051,18 +1051,24 @@
     function finish() {
       if (entry.done) return;
       entry.done = true;
-      msg.live = false; msg.queued = false;
+      msg.live = false;
       finalizeToolChips(msg);
       if (A.turns[entry.key] === entry) delete A.turns[entry.key];
       clearTimeout(entry.stopT);
-      if (msg.stopping) { msg.stopping = false; if (!msg.final) msg.cancelled = true; }
+      msg.stopping = false;
       if (msg.cancelled) msg.error = "";
       var ws = wsOf(entry.key);
       if (ws) A.chatSig[entry.key] = chatWord(ws);
-      if (msg.lost) recover(entry.key);
+      if (entry.id && !msg.final && !msg.cancelled && !msg.error) {
+        // The stream is only a view. Losing it says nothing about the server's turn.
+        delete A.chatSig[entry.key];
+        msg.error = "Connection lost. Checking the desk…";
+        T.desks.fetch(entry.key).catch(noop);
+        T.desks.load();
+      }
       if (!entry.cancelled && entry.id && !isDraftKey(entry.key) && entry.key !== activeKey()) A.unread[entry.key] = true;
       paintKey(entry.key);
-      pumpQueue();
+      paintDesks(); requestAnimationFrame(seen);
     }
     function handle(name, raw) {
       var d;
@@ -1070,6 +1076,7 @@
       if (!d || typeof d !== "object") return;
       if (name === "turn") {
         entry.id = d.turn_id || null;
+        if (msg.stopping) stop(entry.id);
         if (d.workspace_id && d.workspace_id !== entry.key) promote(entry, String(d.workspace_id));
         else paintDesks();
       } else if (name === "tool") {
@@ -1132,36 +1139,26 @@
         return pump();
       })
       .catch(function (e) {
-        if (e && e.name === "AbortError") msg.cancelled = true;
-        else if (entry.id && !e.status && !msg.final) msg.lost = true;      // the terminal stops an answer nobody listens to
-        else msg.error = errText(e);                       // before "turn" (403, 429, network) a draft stays a draft
+        if (!entry.id || e.status) msg.error = errText(e);                       // before "turn" (403, 429, network) a draft stays a draft
       })
       .then(finish);
   }
-  /** The connection broke while an answer was written: show what the desk has, as soon as the terminal answers again. No question is sent again by itself. */
-  function recover(key, tries) {
-    if (isDraftKey(key) || (tries || 0) > 20) return;
-    setTimeout(function () { T.desks.fetch(key).then(function (ws) { if (ws && ws.writing) recover(key, (tries || 0) + 1); }, function () { recover(key, (tries || 0) + 1); }); }, 1500);
+  function stop(id) {
+    return postJSON("/api/ai/cancel", { turn_id: id }).then(function () { T.desks.load(); }, function (e) {
+      T.toast("Stop was not confirmed. " + errText(e), true);
+      Object.values(A.turns).forEach(function (t) { if (t.id === id) { t.msg.stopping = false; paintKey(t.key); } });
+    });
   }
-  /** Stop a desk's answer. Until the terminal says that it has stopped, the panel says that it is stopping. A question still waiting goes back into the box. */
   function cancelTurn(key) {
     key = key || activeKey();
-    var t = key ? A.turns[key] : null;
-    if (!t || t.msg.stopping) return;
-    if (!t.started) {
-      delete A.turns[key];
-      A.queue = A.queue.filter(function (k) { return k !== key; });
-      A.chats[key] = msgsFor(key).filter(function (m) { return m !== t.msg && m !== t.ask; });
-      if (!A.unsent[key]) { keepUnsent(key, t.body.message); A.panels.forEach(function (p) { p.refill(); }); }
-      paintKey(key); paintDesks();
-      return;
-    }
+    var t = A.turns[key], ws = wsOf(key);
+    if (!t) { if (ws && ws.writing && ws.turn_id) stop(ws.turn_id); return; }
+    if (t.msg.stopping) return;
     t.cancelled = true; t.msg.stopping = true;
-    if (t.id) postJSON("/api/ai/cancel", { turn_id: t.id }).catch(noop); else t.ctl.abort();
-    t.stopT = setTimeout(function () { if (!t.done) t.ctl.abort(); }, 10000);
+    if (t.id) stop(t.id);
     paintKey(key);
   }
-  function cancelAll() { Object.keys(A.turns).forEach(function (k) { var t = A.turns[k]; cancelTurn(k); if (t.started) { t.done = true; t.ctl.abort(); delete A.turns[k]; } }); A.queue = []; }
+  function cancelAll() { Object.keys(A.turns).forEach(function (k) { var t = A.turns[k]; cancelTurn(k); if (t.started) { t.done = true; t.ctl.abort(); delete A.turns[k]; } }); }
 
   // ---------- chat panel (drawer and workspace rail share it) ----------
   function sourcePills(list) {
@@ -1193,7 +1190,7 @@
   function starterPanel(landing, fillBox) {
     var box = el("div", { class: "ai-starter" + (landing ? " landing" : "") }, [
       el("div", { class: "ai-starter-title" }, landing ? "What do you want to know?" : "Ask about this page or any market"),
-      el("div", { class: "ai-starter-sub muted" }, landing ? "The answer is a page: live cards, charts and a short text, which you can arrange, change and keep as a dashboard."
+      el("div", { class: "ai-starter-sub muted" }, landing ? "Ask for charts, tables or live cards. Work continues when you leave. You can stop it here."
         : "Figures in an answer open the source they were read from.")
     ]);
     box.appendChild(el("div", { class: "ai-starter-list" }, STARTER_PROMPTS.map(function (prompt) {
@@ -1250,7 +1247,7 @@
       return box;
     }
     var tools = Array.isArray(m.tools) ? m.tools : (m.tools = []);
-    var running = !!(m.live && !m.queued && !m.final), copyText = "", foot = null;
+    var running = !!(m.live && !m.final), copyText = "", foot = null;
     if (running) {
       box.classList.add("live");
       box.appendChild(liveStatus(m));
@@ -1280,8 +1277,6 @@
       var md = renderMarkdownSafe(copyText, null, null);                   // live: formatted as it streams, verified at the end
       if (running) md.classList.add("streaming");
       box.appendChild(md);
-    } else if (m.queued) {
-      box.appendChild(el("div", { class: "ai-msg-text muted ai-queued" }, "Waiting: starts when one of your other answers is finished"));
     }
     var did = changeLine(m.changes);
     if (did) box.appendChild(did);
@@ -1332,7 +1327,7 @@
     function toBottom() { log.scrollTop = log.scrollHeight; jump.classList.add("hidden"); }
     function settle(stick) { if (stick) toBottom(); else jump.classList.toggle("hidden", nearBottom()); }
     jump.addEventListener("click", toBottom);
-    log.addEventListener("scroll", function () { if (nearBottom()) jump.classList.add("hidden"); });
+    log.addEventListener("scroll", function () { if (nearBottom()) { jump.classList.add("hidden"); seen(); } });
     function grow() {
       input.style.height = "auto";
       input.style.height = Math.max(56, Math.min(180, input.scrollHeight + 2)) + "px";
@@ -1385,10 +1380,9 @@
       var review = reviews.get(activeKey());
       shareBtn.textContent = review && review.omit ? "Sharing · history off" : "Review sharing";
       sendBtn.disabled = busy;
-      cancelBtn.classList.toggle("hidden", !t);
+      cancelBtn.classList.toggle("hidden", !busy);
       cancelBtn.disabled = !!(t && t.msg.stopping);
-      cancelBtn.textContent = t && !t.started ? "Take back" : "Stop";
-      sendBtn.textContent = t && !t.started ? "Waiting" : "Send";
+      cancelBtn.textContent = t && t.msg.stopping ? "Stopping…" : "Stop";
     }
     var panel = {
       node: node, input: input, log: log, jump: jump, landing: landing,
@@ -1406,6 +1400,7 @@
         lastNode = null;
         msgs.forEach(function (m) { lastNode = messageNode(m, hooks); log.appendChild(lastNode); });
         paintedKey = key; seenSeq = stickSeq;
+        if (!landing) requestAnimationFrame(seen);
         if (!stick) log.scrollTop = keepTop;
         settle(stick);
         paintButtons();
@@ -1444,17 +1439,17 @@
     } else if (isBusy(key)) node = el("div", { class: "desk-building", role: "status" }, [el("i", { class: "ai-stream-dot" }), el("h2", null, "The page fills as the answer is written")]);
     else node = el("div", { class: "desk-building" }, [el("h2", null, "Nothing on this desk yet"), el("div", null, "Ask for a chart, a table or a live card, or add one yourself."),
       el("div", { class: "empty-acts" }, [el("button", { class: "btn primary", type: "button", onclick: function () { openDrawer(true); setTimeout(function () { A.drawer.panel.input.focus(); }, 0); } }, "Ask"), el("button", { class: "btn", type: "button", onclick: function () { T.openLibrary(); } }, "Add widget")])]);
-    A.landing = { mode: mode, node: node, panel: panel };
+    A.landing = { key: key, mode: mode, node: node, panel: panel };
     box.appendChild(node);
   }
   /** Which desk the answers go to, on a page that is no desk itself. */
   function wsSelect() {
-    var sel = el("select", { class: "ai-ws-select", title: "The desk that answers go to" });
+    var sel = el("select", { class: "ai-ws-select", "aria-label": "Conversation", title: "The desk that answers go to" });
     function paint() {
       sel.textContent = "";
       if (!A.wsId) sel.appendChild(el("option", { value: "" }, "New desk"));
       T.desks.list().slice().sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); }).forEach(function (w) {
-        sel.appendChild(el("option", { value: w.id }, ({ running: "● ", queued: "◌ ", unread: "• " }[deskState(w.id)] || "") + deskTitle(w.id)));
+        sel.appendChild(el("option", { value: w.id }, ({ running: "● ", unread: "• " }[deskState(w.id)] || "") + deskTitle(w.id)));
       });
       sel.value = A.wsId || "";
       sel.classList.toggle("hidden", T.desks.on());
@@ -1996,11 +1991,11 @@
       reset: function () {
         cancelAll(); closeDrawer(true);
         if (A.landing && A.landing.panel) A.landing.panel.destroy();
-        A.landing = null; A.target = null; clearTimeout(look);
+        A.landing = null; A.target = null;
         reviews.clear(); lastScope = null; reviewing = false;
         A.wsId = null; A._draftKey = null;
         Object.keys(lastTimers).forEach(dropLast);
-        A.chats = {}; A.turns = {}; A.queue = []; A.unread = {}; A.drafts = {}; A.unsent = {};
+        A.chats = {}; A.turns = {}; A.unread = {}; A.drafts = {}; A.unsent = {};
         A.chatSig = {}; A.status = null;
         A.ctxMode = "none"; A.ctxCards = []; A.ctxDash = null; A.ctxTab = null;
         setPicking(false); clearCardClasses(); paintLiveDot();

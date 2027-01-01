@@ -756,9 +756,10 @@
     return c == null ? id === "sources" : c;
   }
   function paintSidebar() {
-    var box = $("dash-list"), q = $("dash-filter").value.trim().toLowerCase();
+    var box = $("dash-list");
+    if (desks && desks.sidebar(box)) return;
+    var q = $("dash-filter").value.trim().toLowerCase();
     box.textContent = "";
-    if (desks) desks.sidebar(box, q);
     function row(dash) {
       var modified = dash.source === "app" && S.state.dashboards[dash.id];
       var here = !!S.cur && S.cur.id === dash.id;
@@ -979,6 +980,7 @@
   /** Pages that an answer builds (desks.js). The preview on the web has none. */
   var desks = T.deskPages ? T.deskPages({
     S: S, tab: curTab, show: function (item) { showItem(item); }, redraw: function (item) { routeItem(item); applyPrefs(item); replaceCard(item); }, openDashboard: function (id) { return openDashboard(id); }, beside: beside,
+    human: function (prior) { if (!prior || !openDashboard(prior.id, prior.tab)) openDefault(); },
     paintSidebar: function () { paintSidebar(); }, paintGroups: function () { paintGroups(); },
     paint: function () { paintTitle(); paintSidebar(); paintTabs(); paintGroups(); paintEmpty(); checkAll(); if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange(); },
     relayout: function () { S.grid.layout(false); checkAll(); }, offer: function (text, label, act) { T.offer(text, label, act, T.byKeyboard); }, leave: function () { S.cur = null; openDefault(); },
@@ -2458,7 +2460,7 @@
     // narrow windows: the sidebar folds away below 1200 px (the » button brings it back); the grid reflows (grid.js)
     var wasNarrow = null;
     function fitSidebar() {
-      var narrow = window.innerWidth < 1200;
+      var narrow = window.innerWidth < 1200 && !onDesk();
       if (narrow === wasNarrow) return;
       wasNarrow = narrow;
       $("sidebar").classList.toggle("collapsed", narrow);
