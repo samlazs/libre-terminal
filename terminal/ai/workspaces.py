@@ -221,7 +221,10 @@ def _read(ws_id: str) -> dict:
     ws.setdefault("unread", False)
     last = ws["chat"][-1] if ws["chat"] else {}
     if not ws.get("_open") and last.get("role") == "user" and last.get("turn_id"):
-        _append(ws, {"role": "assistant", "text": "", "outcome": "lost", "turn_id": last["turn_id"]})
+        top = _step_view(ws["undo"]) if ws.get("v") == desk.FORMAT else None
+        changes = top if top and top.get("turn") == last["turn_id"] else None
+        _append(ws, {"role": "assistant", "text": "", "outcome": "lost", "turn_id": last["turn_id"],
+                     **({"changes": changes} if changes else {})})
         ws["unread"] = True
     return desk.migrate(ws)
 
@@ -333,7 +336,7 @@ def list_all() -> list:
                     _rows[p] = stamp, {"id": ws["id"], "title": ws.get("title"), "updated": ws.get("updated"),
                                        "items": len(ws["items"]), "rev": ws.get("rev", 0), **activity(ws)}
                 out.append(dict(_rows[p][1]))
-            except (OSError, WorkspaceError):
+            except (OSError, WorkspaceError):  # lt-allow: one unreadable desk must not hide the rest of the list
                 continue
     out.sort(key=lambda w: str(w.get("updated") or ""), reverse=True)
     return out
@@ -355,8 +358,8 @@ def _mutate(ws_id: str, fn, *, turn: str | None = None, hand: bool = False, same
     """Load, apply fn(ws) -> result, find places, remember the step, write. Returns (ws, result).
 
     An answer's new blocks go to free places and move nothing; one it moves pushes others aside, but none the person has
-    touched meanwhile. The person's own change packs the grid as every dashboard does; `first` is the block they dragged. `same`: blocks whose content they edited; the edit is not
-    repeated below the answer's step when the answer had already changed that content."""
+    touched meanwhile. The person's own change packs the grid as every dashboard does. `first` is the block they dragged.
+    `same` names blocks whose accepted content must survive undoing the answer."""
     def change(ws, before):
         result = fn(ws)
         was = {it["id"]: it for it in before["items"]}
@@ -397,7 +400,10 @@ def _mutate(ws_id: str, fn, *, turn: str | None = None, hand: bool = False, same
                             it.update(fresh, **saved)
                     return base
                 try:
-                    change(base, json.loads(json.dumps(base)))
+                    replayed, _ = change(base, json.loads(json.dumps(base)))
+                    if isinstance(result, str) and result not in here and replayed != result:
+                        # An answer added a card first. Keep the library card's id for later edits.
+                        _find(base, replayed)["id"] = result
                 except WorkspaceError:  # lt-allow: what does not fit the desk as it was before the answer stays part of the answer's step
                     return None
                 return base
@@ -591,6 +597,8 @@ def overlaps(items: list) -> bool:
 # ------------------------------------------------------------------ item checks
 def _new_item_id(ws: dict, prefix: str) -> str:
     used = {it.get("id") for it in ws["items"]}
+    if ws.get("_open") and ws["undo"] and ws["undo"][-1].get("turn") == ws["_open"]["turn"]:
+        used.update(ws["undo"][-1]["order"])  # an item removed by this answer can come back with Undo
     n = 1
     while f"{prefix}{n}" in used:
         n += 1

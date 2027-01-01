@@ -22,6 +22,7 @@
   --t-title: 14px;
   --t-page: 17px;
   --t-show: 22px;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
   --r-s: 4px;
   --c-r: 5px;
   --r-sheet: 10px;
@@ -61,7 +62,6 @@
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   /* space and frame */
-  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
   --sb-w: clamp(226px, 10vw, 248px); --sb: var(--sb-w); --bar-h: 46px;
   --edge: 1px 0 #00000059, 3px 0 #0003, 6px 0 #00000024, 10px 0 #0000001a;     /* more columns lie under the pinned one */
   --accent-ink: #061427; --note-warn-ink: #ffe6bd; --note-info-ink: #d9efff; --zebra: #ffffff05; --heat-veil: #00000024; --warn: #ffca76; --crit: #ff6b6b; --up: #3ecf8e;

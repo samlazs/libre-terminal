@@ -193,11 +193,14 @@ def audit(event: str, **fields) -> None:
 
 
 # ------------------------------------------------------------------ registry
-def new_turn(workspace_id: str, port: int | None = None) -> Turn:
-    workspaces.get(workspace_id)                 # raises WorkspaceError when unknown
+def new_turn(workspace_id: str | None, port: int | None = None, *, title=None) -> Turn:
+    if title is None:
+        workspaces.get(workspace_id)             # raises WorkspaceError when unknown
     with _lock:
         if len(_turns) >= MAX_ACTIVE:
             raise TurnError(429, "rate_limited", "Too many turns are running; wait for one to finish.")
+        if title is not None:
+            workspace_id = workspaces.create(title)["id"]  # only after reserving capacity across all windows
         if any(t.workspace_id == workspace_id for t in _turns.values()):
             raise TurnError(409, "conflict", "A turn is already running in this workspace; cancel it or wait.")
         t = Turn(workspace_id, port)
@@ -709,8 +712,6 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
             notices.append("Earlier messages and tables are off. Use Review sharing to include them.")
         if turn.preview_history is not None and turn.history[:-1] != turn.preview_history:
             raise TurnError(409, "context_changed", "The chat changed. Review the question before sending.")
-        for notice in notices:
-            emit("notice", {"message": notice})
         label = context_label(ctx)
         about = workspaces._find(ws, turn.target) if turn.target else {}
         question = {"role": "user", "text": message, "turn_id": turn.id, "audience": turn.audience,
@@ -718,6 +719,8 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         workspaces.begin_turn(turn.workspace_id, turn.id, turn.target, rev=ws.get("rev"), question=question)
         binding.update(turn_id=turn.id, audience=turn.audience)
         emit("turn", {"turn_id": turn.id, "workspace_id": turn.workspace_id, "mode": cfg.get("mode")})
+        for notice in notices:
+            emit("notice", {"message": notice})
         turn.check_destination()
         if RUNNER is not None:
             res = RUNNER(turn, message, cfg, emit, SYSTEM, ws) or {}

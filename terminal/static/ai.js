@@ -435,6 +435,7 @@
     picking: false,
     drawer: null, landing: null, panels: []
   };
+  Object.keys(A.unsent).forEach(function (key) { if (isDraftKey(key)) A.drafts[key] = true; });
   /** The turn of the desk in view (running), or null. Other desks keep their own turns in A.turns. */
   Object.defineProperty(A, "turn", { enumerable: true, configurable: true, get: function () { return A.turns[activeKey()] || null; } });
   /** The desk the conversation belongs to, as the server has it. */
@@ -500,7 +501,7 @@
   /** Which saved conversation this is: another answer, asked in this window or another one, gives another word. */
   function chatWord(ws) {
     var c = ws.chat || [], last = c[c.length - 1];
-    return [c.length, c[0] ? String(c[0].text).slice(0, 40) : "", last ? last.role + JSON.stringify(last).length : "", !!ws.writing].join("|");
+    return [ws.turn_id, c.length, c[0] ? String(c[0].text).slice(0, 40) : "", last ? last.role + JSON.stringify(last).length : "", !!ws.writing].join("|");
   }
   /** The saved conversation as messages, with what became of every question: also the ones that failed, were stopped or never got an answer. */
   function savedMessages(ws) {
@@ -528,7 +529,7 @@
     return A.chats[key];
   }
   function loadStatus() {
-    return getJSON("/api/ai/status").then(function (s) { A.status = s; paintLiveDot(); repaintAll(false); return s; }, function () { return A.status; });
+    return getJSON("/api/ai/status").then(function (s) { A.status = s; paintLiveDot(); A.panels.forEach(function (p) { p.paint(); }); return s; }, function () { return A.status; });
   }
   /** The server's desk changed (T.desks): an answer, a change made here, another window. */
   var acknowledging = new Set();
@@ -962,7 +963,7 @@
     }
     function scope(j) {
       // Switching symbol on an already reviewed card keeps the same sharing choice.
-      return JSON.stringify([j.destination, j.screen], function (k, v) {
+      return JSON.stringify([j.destination, j.screen, j.about || ""], function (k, v) {
         return (k === "symbol" || k === "ticker") && typeof v === "string" && /^[A-Z0-9.^=-]{1,16}$/.test(v) ? "<symbol>" : v;
       });
     }
@@ -1054,7 +1055,6 @@
       msg.live = false;
       finalizeToolChips(msg);
       if (A.turns[entry.key] === entry) delete A.turns[entry.key];
-      clearTimeout(entry.stopT);
       msg.stopping = false;
       if (msg.cancelled) msg.error = "";
       var ws = wsOf(entry.key);
@@ -1062,7 +1062,7 @@
       if (entry.id && !msg.final && !msg.cancelled && !msg.error) {
         // The stream is only a view. Losing it says nothing about the server's turn.
         delete A.chatSig[entry.key];
-        msg.error = "Connection lost. Checking the desk…";
+        msg.notices = ["Connection lost. Checking the desk…"];
         T.desks.fetch(entry.key).catch(noop);
         T.desks.load();
       }

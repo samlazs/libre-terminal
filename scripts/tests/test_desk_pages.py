@@ -1,13 +1,14 @@
 """A desk from the question to a saved dashboard, with real clicks and keys: what an answer changes and what it leaves alone, undo, texts
 whose figures changed, stopping, a lost connection, two windows, a restart, a dashboard of 1.9. A made-up model and made-up figures."""
 import json
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
 from _browser import find_browser
-from _common import check, done
+from _common import check, done, make_tmp_dir
 
 if not find_browser():
     print("test_desk_pages: skipped: Microsoft Edge / Chrome not found")
@@ -15,7 +16,7 @@ if not find_browser():
     sys.exit(0)  # lt-allow: browser is optional outside the strict suite
 
 from _cdp import CTRL, Page  # noqa: E402
-from _routes import asked, serve  # noqa: E402
+from _routes import Handler, asked, serve, server as web  # noqa: E402
 import mcp_server as M  # noqa: E402
 from ai import desk, http_api, providers, service, tools, workspaces  # noqa: E402
 
@@ -36,6 +37,7 @@ def query(view, params=None, *, port=None, timeout=None):
 
 M.query = query
 http_api.PING_S = 0.25                                            # a page that is gone is noticed at the next ping
+replies = {}
 gate = threading.Event()
 gate.set()
 
@@ -66,6 +68,12 @@ def answer(turn, message, _cfg, emit, *_):
     if "Add the costs" in message:
         do("workspace_add_chart", tool_call_id=data(), x_field="period_ending", y_fields=["revenue", "cost"], chart_type="bar", title="Revenue and cost", replace_item_id="g1")
         return {"text": "The chart now has the costs."}
+    if message in replies:
+        release, reply = replies[message]
+        do("workspace_add_chart", tool_call_id=data(), x_field="period_ending", y_fields=["revenue", "cost"], title="Intel · revenue and cost")
+        while not release.wait(.05) and not turn.cancel.is_set():
+            pass
+        return {"text": reply}
     if "slow" in message:
         do("workspace_add_chart", tool_call_id=data(), x_field="period_ending", y_fields=["cost"], title="Half done")
         while not turn.cancel.wait(0.05) and not gate.is_set():
@@ -75,6 +83,16 @@ def answer(turn, message, _cfg, emit, *_):
 
 
 service.RUNNER = answer
+if "--crash-fixture" in sys.argv:
+    # Two independent server processes share only their disposable desk folder.
+    folder = Path(sys.argv[-1])
+    workspaces.ws_dir = lambda: folder
+    gate.clear()
+    with web.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[-2])), Handler) as fixture:
+        print(fixture.server_port, flush=True)
+        fixture.serve_forever()
+    sys.exit(0)  # lt-allow: this child runs only the crash fixture, the parent owns the browser assertions
+
 server, url = serve()
 page = Page(url + "#/markets/overview", 2560, 1440)
 js = page.js
@@ -95,11 +113,17 @@ def picture(name):
         page.picture(pictures / (name + ".png"))
 
 
+def looks(name):
+    if pictures:
+        for look in ("pro", "glass"):
+            js(f"T.appearance.choose('{look}',false); 1")
+            picture(look + "-" + name)
+        js("T.appearance.choose('',false); 1")
+
+
 def press(words):
     page.until(f"(b => b && !b.disabled)(D.head({json.dumps(words)}))", f"the button {words}")
-    js(f"D.head({json.dumps(words)}).id = 'hit'; 1")
-    page.click("#hit")
-    js("document.getElementById('hit')?.removeAttribute('id'); 1")
+    page.click(f'#groups button[aria-label="{words}"]' if words == "Undo" else "#groups button:last-child")
 
 
 def pick(words):
@@ -129,7 +153,7 @@ try:
     check(js("!!D.q('.desk-first') && D.text('.desk-first') === 'Ask a question, get a page'"), "an empty list says what a desk is for")
     page.until("location.hash === '#/desk/new' && document.activeElement?.classList.contains('ai-input')", "a new desk asks for a question")
     check(js("D.text('#main').includes('What do you want to know?') && !D.head('Save as dashboard')"), "an empty desk has nothing to save")
-    picture("empty")
+    looks("empty")
     page.click(".landing .ai-starter-btn")
     check(js("D.q('.ai-input').value.length > 5 && !Object.keys(T.ai._test.state().turns).length"), "an example fills the box and sends nothing")
     page.click(".landing .ai-input")
@@ -234,7 +258,7 @@ try:
     ask(" a slow one")
     page.until("D.uids().includes('ai-g2') || D.uids().includes('ai-g3')", "another answer begins")
     page.call("Page.reload")
-    page.until("!!window.T?.S?.booted && !!window.T.desks?.key() && T.S.cards.length > 2", "the desk opens again at its address")
+    page.until("!window.D && !!window.T?.S?.booted && !!window.T.desks?.key() && T.S.cards.length > 2", "the desk opens again at its address")
     js(HELP)
     page.until("D.text('.ai-log').includes('still being written') && D.text('.ai-compose').includes('Stop')", "the reloaded page knows it is running")
     js("[...document.querySelectorAll('.ai-compose button')].find(b => b.textContent === 'Stop').click(); 1")
@@ -332,8 +356,96 @@ try:
     time.sleep(.5)
     check(js("document.documentElement.scrollWidth <= 1024 && !!D.head('Undo')"), "nothing runs out of a small window")
     picture("small")
+
+    # ---- a person starts several desks and leaves. Only the terminal owns the work.
+    page.size(2560, 1440)
+    questions = ["Intel sales since 2021", "Compare Intel with its peers", "Chart the cost of revenue"]
+    ids = []
+    for words, reply in zip(questions, ["Revenue and cost are on the page.", "Reply needed: Which peers should I include?", "Cost chart ready."], strict=True):
+        replies[words] = threading.Event(), reply
+        page.click(".desk-new")
+        page.until("location.hash === '#/desk/new' && document.activeElement?.classList.contains('ai-input')", "a new question on its own desk")
+        ask(words, ".landing")
+        page.until("D.uids() === 'ai-g1' && !!D.q('.desk-writing')", "a question with work under way")
+        ids.append(js("T.desks.key()"))
+    check(len(service.active_turns()) == 3 and len(set(ids)) == 3, "three separate answers are being written")
+    js("[...document.querySelectorAll('.ai-compose button')].find(b => b.textContent === 'Stop').click(); 1")
+    page.until("D.text('.ai-log').includes('You stopped') && D.text('#dash-list').includes('Stopped')", "stop only the open one")
+    page.click(f'[data-desk="{wid}"]')
+    page.until("T.S.cards.length === 3 && D.drawn('ai-g1') === 2 && D.text('.ai-log').includes('The chart now')", "the original desk with two others working")
+    looks("working")
+    page.click("#space-human")
+    page.until("!T.desks.on()", "back in Human")
+    js("location.hash = '#/markets/overview'; 1")
+    page.until("!T.desks.on() && !!T.S.cur && !D.q('.ai-drawer')", "back with dashboards")
+    page.call("Page.reload")
+    page.until("!window.D && !!window.T?.S?.booted && !T.desks.on() && T.desks.list().filter(w => w.writing).length === 2", "the dashboard sees both after a reload")
+    js(HELP)
+    check(len(service.active_turns()) == 2, "two answers survive leaving the workspace and reloading")
+    for release, _ in replies.values():
+        release.set()
+    page.until("D.text('.agent-badge') === '2' && D.q('#space-agent').title.includes('reply')", "the switch shows both new results")
+    check(js("!D.q('.desk-item') && !D.q('.ai-drawer') && D.q('#goto').clientWidth > 100"), "search and dashboards stay in place")
+    looks("signal")
+    page.click("#space-agent")
+    page.until("/unread/i.test(D.text('#dash-list')) && D.text('#dash-list').includes('Needs a reply') && D.text('#dash-list').includes('Stopped')", "three different states")
+    page.click(f'[data-desk="{wid}"]')
+    page.until("T.S.cards.length === 3 && D.drawn('ai-g1') === 2 && D.text('.ai-log').includes('The chart now')", "the page and conversation are together")
+    looks("open")
+    page.click(f'[data-desk="{ids[0]}"]')
+    page.until("D.text('.agent-badge') === '1' && D.text('.ai-log').includes('Revenue and cost are')", "reading one clears only that one")
+    page.click(f'[data-desk="{ids[1]}"]')
+    page.until("D.text('.ai-log').includes('Which peers')", "read a question")
+    check(js("D.text('.agent-badge') === '1'"), "reading a question leaves the mark until answered or archived")
+    page.click("#btn-more")
+    pick("Archive desk")
+    page.until("/archive .1./i.test(D.text('#dash-list')) && !D.text('.agent-badge')", "put it away")
+    page.click("#dash-list .dash-sec.click")
+    page.click(f'[data-desk="{ids[1]}"]')
+    page.until("D.text('.ai-log').includes('Which peers')", "still there in the archive")
+    page.click("#btn-more")
+    pick("Restore desk")
+    page.until("D.text('.agent-badge') === '1'", "restored with its question")
+    ask("Use the American peers")
+    page.until("D.text('.ai-log').includes('Nothing to add.') && !D.text('.agent-badge')", "the reply resolves the question")
+    check(len(workspaces.get(ids[1])["chat"]) == 4, "no automatic resubmission on reload, archive or restore")
     check(js("faults.join(' | ')") == "", "no fault in the page: " + js("faults.join(' | ')")[:400])
 finally:
     page.close()
     server.shutdown()
+
+
+def process(port):
+    child = subprocess.Popen([sys.executable, __file__, "--crash-fixture", str(port), str(folder)], stdout=subprocess.PIPE, text=True)
+    return child, int(child.stdout.readline())
+
+
+folder = make_tmp_dir("crash-")
+child, port = process(0)
+page = Page(f"http://127.0.0.1:{port}/#/desk/new")
+js = page.js
+try:
+    page.until("!!window.T?.S?.booted && !!document.querySelector('.landing .ai-input')", "a server with an empty workspace")
+    js(HELP)
+    ask("a slow one", ".landing")
+    page.until("D.uids() === 'ai-g1' && !!D.q('.desk-writing')", "a real server starts an answer")
+    before = js("location.hash")
+    child.kill()
+    child.wait(10)
+    page.until("D.text('.agent-badge') === '?'", "a lost connection is unknown until the server returns")
+    child, _ = process(port)
+    page.until("D.text('.ai-log').includes('connection was interrupted before the answer was finished. What it had put on the desk is kept.') && !D.head('Undo').disabled", "the restarted server reports the interruption")
+    check(js("location.hash") == before and js("D.uids() === 'ai-g1' && D.text('#dash-list').includes('Interrupted')"),
+          "a crash keeps the address, work and honest state")
+    page.call("Page.reload")
+    page.until("!window.D && !!window.T?.S?.booted && !!document.querySelector('.ai-ended')", "the interruption survives another reload")
+    check(js("document.querySelectorAll('.ai-msg.user').length === 1 && !document.querySelector('.desk-writing')"),
+          "the question is never sent again")
+    js(HELP)
+    press("Undo")
+    page.until("!D.item('ai-g1')", "the interrupted answer is still one undo step")
+finally:
+    page.close()
+    child.kill()
+    child.wait(10)
 done("test_desk_pages")

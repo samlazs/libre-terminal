@@ -7,6 +7,7 @@
   "use strict";
   var el = T.el, PLACE = ["x", "y", "w", "h"], BAGS = ["cardview", "srcsel", "viewsel", "colsel"];
   var copy = function (x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); };
+  function ignored() { /* send showed the error */ }
   function count(n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); }
 
   /** The same settings read the same: no empty ones, lists as text. */
@@ -76,6 +77,7 @@
       return loading;
     }
     function entry(ws) {
+      if (ws.writing) { clearTimeout(clock); clock = setTimeout(load, 1400); }
       epoch++;
       list = list || [];
       var hit = list.find(function (w) { return w.id === ws.id; });
@@ -214,7 +216,7 @@
       return send(key, "update", { remove: [item.uid.slice(3)] }).then(function (j) {
         // while an answer is written, its own step stays on top: then this Undo would take back the answer
         var top = j.workspace && j.workspace.undo_step;
-        if (top && top.by === "you") T.offer("Removed “" + said + "”", "Undo", function () { send(key, "undo", { step: top.id }).catch(function () {}); }, T.byKeyboard); else T.toast("Removed “" + said + "”. Undo brings it back after the answer.");
+        if (top && top.by === "you") T.offer("Removed “" + said + "”", "Undo", function () { send(key, "undo", { step: top.id }).catch(ignored); }, T.byKeyboard); else T.toast("Removed “" + said + "”. Undo brings it back after the answer.");
       }, function () {});
     }
     function add(widgetId, backend, size) {
@@ -290,7 +292,7 @@
     var filter = document.getElementById("dash-filter"), agent, human, badge, prior, lastDesk, on = false;
     var offline = false, clock, epoch = 0, loading, savedFilter = "", showArchive = false;
     if (document.getElementById("btn-ai")) {
-      human = el("button", { id: "space-human", type: "button", "aria-pressed": "true", onclick: function () {
+      human = el("button", { class: "on", id: "space-human", type: "button", "aria-pressed": "true", onclick: function () {
         if (!onDesk()) return;
         T.ai.closeDrawer(true);
         app.human(prior);
@@ -329,6 +331,7 @@
         filter.value = savedFilter; savedFilter = old;
         filter.placeholder = on ? "Filter desks…" : "Filter dashboards…";
         filter.setAttribute("aria-label", on ? "Filter desks" : "Filter dashboards");
+        agent.classList.toggle("on", on); human.classList.toggle("on", !on);
         agent.setAttribute("aria-pressed", String(on));
         human.setAttribute("aria-pressed", String(!on));
         document.body.classList.toggle("agent-space", on);
@@ -396,7 +399,15 @@
       if (build(id)) return true;
       if (wait.on === key) return true;
       wait.on = key;
-      T.loadAI().then(function () { return isDraft(key) ? null : fetchOne(key); }).catch(function () { lost[key] = true; }).then(function () { wait.on = null; app.again(); });
+      T.loadAI().then(function () { return isDraft(key) ? null : fetchOne(key); }).then(function () {
+        wait.on = null; app.again();
+      }, function (e) {
+        wait.on = null;
+        if (e.status === 404) return app.again();
+        if (S.view && S.view.waits && S.view.frame && S.view.frame.dash === id) setTimeout(function () {
+          if (S.view && S.view.waits && S.view.frame && S.view.frame.dash === id) wait(id);
+        }, 3000);
+      });
       return true;
     }
     function rename() {

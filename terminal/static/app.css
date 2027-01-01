@@ -1170,9 +1170,9 @@ button.ai-figure::after { position: absolute; content: ""; inset: -.3em 0; }
 
 /* desks: pages an answer builds */
 .spaces { flex: none; }
-.spaces > button { font-size: var(--t-body); white-space: nowrap; }
-.agent-badge:not(:empty) { margin-left: var(--sp-1); padding: 0 var(--sp-1); background: var(--accent); color: var(--accent-ink); border-radius: var(--r-full); font-size: var(--t-cap); font-weight: 600; }
-.agent-badge.attention:not(:empty) { background: var(--warn); }
+.spaces > button { font-size: var(--t-body); white-space: nowrap; min-height: calc(var(--sp-3) * 2); border-radius: var(--c-r); }
+.agent-badge:not(:empty) { margin-left: var(--sp-1); padding: 0 var(--sp-1); background: var(--cta, var(--accent)); color: var(--cta-ink, var(--page)); border-radius: var(--r-full); font-size: var(--t-cap); font-weight: 600; }
+.agent-badge.attention:not(:empty) { background: var(--warn); color: var(--page); }
 .agent-space #page-choice { display: none; }
 .desk-new { width: 100%; justify-content: flex-start; }
 .desk-first, .desk-offline { padding: var(--sp-2); font-size: var(--t-sm); }

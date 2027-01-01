@@ -257,6 +257,8 @@ for k in ("archived", "unread"):
 workspaces._write(legacy)
 check(not any(workspaces.get(wid5)[k] for k in ("archived", "unread")), "old desks remain open and read")
 _, reply = ask(lambda *_: {"text": "Reply needed: Which exchange?"})
+
+
 def row():
     return next(x for x in workspaces.list_all() if x["id"] == wid2)
 
@@ -303,4 +305,22 @@ check(row()["state"] == "complete" and workspaces.get(wid2)["chat"][-1]["text"].
       "the detached answer is saved")
 check(post("chat", workspace_id=wid2, message="Again", background=True, preview_id=preview["preview_id"])[0] == 409,
       "a changed conversation cannot slip through a background request")
+
+
+# The same kind of card can arrive from the answer and the library in quick succession.
+wid6 = workspaces.create()["id"]
+do = turn(wid6, "library")
+do("workspace_add_card", widgetId="x_snapshot", params={"symbol": "INTC"})
+mine = workspaces.update(wid6, {"add": {"widgetId": "x_snapshot", "params": {"symbol": "MSFT"}}})["items"][-1]["id"]
+workspaces.update(wid6, {"card": {"id": mine, "params": {"symbol": "AMD"}}})
+workspaces.finish_turn(wid6, "library")
+remaining = workspaces.undo(wid6)["items"]
+check(len(remaining) == 1 and remaining[0]["id"] == mine and remaining[0]["params"]["symbol"] == "AMD",
+      "undoing the answer keeps the identity and later edits of a card added by hand")
+busy = [service.new_turn(wid) for wid in (wid2, wid3, wid5, wid6)]
+before_count = len(workspaces.list_all())
+check(post("chat", message="Fifth question")[0] == 429 and len(workspaces.list_all()) == before_count,
+      "a full server refuses another question before creating a desk")
+for owner in busy:
+    service.end_turn(owner)
 done("test_ai_desk")
